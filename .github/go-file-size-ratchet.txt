@@ -8,8 +8,8 @@
 # always allowed, and the gate prints the exact line to edit. Raising one, or
 # adding a new file here, defeats the gate: split the file instead.
 #
-# The Go code is synced from hivecommons/hive src/crux; splits land there and
-# reach this tree through the sync.
+# Splits land here (hivecommons/hive#17004 moved Crux development to this
+# repository).
 #
 # A PR that (re)generates this file must be rebased on main right before it
 # merges: PR checks run against the merge ref at push time, not at merge time,

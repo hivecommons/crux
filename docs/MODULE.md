@@ -1,5 +1,3 @@
-<!-- Synced from hivecommons/hive src/crux/README.md at 0df6afb56b7d715112a45b5f0740fe262b2eebc2; edit it there. -->
-
 # Crux
 
 Crux is an agent runtime: it starts coding agents (Copilot, Claude, Codex,

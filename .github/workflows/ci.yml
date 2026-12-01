@@ -1,13 +1,9 @@
 name: CI
 
-# The Go code here is a synced copy of hivecommons/hive src/crux (see
-# .hive-sync). This CI proves the published, module-path-rewritten tree
-# builds, vets, tests and serves on its own, and applies the same gates hive
-# applies to the same code (per-package coverage floors, govulncheck, gosec,
-# golangci-lint, action-pin resolution) so this repository can be the real
-# gate once hive consumes the module from here. Fix Go failures in hive,
-# never here; only .github/ and the scaffolding listed in
-# src/scripts/crux-publish.sh KEEP are maintained in this repository.
+# Crux is developed here (hivecommons/hive#17004). This CI is the gate for
+# the module: it builds, vets, tests and serves on its own, with per-package
+# coverage floors, govulncheck, gosec, golangci-lint and action-pin
+# resolution.
 
 on:
   push:
@@ -45,10 +41,9 @@ jobs:
       - name: Module is standalone
         run: |
           set -euo pipefail
-          test -f .hive-sync && cat .hive-sync
           grep -qx 'module github.com/hivecommons/crux' go.mod
           if grep -rn --include='*.go' '"github.com/hivecommons/hive' . ; then
-            echo "::error::tree still imports the hive module path; the sync rewrite is incomplete" >&2
+            echo "::error::crux must not import the hive module; it is a standalone module" >&2
             exit 1
           fi
           test -z "${GOWORK:-}" || { echo "::error::GOWORK must be unset" >&2; exit 1; }

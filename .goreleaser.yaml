@@ -110,9 +110,7 @@ release:
   prerelease: auto
   footer: |
     ---
-    **Source of truth:** this repository is a synced, module-path-rewritten copy of
-    [hivecommons/hive `src/crux`](https://github.com/hivecommons/hive/tree/v5/src/crux).
-    The hive commit this release was cut from is recorded in `.hive-sync` at the tag.
+    Crux is developed in [hivecommons/crux](https://github.com/hivecommons/crux).
 
     ```sh
     brew install hivecommons/hive/crux

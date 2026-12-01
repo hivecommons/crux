@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # coverage-floors.sh — per-package coverage gate for the published Crux module.
 #
-# Mirrors the "Check per-package coverage" step hive applies to this same code
-# in .github/workflows/v2-tests.yml and coverage-hourly.yml (hivecommons/hive,
-# branch v5). Same inputs (`go test -cover` output), same classification, same
-# floors, same default of 90%, so a change that would fail hive's gate fails
-# here too once hive consumes the module from this repository.
+# Started as a copy of the "Check per-package coverage" step hive applied to
+# this code in its v2-tests.yml and coverage-hourly.yml: same inputs (`go test
+# -cover` output), same classification, same default of 90%. Since
+# hivecommons/hive#17004 hive no longer tests this module, so these floors are
+# the gate and are owned here.
 #
 #   ok    <pkg>  coverage: NN.N% of statements  -> scored against its floor
 #   FAIL  <pkg>                                 -> TESTS FAILING (hard fail)
@@ -15,8 +15,6 @@
 # Any package `go list ./...` knows about that produced no result at all is
 # reported NOT MEASURED and fails the gate (fail closed: a lost shard log must
 # not read as "all green").
-#
-# Lives under .github/ because the crux-publish sync replaces every other path.
 #
 # Usage: .github/scripts/coverage-floors.sh <go-test-log>...
 #   Run from the module root. Each log is the combined stdout+stderr of a
@@ -35,12 +33,9 @@ THRESHOLD=90
 # exit so a local run leaves the tree clean.
 trap 'rm -f existing-pkgs.txt cover-run.log pkg-states.txt' EXIT
 
-# KEEP IN SYNC with the crux/* and cmd/crux entries of PKG_THRESHOLD in hive's
-# .github/workflows/v2-tests.yml and coverage-hourly.yml. Keys are hive's
-# floor_key() output, which is identical for both import paths
-# (github.com/hivecommons/hive/crux/agent and github.com/hivecommons/crux/agent
-# both key as crux/agent). Values are hive's; a package that measures above its
-# floor here is NOT a reason to raise it here — raise it in hive.
+# Keys are "crux/<pkg>" (the key hive used for the same packages). Values came
+# from hive and are owned here since hivecommons/hive#17004; raise a floor when
+# a package's coverage has improved for good, never lower one to pass a PR.
 declare -A PKG_THRESHOLD=(
   [crux/agent]=89      # pre-existing shortfall inherited from hive #2350; see hive #2355
   [crux/proxy]=89
