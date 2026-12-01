@@ -16,8 +16,6 @@
 # Baseline format: one "<lines> <path>" entry per line, path relative to the
 # module root; blank lines and lines starting with # are ignored.
 #
-# Lives under .github/ because the crux-publish sync replaces every other path.
-#
 # Usage: .github/scripts/check-file-size-ratchet.sh [baseline]
 #   Run from the module root. The baseline defaults to
 #   .github/go-file-size-ratchet.txt. Exit 0 = pass, 1 = ratchet violated,

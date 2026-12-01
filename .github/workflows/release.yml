@@ -1,7 +1,6 @@
 name: Release
 
-# Runs on tags vX.Y.Z, which hive's crux-sync workflow pushes when hive is
-# tagged crux/vX.Y.Z (a tag may also be pushed here directly). goreleaser
+# Runs on tags vX.Y.Z pushed to this repository. goreleaser
 # builds darwin/linux × amd64/arm64 archives + checksums (cosign keyless
 # signed), the multi-arch ghcr.io/hivecommons/crux image, and the GitHub
 # release with generated notes. The Homebrew formula lives in
@@ -41,7 +40,7 @@ jobs:
           [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-+].+)?$ ]] || { echo "::error::HEAD tag '$tag' is not vX.Y.Z" >&2; exit 1; }
           echo "RELEASE_TAG=$tag" >> "$GITHUB_ENV"
           test -f cmd/crux/main.go || { echo "::error::cmd/crux is not in this tree; nothing to release" >&2; exit 1; }
-          echo "Releasing $tag from $(grep '^hive_sha=' .hive-sync || echo 'unknown hive sha')"
+          echo "Releasing $tag from $(git rev-parse HEAD)"
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -74,5 +73,5 @@ jobs:
             echo "- Release: https://github.com/${GITHUB_REPOSITORY}/releases/tag/${RELEASE_TAG}"
             echo "- Image: \`ghcr.io/hivecommons/crux:${RELEASE_TAG#v}\`"
             echo "- \`go install github.com/hivecommons/crux/cmd/crux@${RELEASE_TAG}\`"
-            echo "- Hive source: $(grep '^source=' .hive-sync | cut -d= -f2-)"
+            echo "- Source: https://github.com/${GITHUB_REPOSITORY}/tree/${RELEASE_TAG}"
           } >> "$GITHUB_STEP_SUMMARY"

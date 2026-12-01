@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # check-action-pins.sh — copy of hivecommons/hive src/scripts/check-action-pins.sh
-# (v5). Lives under .github/ because the crux-publish sync replaces every other
-# path; re-copy from hive when it changes there, do not fork it.
+# (v5); re-copy from hive when it changes there, do not fork it.
 # check-action-pins.sh — assert every SHA-pinned GitHub Action actually exists.
 #
 # WHY: tagged-release.yml shipped `anchore/sbom-action@f4dccdb4...`, a 40-hex

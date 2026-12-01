@@ -467,37 +467,25 @@ a refusal.
 
 ## Contributing
 
-The Go code in this repository is not edited here. It is a copy of
-[`src/crux`](https://github.com/hivecommons/hive/tree/v6/src/crux) on
-Hive's `v6` branch, pushed by Hive's
-[`crux-sync`](https://github.com/hivecommons/hive/blob/v6/.github/workflows/crux-sync.yml)
-workflow on every change there. Crux is published from `v6` only
-([hivecommons/hive#21302](https://github.com/hivecommons/hive/issues/21302));
-which Hive branch a change should target is set by Hive's
-[CONTRIBUTING.md](https://github.com/hivecommons/hive/blob/v6/CONTRIBUTING.md). `.hive-sync` names the exact Hive commit this
-tree came from, and a `Sync guard` check rejects pull requests here that
-touch Go files, `go.mod`, `go.sum`, `.hive-sync`, `Makefile` or
-`docs/MODULE.md`. Only the scaffolding is maintained in this repository:
-`.github/`, `.goreleaser.yaml`, `Dockerfile`, `Dockerfile.goreleaser`,
-`runbooks/`, `.golangci.yml`, `.gitignore`, `.dockerignore`, this README
-and `LICENSE` (the `KEEP` list in Hive's `src/scripts/crux-publish.sh`).
-The module's own README is synced to [`docs/MODULE.md`](docs/MODULE.md).
+Crux is developed in this repository. Open issues and pull requests here;
+[CONTRIBUTING.md](CONTRIBUTING.md) has the details. Until 2026-12-14 the Go
+code was a copy of `src/crux` in
+[hivecommons/hive](https://github.com/hivecommons/hive), published by a sync
+workflow; that mirror was retired in
+[hivecommons/hive#23890](https://github.com/hivecommons/hive/pull/23890).
+`v0.4.0` was the last release cut from that copy; `v0.5.0` and later are cut
+here.
 
-CI here applies the same gates Hive applies to this code: build, vet,
-`go test -short -race`, Hive's per-package coverage floors
+CI here is the gate for this code: build, vet, `go test -short -race`,
+per-package coverage floors
 ([`.github/scripts/coverage-floors.sh`](.github/scripts/coverage-floors.sh)),
-golangci-lint, govulncheck, gosec (advisory, as in Hive), action-pin
-resolution, a `crux serve` smoke and a goreleaser snapshot. The floors are
-copied from Hive's `v2-tests.yml`; change them there first.
+golangci-lint, govulncheck, gosec (advisory), action-pin resolution, the Go
+file-size ratchet, a `crux serve` smoke and a goreleaser snapshot.
 
-So: file issues and code changes in
-[hivecommons/hive](https://github.com/hivecommons/hive), until the cutover in
-[hivecommons/hive#17004](https://github.com/hivecommons/hive/issues/17004)
-is decided and done. Commits must be signed off (`git commit -s`, the DCO), and
-PR titles start with an emoji: ✨ feature, 🐛 fix, 📖 docs, 🌱 chore, ⚠️ breaking. Releases are cut
-by tagging a Hive `v6` commit `crux/vX.Y.Z`; the sync refuses a tag that is
-not reachable from `v6`. How the publish works is in
-[`src/docs/crux-publish.md`](https://github.com/hivecommons/hive/blob/v6/src/docs/crux-publish.md).
+Commits must be signed off (`git commit -s`, the DCO), and PR titles start
+with an emoji: ✨ feature, 🐛 fix, 📖 docs, 🌱 chore, ⚠️ breaking. Releases
+are cut by pushing a `vX.Y.Z` tag here; Hive picks a release up with
+`go get github.com/hivecommons/crux@vX.Y.Z`.
 
 Questions? Join the [Hive Commons Discord](https://hivecommons.dev/discord).
 Want to see the hive at work? [Watch the hive live on Twitch](https://www.twitch.tv/hivecommons).

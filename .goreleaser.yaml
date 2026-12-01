@@ -1,7 +1,5 @@
 # goreleaser config for hivecommons/crux. Runs from .github/workflows/release.yml
-# on tags vX.Y.Z, which the hive sync workflow pushes when hive is tagged
-# crux/vX.Y.Z. The Go code in this repository is a synced copy of
-# hivecommons/hive src/crux; only this scaffolding is maintained here.
+# on tags vX.Y.Z pushed to this repository. Crux is developed here.
 version: 2
 
 project_name: crux
@@ -21,7 +19,7 @@ builds:
     flags: [-trimpath]
     ldflags:
       # cmd/crux/main.go declares only `version`; `crux --version` reports the
-      # tag and .hive-sync records the source commit, so nothing else is injected.
+      # tag, so nothing else is injected.
       - -s -w -X main.version={{.Version}}
     mod_timestamp: "{{ .CommitTimestamp }}"
 
@@ -110,9 +108,7 @@ release:
   prerelease: auto
   footer: |
     ---
-    **Source of truth:** this repository is a synced, module-path-rewritten copy of
-    [hivecommons/hive `src/crux`](https://github.com/hivecommons/hive/tree/v6/src/crux).
-    The hive commit this release was cut from is recorded in `.hive-sync` at the tag.
+    Crux is developed in [hivecommons/crux](https://github.com/hivecommons/crux).
 
     ```sh
     brew install hivecommons/hive/crux
