@@ -3,6 +3,8 @@
 Use this when `GET /v1/health` fails or reports a problem, `crux ps` shows an
 agent that is not making progress, or a harness reports
 `hive_callback_unavailable`. For a bad release, use `release-rollback.md`.
+If an OpenTelemetry exporter is configured, `signals.md` maps the metrics
+Crux emits to the sections below.
 
 Clients below reach the server with `--server ADDR` or `CRUX_SERVER`
 (`unix:///path`, a socket path, or `host:port`). Add `--token`/`CRUX_TOKEN`
