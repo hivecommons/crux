@@ -1,7 +1,7 @@
-# Lint config for the published copy of hivecommons/hive src/crux. Mirrors the
-# enabled set and staticcheck scope of hive's src/.golangci.yml (minus hive's
-# depguard rules, which name root-module packages) so the rewritten tree is
-# held to exactly the gate it already passes in hive. Tighten there, not here.
+# Lint config for the Crux module. It started as a copy of the enabled set and
+# staticcheck scope of hive's src/.golangci.yml (minus hive's depguard rules,
+# which name root-module packages); since hivecommons/hive#17004 it is owned
+# here.
 version: "2"
 
 run:
