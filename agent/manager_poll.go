@@ -304,6 +304,15 @@ func (m *Manager) pollTmuxOutputForAgent(agent *AgentProcess, ctx context.Contex
 				}
 			}
 
+			// The CLI refused the configured model id (Claude Code: "There's
+			// an issue with the selected model (<id>)"). Not transient, not a
+			// login problem: surface it as the agent's error, back kicks off,
+			// and park the agent after repeated identical failures instead of
+			// letting it cycle kick → refusal → restart (model_rejection.go).
+			if m.observeModelRejection(agent, tail, time.Now()) {
+				return
+			}
+
 			if bobKeyRejected {
 				agent.LastError = startFailureReason(bobBackend, StartFailureCredentialRejected, "")
 				m.mu.Lock()
@@ -392,7 +401,13 @@ func (m *Manager) pollTmuxOutputForAgent(agent *AgentProcess, ctx context.Contex
 			// the prompt out of the capture window for ~100s on a large kick,
 			// far longer than expiredTokenHangTimeoutSec has any reason to
 			// tolerate.
-			if agent.Config.Backend == "copilot" && !IsInferenceBackend(agent.BackendOverride) && agent.StartedAt != nil &&
+			//
+			// ctx.Err() gates it too: a tick still running when a restart
+			// cancelled this poller sees the relaunched, still-empty pane
+			// against the OLD StartedAt, so it reads as a session hung for
+			// hours. That session is the restart's, not this poller's (and
+			// runCopilotDiagnostic re-checks ctx under m.mu before touching it).
+			if ctx.Err() == nil && agent.Config.Backend == "copilot" && !IsInferenceBackend(agent.BackendOverride) && agent.StartedAt != nil &&
 				!agent.kickDelivering.Load() &&
 				time.Since(*agent.StartedAt).Seconds() >= expiredTokenHangTimeoutSec &&
 				!paneShowsCLIReady(filtered) {
@@ -505,10 +520,11 @@ func (m *Manager) watchForTrustPromptForAgent(agent *AgentProcess, ctx context.C
 			}
 			output := m.captureTmuxPaneForAgent(agent)
 			backend := agent.effectiveBackend()
-			if m.routableBackend(backend) {
+			inference := m.routableBackend(backend)
+			if inference {
 				backend = "claude"
 			}
-			if key, label, ok := blockingPromptKey(backend, output); ok && time.Since(answeredAt[label]) > trustReanswerAfter {
+			if key, label, ok := blockingPromptKey(backend, output); ok && !inferenceDismisserOwnsPrompt(inference, label) && time.Since(answeredAt[label]) > trustReanswerAfter {
 				if label == claudePermissionDialogLabel {
 					title, _ := claudePermissionDialog(output)
 					if !agentExpectsSkipPermissions(agent, backend) {
@@ -540,6 +556,15 @@ func (m *Manager) watchForTrustPromptForAgent(agent *AgentProcess, ctx context.C
 			}
 		}
 	}
+}
+
+// inferenceDismisserOwnsPrompt reports whether the lifetime watcher must leave
+// a recognised prompt to dismissInferencePrompts. That routine already presses
+// Enter on every "Press Enter to continue" screen of an inference agent, so the
+// watcher answering Claude's first-run security notes too would send a second
+// Enter, which lands on whatever screen comes next.
+func inferenceDismisserOwnsPrompt(inference bool, label string) bool {
+	return inference && label == panesignal.ClaudeSecurityNotesLabel
 }
 
 // outputSignalPatterns are substrings in agent output that indicate meaningful

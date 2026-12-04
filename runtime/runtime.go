@@ -187,7 +187,11 @@ func HostOf(rt crux.Runtime) (crux.Host, bool) {
 // runtime cannot know: queue depth, deliberate kick suppression and the
 // agent's cadence period. A nil hook means "unknown" to the reconciler.
 type WatchdogHooks struct {
-	Queued         func() (int, bool)
+	Queued func() (int, bool)
+	// QueuedRefs names the items behind Queued's count (at most
+	// watchdog.MaxQueuedRefs are used), so a not-producing alert can link
+	// them (#11224). Nil names nothing.
+	QueuedRefs     func() []watchdog.QueuedRef
 	KickSuppressed func(name string) string
 	CadencePeriod  func(name string) (time.Duration, bool)
 }
@@ -210,6 +214,7 @@ func NewWatchdogFleet(rt crux.Runtime, hooks WatchdogHooks) (watchdog.Fleet, err
 		return agent.WatchdogFleet{
 			M:              m,
 			Queued:         hooks.Queued,
+			QueuedRefs:     hooks.QueuedRefs,
 			KickSuppressed: hooks.KickSuppressed,
 			CadencePeriod:  hooks.CadencePeriod,
 		}, nil
@@ -257,6 +262,15 @@ func (f sourceFleet) QueuedWork(name string) (int, bool) {
 		return 0, true
 	}
 	return f.hooks.Queued()
+}
+
+// QueuedWorkRefs implements watchdog.QueuedWorkLister; the queue is the
+// governor's hive-wide one, so hiveWide is always true.
+func (f sourceFleet) QueuedWorkRefs(string) ([]watchdog.QueuedRef, bool) {
+	if f.hooks.QueuedRefs == nil {
+		return nil, true
+	}
+	return f.hooks.QueuedRefs(), true
 }
 
 func (f sourceFleet) KickSuppressedReason(name string) string {

@@ -120,8 +120,26 @@ func scrub(s string) string {
 
 // ScrubString redacts credential-shaped substrings from text before it is
 // logged or published. Keep patterns here as the single reusable scrubber for
-// GitHub tokens, AWS access keys, bearer tokens, Basic-auth headers, JWTs, and private-key blocks.
+// GitHub tokens, AWS access keys, bearer tokens, Basic-auth headers, JWTs, and
+// private-key blocks.
 func ScrubString(s string, opts ...Option) string {
+	return scrubString(s, nil, opts)
+}
+
+// ScrubStringCounted is ScrubString that also reports how many spans of each
+// category it replaced, keyed by the category name used in markers. A read
+// that must say what it redacted (the admin MCP log read) uses it; the map is
+// nil when nothing was replaced.
+func ScrubStringCounted(s string, opts ...Option) (string, map[string]int) {
+	counts := map[string]int{}
+	out := scrubString(s, counts, opts)
+	if len(counts) == 0 {
+		return out, nil
+	}
+	return out, counts
+}
+
+func scrubString(s string, counts map[string]int, opts []Option) string {
 	cfg := scrubConfig{}
 	for _, opt := range opts {
 		if opt != nil {
@@ -134,12 +152,20 @@ func ScrubString(s string, opts ...Option) string {
 			replacement = "<redacted:" + p.category + ">"
 		}
 		if p.category == "api-key" {
+			if counts != nil {
+				if n := len(p.regexp.FindAllStringIndex(s, -1)); n > 0 {
+					counts[p.category] += n
+				}
+			}
 			s = p.regexp.ReplaceAllString(s, "${1}"+replacement)
 			continue
 		}
 		s = p.regexp.ReplaceAllStringFunc(s, func(match string) string {
 			if p.skip != nil && p.skip(match) {
 				return match
+			}
+			if counts != nil {
+				counts[p.category]++
 			}
 			return replacement
 		})

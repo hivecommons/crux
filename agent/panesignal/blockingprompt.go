@@ -45,7 +45,14 @@ const (
 	// the footer may sit in for the notice to count as live (the footer
 	// itself plus a possible status/spinner line under it).
 	claudeAutoModeNoticeFooterLines = 2
-
+	// ClaudeSecurityNotesLabel identifies Claude Code's first-run "Security
+	// notes" screen in BlockingPrompts.
+	ClaudeSecurityNotesLabel = "claude security notes"
+	// claudeSecurityNotesHeader / claudeSecurityNotesFooter are the screen's
+	// heading line and its last line, verbatim from Claude Code v2.1.325:
+	// " Security notes:" … " Press Enter to continue…".
+	claudeSecurityNotesHeader = "Security notes:"
+	claudeSecurityNotesFooter = "Press Enter to continue"
 	// ClaudeFirstRunNoticeLabel identifies Claude Code's first-run security
 	// notice, the onboarding step a HOME without hasCompletedOnboarding shows
 	// before the input prompt. Verbatim from a live research-1 pane:
@@ -55,8 +62,10 @@ const (
 	//	Press Enter to continue…
 	//
 	// Two body phrases AND the footer must all be present, so a pane (or a
-	// kick) that merely quotes one of them never matches.
-	ClaudeFirstRunNoticeLabel = "claude first-run security notice"
+	// kick) that merely quotes one of them never matches. It is the same
+	// screen ClaudeSecurityNotesLabel names, so the two entries share one
+	// label and every consumer treats the screen the same way.
+	ClaudeFirstRunNoticeLabel = ClaudeSecurityNotesLabel
 	// claudeFirstRunNoticeMistakesMarker / ClaudeFirstRunNoticeInjectionMarker
 	// are the two distinctive body lines of the notice. The injection marker is
 	// exported because it also contains "prompt injection", a kick-refusal
@@ -67,8 +76,10 @@ const (
 	// claudeFirstRunNoticeFooterLines is how many trailing non-blank lines the
 	// footer may sit in for the notice to count as live. Once Enter is pressed
 	// the CLI draws the next screen below it, and lingering scrollback must not
-	// hold the readiness gate or re-fire Enter.
-	claudeFirstRunNoticeFooterLines = 2
+	// hold the readiness gate or re-fire Enter. One line: the footer is the
+	// last line of the live screen, the same rule ShowsClaudeSecurityNotes
+	// applies to the same screen.
+	claudeFirstRunNoticeFooterLines = 1
 )
 
 // ShowsClaudeFirstRunNotice reports whether the pane tail is Claude Code's
@@ -78,6 +89,8 @@ func ShowsClaudeFirstRunNotice(pane string) bool {
 		strings.Contains(pane, ClaudeFirstRunNoticeInjectionMarker) &&
 		strings.Contains(PaneTail(pane, claudeFirstRunNoticeFooterLines), claudeFirstRunNoticeFooter)
 }
+
+var ompSplashSkipRe = regexp.MustCompile(`(?i)press (?:⏎|enter) to skip`)
 
 var BlockingPrompts = []BlockingPrompt{
 	{
@@ -91,6 +104,27 @@ var BlockingPrompts = []BlockingPrompt{
 		},
 		key:   "Down",
 		label: "claude workspace trust",
+	},
+	{
+		backend: "claude",
+		// Claude Code's first-run "Security notes" screen (numbered notes,
+		// then "Press Enter to continue…"). It is shown once per HOME, before
+		// the workspace trust dialog, until hasCompletedOnboarding is set.
+		// Hive seeds that key wherever it can (ensureClaudeSettings for
+		// inference agents, seedClaudeFirstRunForAgent for an agent's own
+		// per-agent HOME); this entry covers a HOME the seed did not reach.
+		// Unanswered, it holds the startup kick until it times out.
+		// Inference agents are left to dismissInferencePrompts, which already
+		// presses Enter on this screen (see watchForTrustPromptForAgent).
+		//
+		// Matched tightly, because Enter is the answer: the header must be a
+		// line of its own and the footer must START the last non-blank line.
+		// A kick or a message that quotes the screen sits in the input box
+		// ("> …") with the status line below it, or in bash once the CLI is
+		// gone, so it never satisfies both.
+		match: ShowsClaudeSecurityNotes,
+		key:   "",
+		label: ClaudeSecurityNotesLabel,
 	},
 	{
 		backend: "claude",
@@ -173,10 +207,9 @@ var BlockingPrompts = []BlockingPrompt{
 	},
 	{
 		backend: "omp",
-		match: func(p string) bool {
-			lower := strings.ToLower(p)
-			return strings.Contains(lower, "welcome to omp") && strings.Contains(lower, "press enter to skip")
-		},
+		// OMP renders the splash footer with either a unicode or plain key
+		// name. The provider setup wizard is a login screen, not this prompt.
+		match: ompSplashSkipRe.MatchString,
 		key:   "Enter",
 		label: "omp onboarding",
 	},
@@ -302,6 +335,22 @@ func HasBlockingPrompt(pane string) bool {
 func BackendHasBlockingPrompts(backend string) bool {
 	for _, p := range BlockingPrompts {
 		if p.backend == backend {
+			return true
+		}
+	}
+	return false
+}
+
+// ShowsClaudeSecurityNotes reports whether the pane ends on Claude Code's
+// first-run "Security notes" screen: a line that is exactly the header, and a
+// last non-blank line that starts with the "Press Enter to continue" footer
+// (box-drawing borders, if a version draws them, are ignored).
+func ShowsClaudeSecurityNotes(pane string) bool {
+	if !strings.HasPrefix(cleanDialogLine(PaneTail(pane, 1)), claudeSecurityNotesFooter) {
+		return false
+	}
+	for _, line := range strings.Split(pane, "\n") {
+		if cleanDialogLine(line) == claudeSecurityNotesHeader {
 			return true
 		}
 	}

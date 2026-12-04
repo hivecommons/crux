@@ -31,7 +31,6 @@ import (
 	"github.com/hivecommons/crux/api"
 	"github.com/hivecommons/crux/config"
 	"github.com/hivecommons/crux/trajectory"
-	"github.com/hivecommons/crux/watchdog"
 )
 
 // DefaultTimeout bounds one API call when the method has no context of its
@@ -275,6 +274,10 @@ func (r *Runtime) FullLogHeader(name string) string {
 
 func (r *Runtime) SendKick(name string, message string) error {
 	return r.call(http.MethodPost, api.KickPath(esc(name)), api.KickRequest{Message: message}, nil)
+}
+
+func (r *Runtime) SendKickWithSource(name string, message string, source string) error {
+	return r.call(http.MethodPost, api.KickPath(esc(name)), api.KickRequest{Message: message, Source: source}, nil)
 }
 
 func (r *Runtime) SendKickAsync(name string, message string) (bool, error) {
@@ -589,6 +592,15 @@ func (r *Runtime) ClaudeCredentialCandidatePaths() []string {
 	return c.CandidatePaths
 }
 
+func (r *Runtime) OmpAgentHomes() []string {
+	var h api.OmpHomes
+	if err := r.call(http.MethodGet, api.PathOmpHomes, nil, &h); err != nil {
+		r.drop("OmpAgentHomes", err)
+		return nil
+	}
+	return h.Homes
+}
+
 // ---- Resumer ----
 
 func (r *Runtime) session(name string) (api.Session, bool) {
@@ -860,6 +872,7 @@ func (r *Runtime) StartAgentTokenRefresh(context.Context)         {}
 func (r *Runtime) StartCredentialWatchdog(context.Context)        {}
 func (r *Runtime) StartCopilotSessionRefresh(context.Context)     {}
 func (r *Runtime) StartTranscriptActivityRefresh(context.Context) {}
+func (r *Runtime) StartRepeatFailureMonitor(context.Context)      {}
 
 // ---- Authorizer (fail closed) ----
 
@@ -896,58 +909,6 @@ func (r *Runtime) AuthorizeMerge(agentName string, fileUID int, repo string) err
 
 func (r *Runtime) AuthorizeReviewRequest(agentName string, fileUID int) error {
 	return r.authorize(api.AuthorizeRequest{Action: api.AuthorizeReviewRequest, Agent: agentName, FileUID: fileUID})
-}
-
-// ---- watchdog.Source over the wire ----
-
-// WatchdogSource returns the server's watchdog seam, the way
-// *agent.Manager.WatchdogSource does in-process, so crux/runtime's
-// NewWatchdogFleet can compose a fleet for a sidecar.
-func (r *Runtime) WatchdogSource() watchdog.Source { return source{r} }
-
-type source struct{ r *Runtime }
-
-func (s source) AgentNames() []string {
-	ctx, cancel := s.r.ctx()
-	defer cancel()
-	return s.r.names(ctx, "WatchdogSource.AgentNames", http.MethodGet, api.PathWatchdogAgents)
-}
-
-func (s source) observe(name string) (api.WatchdogObservation, error) {
-	var o api.WatchdogObservation
-	err := s.r.call(http.MethodGet, api.WatchdogPath(esc(name)), nil, &o)
-	return o, err
-}
-
-func (s source) Observe(name string) (watchdog.Observation, error) {
-	o, err := s.observe(name)
-	if err != nil {
-		return watchdog.Observation{}, err
-	}
-	return watchdog.Observation{
-		Backend: o.Backend, SessionExists: o.SessionExists, Pane: o.Pane, HasCLIMarker: o.HasCLIMarker,
-		ShowsLoginPrompt: o.ShowsLoginPrompt, LastChange: o.LastChange, StartedAt: o.StartedAt,
-		AuthAvailable: o.AuthAvailable, AuthKnown: o.AuthKnown, CredentialProven: o.CredentialProven,
-		ProviderErrorClass: o.ProviderErrorClass, ProviderErrorLine: o.ProviderErrorLine,
-	}, nil
-}
-
-func (s source) LastProduction(name string) (time.Time, bool) {
-	o, err := s.observe(name)
-	if err != nil || o.LastProduction == nil {
-		return time.Time{}, false
-	}
-	return *o.LastProduction, true
-}
-
-func (s source) SetConditions(name string, conds []crux.Condition) {
-	wire := make([]api.Condition, 0, len(conds))
-	for _, c := range conds {
-		wire = append(wire, api.Condition{Type: string(c.Type), Status: string(c.Status), Reason: c.Reason, Message: c.Message, LastTransitionTime: c.LastTransitionTime})
-	}
-	if err := s.r.call(http.MethodPut, api.WatchdogConditionsPath(esc(name)), api.Conditions{Conditions: wire}, nil); err != nil {
-		s.r.drop("WatchdogSource.SetConditions", err, "agent", name)
-	}
 }
 
 var _ crux.Runtime = (*Runtime)(nil)

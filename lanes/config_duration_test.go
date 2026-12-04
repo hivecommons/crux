@@ -55,4 +55,3 @@ func TestLoadConfigSurfacesDurationError(t *testing.T) {
 		t.Fatalf("expected invalid duration error, got %v", err)
 	}
 }
-

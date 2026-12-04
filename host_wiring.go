@@ -42,6 +42,18 @@ type Host interface {
 	SetGatewayBackendChecker(fn func(backend string) bool)
 	SetExplainModeDefaultResolver(fn func() string)
 	SetRepoAutoMergeEnabledResolver(fn func(repo string) bool)
+	// SetAdvisorEnabledResolver and SetAdvisorRolesResolver feed the advisor
+	// lane (#9722): whether the advisor reviews an agent, and the live
+	// model_roles map its OMP extension reads. Both resolve per launch.
+	SetAdvisorEnabledResolver(fn func(agentName string) bool)
+	SetAdvisorRolesResolver(fn func() map[string]config.ModelRole)
+	// SetRepeatFailureEnabledResolver feeds the neutral BASH_ENV route for
+	// repeat-failure capture (#14574): whether the monitor is on at launch.
+	SetRepeatFailureEnabledResolver(fn func() bool)
+	// SetRepeatFailureConfigResolver feeds the repeat-failure monitor (#14558)
+	// the live repeat_failure block so threshold and window changes apply on
+	// the next tick.
+	SetRepeatFailureConfigResolver(fn func() *config.RepeatFailureConfig)
 	SetKickLogSourceResolver(fn func() string)
 	SetInferenceCallbacks(setRoute func(agentName, backend, model string), clearRoute func(agentName string))
 	SetSandboxConfig(cfg config.AgentSandboxConfig)

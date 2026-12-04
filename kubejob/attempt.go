@@ -152,6 +152,9 @@ func (l *Launcher) runAttempt(ctx context.Context, spec sandbox.LaunchSpec, ns, 
 		}
 	}
 
+	if spec.OnStarted != nil {
+		spec.OnStarted()
+	}
 	waitCtx, abortWait := context.WithCancel(ctx)
 	defer abortWait()
 	var copying *copyRun

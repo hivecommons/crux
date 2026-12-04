@@ -152,6 +152,25 @@ func sharedClaudeBridgeTarget() string {
 	return filepath.Join(sharedAgentHome, claudeHomeDirName, claudeCredentialsFileName)
 }
 
+// claudeCredentialBridgeBroken reports whether a regular file has replaced the
+// agent's credential symlink. Read-only (one Lstat, plus two directory
+// resolutions only when that Lstat finds a regular file), so it is cheap
+// enough for the status snapshot. It follows the same rule as the repair: the
+// legacy layout, where the link path resolves to the shared credential itself,
+// is not a broken bridge and is never reported as one.
+func claudeCredentialBridgeBroken(agentName string, uid int, backend string) bool {
+	link, target, ok := claudeCredentialBridgePaths(agentName, uid, backend)
+	if !ok {
+		return false
+	}
+	info, err := os.Lstat(link)
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	same, err := claudeBridgeLinkIsTarget(link, target)
+	return err == nil && !same
+}
+
 // errClaudeBridgeLinkIsTarget: the agent's credential path IS the shared
 // credential, so there is no private copy to move aside and no link to
 // restore (a legacy whole-directory ~/.claude symlink). Moving that file aside

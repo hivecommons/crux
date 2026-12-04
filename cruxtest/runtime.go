@@ -10,6 +10,7 @@ import (
 	"github.com/hivecommons/crux/agent"
 	"github.com/hivecommons/crux/config"
 	"github.com/hivecommons/crux/pushbroker"
+	"github.com/hivecommons/crux/sandbox"
 )
 
 // Runtime adds fixture controls to the production runtime surface. Consumer
@@ -28,6 +29,9 @@ type Runtime interface {
 	KickLogSource() string
 	SetInferenceCallbacks(setRoute func(name, backend, model string), clearRoute func(name string))
 	SetSandboxConfig(config.AgentSandboxConfig)
+	// SetSandboxLauncher substitutes the OCI launcher so kick-path tests can
+	// run a sandboxed agent without a container runtime.
+	SetSandboxLauncher(sandbox.Launcher)
 
 	// Boot tests read back the sandbox wiring they installed and inject
 	// sandbox audit rows.

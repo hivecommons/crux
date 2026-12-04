@@ -9,14 +9,41 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/hivecommons/crux"
+	"github.com/hivecommons/crux/advisorhook"
 	"github.com/hivecommons/crux/config"
 	"github.com/hivecommons/crux/gitidentity"
 	"github.com/hivecommons/crux/jev"
 )
+
+// buildCommit is the running binary's ldflags-stamped short commit, recorded
+// once at boot by SetBuildCommit. Launched agents receive it as HIVE_SHA when
+// the hive's own environment does not set one, so their identity footers
+// carry the real build instead of "unknown" (#11220).
+var buildCommit string
+
+// SetBuildCommit records the running binary's short commit. Empty or
+// "unknown" leaves agents without a defaulted HIVE_SHA.
+func SetBuildCommit(short string) {
+	short = strings.TrimSpace(short)
+	if short == "unknown" {
+		short = ""
+	}
+	buildCommit = short
+}
+
+// agentHiveSHA is the HIVE_SHA handed to agents: the operator's explicit
+// value wins, otherwise the binary's own commit.
+func agentHiveSHA() string {
+	if sha := os.Getenv("HIVE_SHA"); sha != "" {
+		return sha
+	}
+	return buildCommit
+}
 
 // agentNoProxy returns the NO_PROXY value handed to agents: loopback plus the
 // host of OMP_AUTH_BROKER_URL, and only that host. An unset, unparsable or
@@ -28,16 +55,15 @@ import (
 var noProxyHostRe = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*$`)
 
 func agentNoProxy() string {
-	const loopback = "127.0.0.1,localhost,::1"
 	u, err := url.Parse(strings.TrimSpace(os.Getenv("OMP_AUTH_BROKER_URL")))
 	if err != nil {
-		return loopback
+		return loopbackNoProxy
 	}
 	host := u.Hostname()
 	if net.ParseIP(host) == nil && !noProxyHostRe.MatchString(host) {
-		return loopback
+		return loopbackNoProxy
 	}
-	return loopback + "," + host
+	return loopbackNoProxy + "," + host
 }
 
 func (m *Manager) buildBootstrapPrompt(agent *AgentProcess) string {
@@ -202,6 +228,18 @@ func agentGitIdentity(agentName string, botUserID int64, appBotLogin string) (na
 	return gitidentity.AgentIdentity(agentName)
 }
 
+// ProxyCACertPath is the egress proxy CA that agents trust through
+// NODE_EXTRA_CA_CERTS and GIT_SSL_CAINFO.
+const ProxyCACertPath = proxyCACertPath
+
+const loopbackNoProxy = "127.0.0.1,localhost,::1"
+
+// ProxyURL is the local egress proxy URL agents receive as HTTP(S)_PROXY. It
+// carries no userinfo: the proxy names the caller from the socket UID.
+func ProxyURL() string {
+	return fmt.Sprintf("http://127.0.0.1:%d", proxyListenPort)
+}
+
 // bobSessionLabel is the bob reporting label (#11273): the per-agent
 // bob.session_label (or legacy bob_display_name), falling back to
 // governor.bob.session_prefix + agent name. It never alters the functional
@@ -285,19 +323,23 @@ func (m *Manager) agentEnvPairs(agent *AgentProcess) []agentEnvPair {
 	// Agent identification uses UID-based /proc/net/tcp lookup instead of
 	// Proxy-Authorization headers. GIT_TERMINAL_PROMPT=0 prevents git from
 	// prompting for proxy credentials.
-	proxyURL := fmt.Sprintf("http://127.0.0.1:%d", proxyListenPort)
+	proxyURL := ProxyURL()
 	vars = append(vars, agentEnvPair{"HTTPS_PROXY", proxyURL, false})
 	vars = append(vars, agentEnvPair{"HTTP_PROXY", proxyURL, false})
 	// Loopback must never traverse the hive proxy for any backend: an agent
-	// polling a local dev server would otherwise get proxy-side dial errors (#14076).
+	// polling a local dev server would otherwise get proxy-side dial errors
+	// (#14076), and a repo's own tests must see real connection errors
+	// instead of the proxy's 502.
 	// The credential broker (OMP_AUTH_BROKER_URL) usually sits on a private
 	// address the proxy's plain-forward guard refuses, so its host bypasses
 	// the proxy too (#15432).
-	vars = append(vars, agentEnvPair{"NO_PROXY", agentNoProxy(), false})
+	noProxy := agentNoProxy()
+	vars = append(vars, agentEnvPair{"NO_PROXY", noProxy, false})
+	vars = append(vars, agentEnvPair{"no_proxy", noProxy, false})
 	vars = append(vars, agentEnvPair{"HIVE_PROXY_AGENT", agent.Name, false})
 	vars = append(vars, agentEnvPair{"GIT_TERMINAL_PROMPT", "0", false})
 	vars = append(vars, agentEnvPair{"NODE_EXTRA_CA_CERTS", proxyCACertPath, false})
-	if sha := os.Getenv("HIVE_SHA"); sha != "" {
+	if sha := agentHiveSHA(); sha != "" {
 		vars = append(vars, agentEnvPair{"HIVE_SHA", sha, false})
 	}
 	if advisory := os.Getenv("HIVE_ADVISORY_ISSUE"); advisory != "" {
@@ -493,12 +535,25 @@ func (m *Manager) agentEnvPairs(agent *AgentProcess) []agentEnvPair {
 		vars = append(vars, agentEnvPair{jev.ModeEnvVar, agent.Config.JevMode, false})
 		vars = append(vars, agentEnvPair{jev.EndpointEnvVar, jev.DefaultEndpoint, false})
 	}
+	// Advisor lane (#9722): the turn-end hook (`hive advisor-hook`) reads the
+	// hive's loopback advise endpoint from this variable. Exported only when
+	// the advisor is on for the agent; it carries no credential — the hive
+	// names the caller from the socket UID, exactly like the Jev endpoint.
+	if m.advisorEnabledFor(agent.Name) {
+		vars = append(vars, agentEnvPair{advisorhook.EndpointEnvVar, advisorhook.DefaultEndpoint, false})
+	}
+	// Repeat-failure check (#14550): BASH_ENV names the Hive-owned record
+	// script and SHELL is forced to bash, only while the check is on and only
+	// for backends that run commands in a fresh bash. See
+	// repeat_failure_bash_env.go.
+	vars = append(vars, m.repeatFailureEnvPairs(agent, backend)...)
 	// Export the RESOLVED explain mode, not the raw config value, so an agent's
 	// skills and helper scripts see the same answer the kick suffix acted on
 	// (including inheritance from the hive-wide default and the off fallback for
 	// an invalid value). Always exported, off included, so a script can branch on
 	// it without having to re-derive the precedence rules itself.
 	vars = append(vars, agentEnvPair{config.ExplainModeEnvVar, resolveExplainMode(agent.Config, m.explainModeDefault()), false})
+	vars = append(vars, m.experimentEnvPairs(agent)...)
 	// GIT_SSL_CAINFO only — NOT SSL_CERT_FILE (that breaks Copilot API TLS)
 	vars = append(vars, agentEnvPair{"GIT_SSL_CAINFO", proxyCACertPath, false})
 	if m.agentTokenCacheEnabled(agent) {
@@ -571,17 +626,14 @@ func (m *Manager) agentEnvPairs(agent *AgentProcess) []agentEnvPair {
 		vars = append(vars, agentEnvPair{"CODEX_HOME", codexHomePath(agent.Name), false})
 	}
 
+	// Advisor lane (#9724): Copilot CLI has no hooks launch flag, so hive points
+	// COPILOT_HOME at the agent's own hive-provisioned .copilot directory, whose
+	// hooks directory carries the advisor's hook file.
+	if backend == config.AdvisorCopilotBackend && m.advisorHooksActive(agent, backend) {
+		vars = append(vars, agentEnvPair{"COPILOT_HOME", advisorCopilotHome(agent), false})
+	}
+
 	for _, conn := range agent.Config.Connections {
-		// An mcp connection's token reaches the CLI only as ${VAR} in its
-		// --mcp-config header (connectionMCPFlags), so export it as a secret.
-		if conn.Type == "mcp" {
-			if conn.Auth != nil && conn.Auth.Type == "env" && conn.Auth.EnvVar != "" {
-				if tokenVal := os.Getenv(conn.Auth.EnvVar); tokenVal != "" {
-					vars = append(vars, agentEnvPair{conn.Auth.EnvVar, tokenVal, true})
-				}
-			}
-			continue
-		}
 		if conn.Type != "api" {
 			continue
 		}
@@ -598,4 +650,28 @@ func (m *Manager) agentEnvPairs(agent *AgentProcess) []agentEnvPair {
 	}
 
 	return vars
+}
+
+// experimentEnvPairs exports the experimentation-engine settings to an agent
+// carrying the experimenter role, and nothing to any other agent: the
+// agent's own engine (config.NousEngineEnv, from its config) and the hive's
+// resolved dispatcher and data root (ProjectContext.ExperimentEnv). Keys are
+// sorted so the launch command is deterministic.
+func (m *Manager) experimentEnvPairs(agent *AgentProcess) []agentEnvPair {
+	if agent == nil || !agent.Config.IsExperimenter() {
+		return nil
+	}
+	pairs := []agentEnvPair{{config.NousEngineEnv, agent.Config.ExperimentEngine(), false}}
+	keys := make([]string, 0, len(m.project.ExperimentEnv))
+	for k := range m.project.ExperimentEnv {
+		if k == config.NousEngineEnv {
+			continue
+		}
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		pairs = append(pairs, agentEnvPair{k, m.project.ExperimentEnv[k], false})
+	}
+	return pairs
 }

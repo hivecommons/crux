@@ -48,6 +48,7 @@ const (
 	PathCopilotCred     = "/" + Version + "/credentials/copilot"
 	PathClaudeCred      = "/" + Version + "/credentials/claude"
 	PathClaudeReload    = PathClaudeCred + "/reload"
+	PathOmpHomes        = "/" + Version + "/credentials/omp/homes"
 	PathBackends        = "/" + Version + "/backends"
 	PathAudit           = "/" + Version + "/audit"
 	PathTrajectory      = "/" + Version + "/trajectory"
@@ -112,9 +113,12 @@ type SnapshotList struct {
 }
 
 // RestartRequest is the body of POST /v1/agents/{name}/restart. A non-empty
-// Bootstrap selects Lifecycle.RestartWithBootstrap.
+// Bootstrap selects Lifecycle.RestartWithBootstrap; ModelChange selects
+// Lifecycle.RestartAfterModelChange, with By as its acting user.
 type RestartRequest struct {
-	Bootstrap string `json:"bootstrap,omitempty"`
+	Bootstrap   string `json:"bootstrap,omitempty"`
+	ModelChange bool   `json:"model_change,omitempty"`
+	By          string `json:"by,omitempty"`
 }
 
 // PauseRequest is the body of POST /v1/agents/{name}/pause. By selects
@@ -275,6 +279,12 @@ type CopilotCredential struct {
 // (Credentials.ClaudeCredentialCandidatePaths).
 type ClaudeCredential struct {
 	CandidatePaths []string `json:"candidate_paths"`
+}
+
+// OmpHomes is the body of GET /v1/credentials/omp/homes
+// (Credentials.OmpAgentHomes).
+type OmpHomes struct {
+	Homes []string `json:"homes"`
 }
 
 // ResumeHandle mirrors crux.ResumeHandle.
@@ -627,15 +637,16 @@ type Route struct {
 // holds this table and the interface to each other.
 var RuntimeRoutes = map[string]Route{
 	// Lifecycle
-	"Start":                {"POST", PathAgents + "/{name}/start"},
-	"Stop":                 {"POST", PathAgents + "/{name}/stop"},
-	"Restart":              {"POST", PathAgents + "/{name}/restart"},
-	"RestartWithBootstrap": {"POST", PathAgents + "/{name}/restart"},
-	"Pause":                {"POST", PathAgents + "/{name}/pause"},
-	"PauseBy":              {"POST", PathAgents + "/{name}/pause"},
-	"Resume":               {"POST", PathAgents + "/{name}/resume"},
-	"IsPaused":             {"GET", PathAgents + "/{name}"},
-	"ResetRestartCount":    {"DELETE", PathAgents + "/{name}/restart-count"},
+	"Start":                   {"POST", PathAgents + "/{name}/start"},
+	"Stop":                    {"POST", PathAgents + "/{name}/stop"},
+	"Restart":                 {"POST", PathAgents + "/{name}/restart"},
+	"RestartWithBootstrap":    {"POST", PathAgents + "/{name}/restart"},
+	"RestartAfterModelChange": {"POST", PathAgents + "/{name}/restart"},
+	"Pause":                   {"POST", PathAgents + "/{name}/pause"},
+	"PauseBy":                 {"POST", PathAgents + "/{name}/pause"},
+	"Resume":                  {"POST", PathAgents + "/{name}/resume"},
+	"IsPaused":                {"GET", PathAgents + "/{name}"},
+	"ResetRestartCount":       {"DELETE", PathAgents + "/{name}/restart-count"},
 	// Observer
 	"GetStatus":       {"GET", PathAgents + "/{name}/snapshot"},
 	"GetStatusFast":   {"GET", PathAgents + "/{name}/snapshot"},
@@ -646,13 +657,14 @@ var RuntimeRoutes = map[string]Route{
 	"CaptureFullLog":  {"GET", PathAgents + "/{name}/logs"},
 	"FullLogHeader":   {"GET", PathAgents + "/{name}/logs"},
 	// Kicker
-	"SendKick":          {"POST", PathAgents + "/{name}/kick"},
-	"SendKickAsync":     {"POST", PathAgents + "/{name}/kick"},
-	"ValidateKick":      {"POST", PathAgents + "/{name}/kick/validate"},
-	"KickDispatchState": {"GET", PathAgents + "/{name}/kick"},
-	"ListKickLogs":      {"GET", PathAgents + "/{name}/kicklogs"},
-	"ReadKickLog":       {"GET", PathAgents + "/{name}/kicklogs/{id}"},
-	"SetKickObserver":   {"GET", PathEvents},
+	"SendKick":           {"POST", PathAgents + "/{name}/kick"},
+	"SendKickAsync":      {"POST", PathAgents + "/{name}/kick"},
+	"SendKickWithSource": {"POST", PathAgents + "/{name}/kick"},
+	"ValidateKick":       {"POST", PathAgents + "/{name}/kick/validate"},
+	"KickDispatchState":  {"GET", PathAgents + "/{name}/kick"},
+	"ListKickLogs":       {"GET", PathAgents + "/{name}/kicklogs"},
+	"ReadKickLog":        {"GET", PathAgents + "/{name}/kicklogs/{id}"},
+	"SetKickObserver":    {"GET", PathEvents},
 	// Definitions
 	"AddAgent":               {"POST", PathDefinitions},
 	"RemoveAgent":            {"DELETE", PathAgents + "/{name}"},
@@ -683,6 +695,7 @@ var RuntimeRoutes = map[string]Route{
 	"ActivateCopilotToken":           {"PUT", PathCopilotCred},
 	"ReloadClaudeToken":              {"POST", PathClaudeReload},
 	"ClaudeCredentialCandidatePaths": {"GET", PathClaudeCred},
+	"OmpAgentHomes":                  {"GET", PathOmpHomes},
 	// Resumer
 	"ResumeHandle":   {"GET", PathAgents + "/{name}/session"},
 	"SendResumeKick": {"POST", PathAgents + "/{name}/session/kick"},
@@ -724,6 +737,7 @@ var RuntimeRoutes = map[string]Route{
 	"StartCredentialWatchdog":        {"GET", PathHealth},
 	"StartCopilotSessionRefresh":     {"GET", PathHealth},
 	"StartTranscriptActivityRefresh": {"GET", PathHealth},
+	"StartRepeatFailureMonitor":      {"GET", PathHealth},
 	// Authorizer
 	"AuthorizePROpen":        {"POST", PathAuthorize},
 	"AuthorizePushBranch":    {"POST", PathAuthorize},
@@ -740,92 +754,4 @@ var WatchdogRoutes = map[string]Route{
 	"Observe":        {"GET", PathAgents + "/{name}/watchdog"},
 	"LastProduction": {"GET", PathAgents + "/{name}/watchdog"},
 	"SetConditions":  {"PUT", PathAgents + "/{name}/watchdog/conditions"},
-}
-
-// HostSetterKind says how a crux.Host setter reaches a sidecar runtime
-// (hivecommons/hive#14138 stage 4).
-type HostSetterKind string
-
-const (
-	// HostSetterEvent: the setter installs an observer; the sidecar's
-	// runtime emits the observation on the event stream and hive's host
-	// shim invokes the observer from it. Via is the event type.
-	HostSetterEvent HostSetterKind = "event"
-	// HostSetterCallback: the setter hands the runtime a hive-provided
-	// value or call; the sidecar's runtime reaches the equivalent on the
-	// hive callback endpoint (crux/api/callback). Via is the route.
-	HostSetterCallback HostSetterKind = "callback"
-	// HostSetterRoute: hive pushes the value to the runtime over the
-	// runtime API. Via is the route.
-	HostSetterRoute HostSetterKind = "route"
-	// HostSetterConfig: the sidecar reads the value from its own
-	// configuration. Via is the key.
-	HostSetterConfig HostSetterKind = "config"
-	// HostSetterInProcessOnly: the setter has no serialisable form and the
-	// sidecar runtime uses its own in-process equivalent. Via says what.
-	HostSetterInProcessOnly HostSetterKind = "inprocess"
-)
-
-// Callback endpoint routes the table refers to, spelled here because
-// crux/api/callback imports this package; its tests hold the two in step.
-const (
-	hostViaPolicy          = "GET /v1/policy"
-	hostViaRepoAutoMerge   = "POST /v1/policy/repo-auto-merge"
-	hostViaTokens          = "POST /v1/tokens"
-	hostViaMint            = "POST /v1/tokens/mint"
-	hostViaBobCredential   = "GET /v1/bob/credential"
-	hostViaLinear          = "GET /v1/linear/credential"
-	hostViaPulls           = "POST /v1/pulls"
-	hostViaInferenceRoutes = "PUT|DELETE /v1/inference/routes/{agent}"
-	hostViaEffects         = "POST /v1/effects, POST /v1/effects/{id}/end"
-	hostViaConditions      = "POST /v1/conditions"
-	hostViaKnowledgeAdvise = "POST /v1/knowledge/advise"
-)
-
-// HostSetters maps every crux.Host setter to how a sidecar runtime gets
-// what an in-process runtime is handed through it. crux/api/client's parity
-// test holds this table and the interface to each other, so a new setter
-// cannot be added without saying how the sidecar is served.
-var HostSetters = map[string]HostSetter{
-	// Credentials -> hive callback endpoint (stage 2; the mint issuer and
-	// Bob key in stage 4).
-	"SetAppAuth":                  {HostSetterCallback, hostViaTokens},
-	"SetAgentMint":                {HostSetterCallback, hostViaMint},
-	"SetLinearCredentialResolver": {HostSetterCallback, hostViaLinear},
-	"SetBobAPIKeyResolver":        {HostSetterCallback, hostViaBobCredential},
-	"SetBobKeySourceResolver":     {HostSetterCallback, hostViaBobCredential},
-	"SetSandboxPushMinter":        {HostSetterCallback, hostViaTokens},
-	"SetSandboxPRClient":          {HostSetterCallback, hostViaPulls},
-
-	// Policy -> the hive callback's policy snapshot (stage 4).
-	"SetBuildInfo":                    {HostSetterCallback, hostViaPolicy},
-	"SetGatewayBackendChecker":        {HostSetterCallback, hostViaPolicy},
-	"SetExplainModeDefaultResolver":   {HostSetterCallback, hostViaPolicy},
-	"SetRepoAutoMergeEnabledResolver": {HostSetterCallback, hostViaRepoAutoMerge},
-	"SetKickLogSourceResolver":        {HostSetterCallback, hostViaPolicy},
-	"SetSandboxConfig":                {HostSetterCallback, hostViaPolicy},
-	"SetDeadSessionRecoveryOwner":     {HostSetterCallback, hostViaPolicy},
-
-	// Calls into hive -> their own callback families (stage 4).
-	"SetInferenceCallbacks":      {HostSetterCallback, hostViaInferenceRoutes},
-	"SetSandboxMutationBoundary": {HostSetterCallback, hostViaEffects},
-	// The mid-task knowledge adviser: the hive's policy snapshot says whether
-	// the route is on (knowledge.sidecar_advise, default off), and the route
-	// carries each scope and its advice (hivecommons/hive#17157).
-	"SetKnowledgeAdviser": {HostSetterCallback, hostViaPolicy + ", " + hostViaKnowledgeAdvise},
-
-	// Observers -> the event stream (stage 3). Conditions also go back
-	// over the callback so hive's fleet report sees them.
-	"SetKickOutcomeObserver":     {HostSetterEvent, EventKickOutcome},
-	"SetPauseTransitionObserver": {HostSetterEvent, EventPauseTransition},
-	"SetRelaunchObserver":        {HostSetterEvent, EventRelaunch},
-	"SetPersistPauseCallback":    {HostSetterEvent, EventPausePersist},
-	"SetRecordPromptCallback":    {HostSetterEvent, EventPrompt},
-	"SetSandboxAuditCallback":    {HostSetterEvent, EventSandboxAudit},
-	"SetAuditSink":               {HostSetterEvent, EventAudit},
-	"SetConditionReporter":       {HostSetterEvent, EventCondition + ", " + hostViaConditions},
-	// In-process only.
-	"SetSpanStarter":            {HostSetterInProcessOnly, "OpenTelemetry global tracer in the runtime process; trajectory events are independent of spans"},
-	"SetSandboxGitHubReadRelay": {HostSetterInProcessOnly, "the relay holds the read-only GitHub credential and Enroll is a Go call into hive's proxy; neither crosses into a runtime process, so a sidecar runtime's Job kicks read GitHub without the relay (hivecommons/hive#18865)"},
-	"SetSandboxInferenceRelay":  {HostSetterInProcessOnly, "Enroll is a Go call into hive's proxy and the translator holds the gateway key; a sidecar runtime's Job kicks reach inference as they did before the listener (hivecommons/hive#19619)"},
 }

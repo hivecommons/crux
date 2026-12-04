@@ -23,12 +23,9 @@ const (
 	gatewayAPIKeyFileFieldFormat = "governor.gateways[%s].api_key_file"
 )
 
-// SecretFileRoots returns a copy of the directories an api_key_file may live
-// under (see SecretFilePathAllowed). Safe to show to operators: these are
-// paths, never key material.
-func SecretFileRoots() []string {
-	return append([]string(nil), secretFileRoots...)
-}
+// SecretFileRoots (agent_secret_files.go) returns a copy of the directories
+// an api_key_file may live under (see SecretFilePathAllowed). Safe to show to
+// operators: these are paths, never key material.
 
 // keyFileSkipped reports whether p is a configured key file the resolvers will
 // refuse to read (set, but outside the allowed dirs).

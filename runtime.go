@@ -65,6 +65,11 @@ type Lifecycle interface {
 	// RestartWithBootstrap relaunches an agent with a one-off bootstrap
 	// prompt.
 	RestartWithBootstrap(ctx context.Context, name, prompt string) error
+	// RestartAfterModelChange is Restart for an operator's model or backend
+	// change: it first lifts a pause the CLI's model rejection put on the
+	// agent, and no other pause. by is the acting user, if known. Dashboard:
+	// api_agent_config.go, api_agent_control.go.
+	RestartAfterModelChange(ctx context.Context, name, by string) error
 	// Pause quiesces an agent with a machine trigger and a human reason.
 	// Dashboard: api_packs.go (ACMM pack level).
 	Pause(name, trigger, reason string) error
@@ -117,6 +122,9 @@ type Kicker interface {
 	// result is observed through KickDispatchState. Dashboard:
 	// api_agent_control.go.
 	SendKickAsync(name string, message string) (started bool, err error)
+	// SendKickWithSource is SendKick with the kick's origin recorded on its
+	// kick record. Dashboard: actions_oidc.go.
+	SendKickWithSource(name string, message string, source string) error
 	// ValidateKick reports why a kick to name would be refused without
 	// sending one. Dashboard: api_agent_control.go.
 	ValidateKick(name string) error
@@ -210,6 +218,9 @@ type Credentials interface {
 	// ClaudeCredentialCandidatePaths lists where the runtime looks for Claude
 	// credentials. Dashboard: cli_models.go.
 	ClaudeCredentialCandidatePaths() []string
+	// OmpAgentHomes lists the omp agents' HOMEs, where their sign-ins live.
+	// Dashboard: cli_models_omp.go.
+	OmpAgentHomes() []string
 }
 
 // Resumer is backend-native session resume: naming the conversation that
@@ -323,6 +334,7 @@ type Background interface {
 	StartCredentialWatchdog(ctx context.Context)
 	StartCopilotSessionRefresh(ctx context.Context)
 	StartTranscriptActivityRefresh(ctx context.Context)
+	StartRepeatFailureMonitor(ctx context.Context)
 }
 
 // Authorizer is the per-request gate the host's relay watchers consult

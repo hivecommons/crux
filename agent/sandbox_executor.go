@@ -10,12 +10,14 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hivecommons/crux"
 	"github.com/hivecommons/crux/cline"
 	"github.com/hivecommons/crux/config"
 	"github.com/hivecommons/crux/effects"
+	"github.com/hivecommons/crux/internal/textutil"
 	"github.com/hivecommons/crux/kubejob"
 	"github.com/hivecommons/crux/logscrub"
 	"github.com/hivecommons/crux/outputschema"
@@ -114,9 +116,6 @@ type SandboxKickSpec struct {
 	InferenceRouted bool
 	// ClaudeContextEnv holds per-kick context and compaction settings.
 	ClaudeContextEnv map[string]string
-	// SubstrateBroker is hive's phase-3 broker when this agent opts in and
-	// one is running (#17933); nil runs phase 2.
-	SubstrateBroker *SubstrateBrokerInstall
 
 	// Trusted host App identity, captured at kick creation; never from the
 	// sandbox's git configuration.
@@ -219,9 +218,10 @@ type SandboxExecutor struct {
 	// InferenceRelay, when set, points a Job kick with InferenceRouted at
 	// hive's inference translator through a per-kick key (#19619).
 	InferenceRelay SandboxInferenceRelay
+	onStarted      func()
 }
 
-func (e *SandboxExecutor) runKick(ctx context.Context, spec SandboxKickSpec, brokerState *substrateBrokerState) (SandboxKickResult, error) {
+func (e *SandboxExecutor) Run(ctx context.Context, spec SandboxKickSpec) (SandboxKickResult, error) {
 	var res SandboxKickResult
 	if spec.Timeout <= 0 {
 		spec.Timeout = DefaultSandboxKickTimeout
@@ -292,26 +292,35 @@ func (e *SandboxExecutor) runKick(ctx context.Context, spec SandboxKickSpec, bro
 	inferenceEnv, releaseInference := e.enrollInferenceRelay(spec, workspace)
 	defer releaseInference()
 	inferenceEnv = mergeSandboxEnv(inferenceEnv, spec.ClaudeContextEnv)
-	brokerLaunch := e.brokerLaunch(spec, workspace, baseSHA, brokerState)
 	runCtx, cancel := context.WithTimeout(ctx, spec.Timeout)
 	defer cancel()
+	var notifyStarted func()
+	if e.onStarted != nil {
+		var once sync.Once
+		notifyStarted = func() { once.Do(e.onStarted) }
+	}
 	sres, runErr := e.launcher().Run(runCtx, sandbox.LaunchSpec{
-		Broker:         brokerLaunch,
 		Image:          spec.Image,
 		Name:           sandbox.LaunchName(spec.Agent),
 		Workspace:      workspace,
 		WorkspaceMount: sandbox.DefaultWorkspaceMount,
 		WorkDir:        sandbox.DefaultWorkspaceMount,
 		Command:        command,
-		Env:            mergeSandboxEnv(mergeSandboxEnv(mergeSandboxEnv(spool.sandboxEnv(), inferenceEnv), relayEnv), sandboxGitIdentityEnv(spec)),
+		Env:            mergeSandboxEnv(mergeSandboxEnv(spool.sandboxEnv(), inferenceEnv), relayEnv),
 		EnvAllowlist:   spec.EnvAllowlist,
 		NetworkMode:    spec.NetworkMode,
 		PidsLimit:      spec.PidsLimit,
 		ClineProvider:  provider,
+		OnStarted:      notifyStarted,
 		// hive-review and the other sandbox-safe relays come from hive, not
 		// the project image (#18512).
 		Relays: true,
 	})
+	// Launchers that only report a final successful result still prove the
+	// run was accepted; do not infer acceptance from queueing alone.
+	if runErr == nil && notifyStarted != nil {
+		notifyStarted()
+	}
 	if provider != nil {
 		sres.Stdout = provider.Redact(sres.Stdout)
 		sres.Stderr = provider.Redact(sres.Stderr)
@@ -399,12 +408,6 @@ func (e *SandboxExecutor) runKick(ctx context.Context, spec SandboxKickSpec, bro
 		res.Error = err.Error()
 		return res, err
 	}
-	// What the broker published during the run (#17933), if anything.
-	brokerTip, brokerPushed, brokerPR, brokerPRAttributed := brokerState.snapshot()
-	if brokerPushed != "" && spec.TargetPR > 0 {
-		// The PR's head is now what the broker pushed.
-		spec.targetHead = brokerPushed
-	}
 	if spec.TargetPR > 0 {
 		// The PR may have closed, changed hands or moved while the sandbox
 		// ran: ask again, and push nothing unless it is still this agent's
@@ -415,21 +418,9 @@ func (e *SandboxExecutor) runKick(ctx context.Context, spec SandboxKickSpec, bro
 			return res, err
 		}
 	}
-	if brokerPushed != "" && headSHA != brokerTip && brokerTip != brokerPushed {
-		res.PRWithheld = errBrokerRewrote.Error()
-		err := fmt.Errorf("%w; %d commit(s) not pushed", errBrokerRewrote, count)
-		res.Error = err.Error()
-		return res, err
-	}
 	var appBotUserID int64
 	if spec.appBotUserID != nil {
 		appBotUserID = spec.appBotUserID()
-	}
-	lease := spec.targetHead
-	if lease == "" {
-		// A branch the broker already published is only ever moved forward
-		// from what it pushed.
-		lease = brokerPushed
 	}
 	broker := &pushbroker.Broker{
 		Workspace:    workspace,
@@ -444,19 +435,12 @@ func (e *SandboxExecutor) runKick(ctx context.Context, spec SandboxKickSpec, bro
 		Runner:       e.runner(),
 		Logger:       e.Logger,
 		Mutation:     e.Mutation,
-		LeaseSHA:     lease,
+		LeaseSHA:     spec.targetHead,
 		// The workspace was cloned from this forge; the broker pushes to it
 		// and nowhere else.
 		RemoteBaseURL: spec.ForgeBaseURL,
 	}
-	var bres pushbroker.Result
-	var brokerErr error
-	if brokerPushed != "" && headSHA == brokerTip {
-		// Nothing new since the broker published the branch.
-		bres = pushbroker.Result{Workspace: workspace, Repo: broker.Repo, Branch: spec.Branch, Remote: broker.Remote, Commit: brokerPushed, Pushed: true}
-	} else {
-		bres, brokerErr = broker.Run(ctx)
-	}
+	bres, brokerErr := broker.Run(ctx)
 	res.Broker = &bres
 	if brokerErr != nil {
 		res.Error = brokerErr.Error()
@@ -467,11 +451,6 @@ func (e *SandboxExecutor) runKick(ctx context.Context, spec SandboxKickSpec, bro
 		// open, and the PR's credit was recorded when it was opened.
 		res.TargetPR = spec.TargetPR
 		res.PR = &crux.PRResult{Number: spec.TargetPR, URL: spec.targetURL, AlreadyExisted: true}
-		return res, nil
-	}
-	if brokerPR != nil {
-		// The actor opened its PR through the broker during the run.
-		res.PR, res.PRAttributed = brokerPR, brokerPRAttributed
 		return res, nil
 	}
 	if e.PRClient != nil && bres.Pushed {
@@ -493,6 +472,53 @@ func (e *SandboxExecutor) runKick(ctx context.Context, spec SandboxKickSpec, bro
 	return res, nil
 }
 
+// sandboxPRText resolves the title and body for the PR the executor opens on
+// the agent's behalf. Precedence: files the agent wrote into .hive/ in the
+// workspace, then the HEAD commit's subject and body, then a generic
+// placeholder naming the agent. The Job never holds a GitHub credential, so
+// this is the only channel through which the agent's own PR description can
+// reach the PR (hivecommons/hive#14691 follow-up).
+func (e *SandboxExecutor) sandboxPRText(ctx context.Context, workspace, agent string) (string, string) {
+	title := readWorkspaceText(filepath.Join(workspace, sandboxPRTitleRelPath), sandboxPRTitleMaxLen)
+	body := readWorkspaceText(filepath.Join(workspace, sandboxPRBodyRelPath), sandboxPRBodyMaxLen)
+	if title == "" || body == "" {
+		if out, err := e.runner().Run(ctx, workspace, pushbroker.PushEnv(os.Environ()), "git", "log", "-1", "--format=%s%n%n%b", "HEAD"); err == nil {
+			subject, rest, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
+			if title == "" {
+				title = truncateRunes(strings.TrimSpace(subject), sandboxPRTitleMaxLen)
+			}
+			if body == "" {
+				body = truncateRunes(strings.TrimSpace(rest), sandboxPRBodyMaxLen)
+			}
+		}
+	}
+	if title == "" {
+		title = fmt.Sprintf("[%s] sandbox changes", agent)
+	}
+	if body == "" {
+		body = fmt.Sprintf("Changes produced by hive agent `%s` in a credential-free sandbox run.", agent)
+	}
+	return title, body
+}
+
+// readWorkspaceText returns the trimmed contents of path, bounded to max
+// runes, or "" when the file is absent or unreadable. The title file is
+// reduced to its first line so a stray paragraph cannot become a PR title.
+func readWorkspaceText(path string, max int) string {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	text := strings.TrimSpace(string(data))
+	if filepath.Base(path) == filepath.Base(sandboxPRTitleRelPath) {
+		text, _, _ = strings.Cut(text, "\n")
+		text = strings.TrimSpace(text)
+	}
+	return truncateRunes(text, max)
+}
+
+func truncateRunes(s string, max int) string { return textutil.Runes(s, max) }
+
 func sandboxCommand(cfg configSnapshot, promptRel string) ([]string, error) {
 	if cfg.Backend == "cline" {
 		return nil, fmt.Errorf("Cline requires scoped provider-file staging or Job Secret references through the canonical sandbox kick path; direct command overrides are unsupported")
@@ -504,10 +530,13 @@ func sandboxCommand(cfg configSnapshot, promptRel string) ([]string, error) {
 	if backend == "" {
 		backend = "claude"
 	}
-	binary := sandboxBackendBinary(backend)
+	binary, err := sandboxBackendBinary(backend)
+	if err != nil {
+		return nil, err
+	}
 	var cmd string
 	switch backend {
-	case "goose", "pi":
+	case "goose":
 		cmd = binary + " run -s"
 		if cfg.Model != "" {
 			cmd += " --model " + shellQuote(cfg.Model)
@@ -519,31 +548,60 @@ func sandboxCommand(cfg configSnapshot, promptRel string) ([]string, error) {
 			// so a stored bad id never reaches --model (#4262).
 			cmd += " --model " + shellQuote(CopilotLaunchModel(cfg.Model))
 		}
+		// Same denylist the tmux launch path applies (#10054): this launch
+		// pre-approves every tool, so the GitHub MCP write denies must come
+		// with it — an unattended CLI must author through the App-gated gh
+		// wrapper, never as the logged-in user via the MCP.
+		cmd += copilotGitHubWriteDenyFlags
+	case codexBackend:
+		// The interactive codex TUI refuses a non-terminal stdin; `exec` is
+		// its non-interactive mode and reads the prompt from stdin.
+		cmd = codexUnattendedLaunchCmd(binary + " exec")
+		if cfg.Model != "" {
+			cmd += " --model " + shellQuote(cfg.Model)
+		}
 	default:
 		cmd = binary
 		if cfg.Model != "" {
 			cmd += " --model " + shellQuote(cfg.Model)
 		}
 		if backend == "claude" || IsInferenceBackend(backend) {
-			cmd += " --dangerously-skip-permissions --settings " + shellQuote(claudeAttributionSettingsJSON)
+			// The same denies backendLaunchCmd applies: permissions are
+			// skipped wholesale here, so the GitHub MCP write tools and the
+			// host-state commands stay denied (#10054). Denials still apply
+			// under --dangerously-skip-permissions.
+			cmd += " --dangerously-skip-permissions --settings " + shellQuote(claudeAttributionSettingsJSON) + claudeGitHubWriteDenyFlags + claudeHostStateDenyFlags()
 		}
 	}
 	return []string{"sh", "-lc", cmd + " < " + shellQuote(promptRel)}, nil
 }
 
-func sandboxBackendBinary(backend string) string {
-	switch backend {
-	case "copilot":
-		return "copilot"
-	case "gemini":
-		return "gemini"
-	case "goose", "pi":
-		return "goose"
-	case "bob":
-		return "bob"
-	default:
-		return "claude"
+// HeadlessPromptCommand returns the same backend-specific unattended launch
+// command the sandbox executor uses, reading its prompt from promptRel.
+//
+// Inference backends are refused: the regular launcher routes them through
+// hive's inference translator with per-agent routing env, which a headless
+// launch outside the agent manager does not have, so the claude CLI would
+// otherwise silently talk to the wrong endpoint.
+func HeadlessPromptCommand(backend, model, promptRel string) ([]string, error) {
+	if IsInferenceBackend(backend) {
+		return nil, fmt.Errorf("backend %s requires hive inference routing, which headless launches do not provide", backend)
 	}
+	return sandboxCommand(configSnapshot{Backend: backend, Model: model}, promptRel)
+}
+
+// HeadlessBackendBinary returns the CLI binary name a headless launch of
+// backend execs. It uses the same backend->binary mapping as the agent
+// launcher (backendBinaryName); an empty backend means claude.
+func HeadlessBackendBinary(backend string) (string, error) {
+	return sandboxBackendBinary(backend)
+}
+
+func sandboxBackendBinary(backend string) (string, error) {
+	if backend == "" {
+		return "claude", nil
+	}
+	return backendBinaryName(backend)
 }
 
 // writeSandboxPrompt writes the kick prompt confined to the workspace: on a
@@ -577,118 +635,6 @@ var ErrSandboxRunReportedFailure = errors.New("sandbox run reported failure")
 // sandboxPublishWithheld returns why the run's commits must not be published,
 // or "" when the gate is open. The order matters for the message an operator
 // reads: the agent's own words first, the exit code second.
-const (
-	// sandboxVerifyTailMax bounds the verify output quoted on the card and in
-	// the audit record; the full output lands in the kick log archive.
-	sandboxVerifyTailMax = 600
-	// sandboxVerifyOutputMax bounds what one verify command's combined output
-	// keeps in memory and in the kick log.
-	sandboxVerifyOutputMax      = 64 << 10
-	defaultSandboxVerifyTimeout = 15 * time.Minute
-)
-
-// runPublishVerify runs spec.PublishVerify in order and returns the
-// withhold reason for the first failure, or "" when every command passed
-// (or none were declared). Results are appended to res.Verify either way.
-func (e *SandboxExecutor) runPublishVerify(ctx context.Context, spec SandboxKickSpec, workspace, baseSHA string, res *SandboxKickResult) string {
-	if len(spec.PublishVerify) == 0 {
-		return ""
-	}
-	changed := e.changedFiles(ctx, workspace, baseSHA)
-	env := map[string]string{
-		"HIVE_CHANGED_FILES": strings.Join(changed, "\n"),
-		"HIVE_CHANGED_TESTS": strings.Join(changedTestFiles(changed), "\n"),
-		"HIVE_BASE_SHA":      baseSHA,
-	}
-	timeout := spec.VerifyTimeout
-	if timeout <= 0 {
-		timeout = defaultSandboxVerifyTimeout
-	}
-	for i, cmd := range spec.PublishVerify {
-		cmd = strings.TrimSpace(cmd)
-		if cmd == "" {
-			continue
-		}
-		vres := SandboxVerifyResult{Command: cmd}
-		vctx, cancel := context.WithTimeout(ctx, timeout)
-		sres, err := e.launcher().Run(vctx, sandbox.LaunchSpec{
-			Image:          spec.Image,
-			Name:           "hive-" + sanitizeBranchPart(spec.Agent) + "-verify",
-			Workspace:      workspace,
-			WorkspaceMount: sandbox.DefaultWorkspaceMount,
-			WorkDir:        sandbox.DefaultWorkspaceMount,
-			Command:        []string{"sh", "-lc", cmd},
-			Env:            env,
-			EnvAllowlist:   spec.EnvAllowlist,
-			NetworkMode:    spec.NetworkMode,
-			PidsLimit:      spec.PidsLimit,
-		})
-		vres.TimedOut = errors.Is(vctx.Err(), context.DeadlineExceeded)
-		cancel()
-		out := logscrub.ScrubString(sres.Stdout, logscrub.WithMarkers())
-		if sres.Stderr != "" {
-			out += "\n" + logscrub.ScrubString(sres.Stderr, logscrub.WithMarkers())
-		}
-		vres.Output = tailRunes(strings.TrimSpace(out), sandboxVerifyOutputMax)
-		vres.ExitCode = sres.ExitCode
-		if err != nil {
-			vres.Err = err.Error()
-		}
-		res.Verify = append(res.Verify, vres)
-		if vres.Passed() {
-			continue
-		}
-		reason := fmt.Sprintf("verify failed (%d/%d): %s", i+1, len(spec.PublishVerify), cmd)
-		switch {
-		case vres.TimedOut:
-			reason += fmt.Sprintf(" timed out after %s", timeout)
-		case vres.Err != "":
-			reason += ": " + vres.Err
-		default:
-			reason += fmt.Sprintf(" (exit %d)", vres.ExitCode)
-		}
-		if tail := tailRunes(vres.Output, sandboxVerifyTailMax); tail != "" {
-			reason += "\n" + tail
-		}
-		return reason
-	}
-	return ""
-}
-
-// changedFiles lists paths touched by the run's commits (base..HEAD). An
-// error yields nil so the verify commands still run, with empty env.
-func (e *SandboxExecutor) changedFiles(ctx context.Context, workspace, baseSHA string) []string {
-	out, err := e.runner().Run(ctx, workspace, pushbroker.PushEnv(os.Environ()), "git", "diff", "--name-only", "--diff-filter=AMR", baseSHA, "HEAD")
-	if err != nil {
-		return nil
-	}
-	var files []string
-	for _, line := range strings.Split(string(out), "\n") {
-		if line = strings.TrimSpace(line); line != "" {
-			files = append(files, line)
-		}
-	}
-	return files
-}
-
-// changedTestFiles keeps the pytest/go/js-style test files out of a changed
-// list so a verify command can run exactly the tests the run added.
-func changedTestFiles(files []string) []string {
-	var tests []string
-	for _, f := range files {
-		base := filepath.Base(f)
-		switch {
-		case strings.HasPrefix(base, "test_") && strings.HasSuffix(base, ".py"),
-			strings.HasSuffix(base, "_test.py"),
-			strings.HasSuffix(base, "_test.go"),
-			strings.HasSuffix(base, ".test.js"), strings.HasSuffix(base, ".test.ts"),
-			strings.HasSuffix(base, ".spec.js"), strings.HasSuffix(base, ".spec.ts"):
-			tests = append(tests, f)
-		}
-	}
-	return tests
-}
-
 // tailRunes keeps the last max runes of s.
 func tailRunes(s string, max int) string {
 	r := []rune(s)

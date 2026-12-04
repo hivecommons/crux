@@ -237,7 +237,7 @@ func (m *Manager) archiveKickLogBytesLocked(agent *AgentProcess, reason string) 
 	agent.kickLogArchivedPath = path
 
 	m.pruneKickLogs(dir)
-	m.notifyKickObserver(agent.Name, KickObserverEventArchived, reason)
+	m.notifyKickObserver(agent.Name, KickObserverEventArchived, kickObserverArchiveDetail(reason, agent.LastKickSource))
 	// The content length, not the file length: the header is hive's own
 	// framing, and counting it would credit every interruption with a constant
 	// few hundred bytes of work that the agent never produced.
@@ -283,6 +283,12 @@ func (m *Manager) kickLogHeaderLocked(agent *AgentProcess, stampKey string, now 
 // kick log headers. It is a func so pkg/agent stays free of pkg/dashboard,
 // which owns the build info the version endpoint serves.
 func (m *Manager) SetBuildInfo(fn func() (version, commit string)) {
+	if fn != nil {
+		// The binary's own commit also defaults HIVE_SHA for launched agents
+		// (#11220); the kick-log header and the agent env agree on it.
+		_, commit := fn()
+		SetBuildCommit(commit)
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.buildInfo = fn

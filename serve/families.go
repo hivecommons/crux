@@ -77,6 +77,7 @@ func (s *Server) registerFamilies(mux *http.ServeMux) {
 		{"PUT", api.PathCopilotCred, s.handleCopilotPut},
 		{"POST", api.PathClaudeReload, s.handleClaudeReload},
 		{"GET", api.PathClaudeCred, s.handleClaudeGet},
+		{"GET", api.PathOmpHomes, s.handleOmpHomes},
 		// Resumer
 		{"GET", api.PathAgents + "/{name}/session", s.handleSession},
 		{"POST", api.PathAgents + "/{name}/session/kick", s.handleResumeKick},
@@ -147,13 +148,7 @@ func (s *Server) handleRestart(w http.ResponseWriter, r *http.Request) {
 	if !s.readOptionalJSON(w, r, &req) {
 		return
 	}
-	var err error
-	if req.Bootstrap != "" {
-		err = s.Runtime.RestartWithBootstrap(s.LaunchContext, name, req.Bootstrap)
-	} else {
-		err = s.Runtime.Restart(s.LaunchContext, name)
-	}
-	if err != nil {
+	if err := s.restartFor(name, req); err != nil {
 		s.writeRuntimeError(w, name, "restart", err)
 		return
 	}
@@ -661,6 +656,10 @@ func (s *Server) handleClaudeGet(w http.ResponseWriter, _ *http.Request) {
 	s.writeJSON(w, http.StatusOK, api.ClaudeCredential{CandidatePaths: names(s.Runtime.ClaudeCredentialCandidatePaths())})
 }
 
+func (s *Server) handleOmpHomes(w http.ResponseWriter, _ *http.Request) {
+	s.writeJSON(w, http.StatusOK, api.OmpHomes{Homes: names(s.Runtime.OmpAgentHomes())})
+}
+
 // ---- Resumer ----
 
 func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
@@ -961,7 +960,7 @@ func (s *Server) handleWatchdogConditions(w http.ResponseWriter, r *http.Request
 
 // backgroundLoops are the crux.Background methods, in the order Serve starts
 // them and Health reports them.
-var backgroundLoops = []string{"StartAgentTokenRefresh", "StartCredentialWatchdog", "StartCopilotSessionRefresh", "StartTranscriptActivityRefresh"}
+var backgroundLoops = []string{"StartAgentTokenRefresh", "StartCredentialWatchdog", "StartCopilotSessionRefresh", "StartTranscriptActivityRefresh", "StartRepeatFailureMonitor"}
 
 // publishData publishes an event whose Data is v's JSON.
 func (s *Server) publishData(typ, agent string, v any) {
@@ -1023,46 +1022,6 @@ func (t auditTee) Record(actor, action, agentName string, fields map[string]any)
 	}
 }
 
-type conditionTee struct{ s *Server }
-
-// Conditions is the server's own condition reporter: every report reaches
-// the event stream (EventCondition) and ConditionReporter when set. It is
-// how a condition about the serving process itself, rather than one the
-// runtime raises, gets onto the same path (hivecap.Watch uses it for
-// hive_callback_unavailable).
-func (s *Server) Conditions() crux.ConditionReporter { return conditionTee{s} }
-
-// StreamConditions reports only to the event stream, never to
-// ConditionReporter. It is for a condition that must not travel over the
-// forwarding path because it describes that path being down
-// (hivecap.Watch's hive_callback_unavailable, when ConditionReporter is the
-// hive callback itself).
-func (s *Server) StreamConditions() crux.ConditionReporter { return streamConditions{s} }
-
-type streamConditions struct{ s *Server }
-
-func (t streamConditions) Observe(class, key, message, diagnostics string) {
-	t.s.publishData(api.EventCondition, "", api.ConditionEvent{Action: api.ConditionObserve, Class: class, Key: key, Message: message, Diagnostics: diagnostics})
-}
-
-func (t streamConditions) Clear(class, key string) {
-	t.s.publishData(api.EventCondition, "", api.ConditionEvent{Action: api.ConditionClear, Class: class, Key: key})
-}
-
-func (t conditionTee) Observe(class, key, message, diagnostics string) {
-	t.s.publishData(api.EventCondition, "", api.ConditionEvent{Action: api.ConditionObserve, Class: class, Key: key, Message: message, Diagnostics: diagnostics})
-	if t.s.ConditionReporter != nil {
-		t.s.ConditionReporter.Observe(class, key, message, diagnostics)
-	}
-}
-
-func (t conditionTee) Clear(class, key string) {
-	t.s.publishData(api.EventCondition, "", api.ConditionEvent{Action: api.ConditionClear, Class: class, Key: key})
-	if t.s.ConditionReporter != nil {
-		t.s.ConditionReporter.Clear(class, key)
-	}
-}
-
 // startBackground runs the crux.Background loops under ctx when the Server
 // is configured to, and returns the names Health reports.
 func (s *Server) startBackground(ctx context.Context) {
@@ -1074,6 +1033,7 @@ func (s *Server) startBackground(ctx context.Context) {
 	go rt.StartCredentialWatchdog(ctx)
 	go rt.StartCopilotSessionRefresh(ctx)
 	go rt.StartTranscriptActivityRefresh(ctx)
+	go rt.StartRepeatFailureMonitor(ctx)
 	s.mu.Lock()
 	s.background = append([]string(nil), backgroundLoops...)
 	s.mu.Unlock()

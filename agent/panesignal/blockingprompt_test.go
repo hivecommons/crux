@@ -115,6 +115,10 @@ func TestBlockingPromptKey_KnownPrompts(t *testing.T) {
 		{"codex update", "codex", codexUpdatePane, "3"},
 		{"codex update 0.156", "codex", codexUpdatePane0156, "3"},
 		{"codex command approval", "codex", codexCommandApprovalPane, "1"},
+		// omp's splash renders the Enter key as "⏎" in its default symbol
+		// preset (setup/scenes/splash.ts), and as "enter" with plain names.
+		{"omp splash unicode key", "omp", "press ⏎ to skip", "Enter"},
+		{"omp splash plain key", "omp", "press enter to skip", "Enter"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -124,6 +128,30 @@ func TestBlockingPromptKey_KnownPrompts(t *testing.T) {
 			}
 			if key != c.want {
 				t.Errorf("key = %q, want %q", key, c.want)
+			}
+		})
+	}
+}
+
+func TestBlockingPromptKey_OMPSplashIsBackendScoped(t *testing.T) {
+	for _, tc := range []struct {
+		name, backend, pane string
+		want                bool
+	}{
+		{"plain footer without branding", "omp", "press enter to skip", true},
+		{"unicode footer without branding", "omp", "press ⏎ to skip", true},
+		{"case insensitive footer", "omp", "PRESS ENTER TO SKIP", true},
+		{"branding without footer", "omp", "Welcome to omp", false},
+		{"provider setup wizard", "omp", "Set up your providers\nSelect provider to login", false},
+		{"other backend", "claude", "press ⏎ to skip", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			key, label, ok := BlockingPromptKey(tc.backend, tc.pane)
+			if ok != tc.want {
+				t.Fatalf("recognised = %v, want %v", ok, tc.want)
+			}
+			if ok && (key != "Enter" || label != "omp onboarding") {
+				t.Errorf("key, label = %q, %q; want Enter, omp onboarding", key, label)
 			}
 		})
 	}

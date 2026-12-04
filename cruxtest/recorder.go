@@ -83,6 +83,8 @@ type Recorder struct {
 	CopilotSource string
 	// ClaudePaths is ClaudeCredentialCandidatePaths.
 	ClaudePaths []string
+	// OmpHomes is OmpAgentHomes.
+	OmpHomes []string
 	// Handles, Sessions and Missing answer the Resumer reads.
 	Handles  map[string]crux.ResumeHandle
 	Sessions map[string]string
@@ -427,6 +429,14 @@ func (r *Recorder) SendKick(name string, message string) error {
 	return r.errFor(name)
 }
 
+func (r *Recorder) SendKickWithSource(name string, message string, source string) error {
+	r.record("SendKickWithSource", name, message, source)
+	if r.KickErr != nil {
+		return r.KickErr
+	}
+	return r.errFor(name)
+}
+
 func (r *Recorder) SendKickAsync(name string, message string) (bool, error) {
 	r.record("SendKickAsync", name, message)
 	if r.KickErr != nil {
@@ -686,6 +696,11 @@ func (r *Recorder) ClaudeCredentialCandidatePaths() []string {
 	return append([]string(nil), r.ClaudePaths...)
 }
 
+func (r *Recorder) OmpAgentHomes() []string {
+	r.record("OmpAgentHomes")
+	return append([]string(nil), r.OmpHomes...)
+}
+
 // ---- Resumer ----
 
 func (r *Recorder) ResumeHandle(name string) (crux.ResumeHandle, bool) {
@@ -880,6 +895,10 @@ func (r *Recorder) StartTranscriptActivityRefresh(ctx context.Context) {
 	r.background(ctx, "StartTranscriptActivityRefresh")
 }
 
+func (r *Recorder) StartRepeatFailureMonitor(ctx context.Context) {
+	r.background(ctx, "StartRepeatFailureMonitor")
+}
+
 // Background lists the Background loops that have been started, in order;
 // safe to call while they run.
 func (r *Recorder) Background() []string {
@@ -950,6 +969,21 @@ func (r *Recorder) SetGatewayBackendChecker(fn func(backend string) bool) {
 }
 func (r *Recorder) SetExplainModeDefaultResolver(fn func() string) {
 	r.record("SetExplainModeDefaultResolver", fn != nil)
+}
+
+func (r *Recorder) SetAdvisorEnabledResolver(fn func(string) bool) {
+	r.record("SetAdvisorEnabledResolver", fn != nil)
+}
+
+func (r *Recorder) SetAdvisorRolesResolver(fn func() map[string]config.ModelRole) {
+	r.record("SetAdvisorRolesResolver", fn != nil)
+}
+
+func (r *Recorder) SetRepeatFailureEnabledResolver(fn func() bool) {
+	r.record("SetRepeatFailureEnabledResolver", fn != nil)
+}
+func (r *Recorder) SetRepeatFailureConfigResolver(fn func() *config.RepeatFailureConfig) {
+	r.record("SetRepeatFailureConfigResolver", fn != nil)
 }
 func (r *Recorder) SetRepoAutoMergeEnabledResolver(fn func(repo string) bool) {
 	r.record("SetRepoAutoMergeEnabledResolver", fn != nil)
@@ -1031,48 +1065,6 @@ func (r *Recorder) Observers() (kickOutcome func(string, crux.KickOutcome), paus
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.KickOutcomeObserver, r.PauseObserver, r.RelaunchObserver, r.PersistPause, r.RecordPrompt, r.SandboxAudit, r.Audit, r.Conditions
-}
-
-// ---- watchdog.Source ----
-
-// WatchdogSource returns the recorder as the runtime half of a watchdog
-// fleet, the way *agent.Manager does.
-func (r *Recorder) WatchdogSource() watchdog.Source {
-	r.record("WatchdogSource")
-	return watchdogSource{r}
-}
-
-type watchdogSource struct{ r *Recorder }
-
-func (s watchdogSource) AgentNames() []string {
-	s.r.record("AgentNames")
-	return append([]string(nil), s.r.WatchdogNames...)
-}
-
-func (s watchdogSource) Observe(name string) (watchdog.Observation, error) {
-	s.r.record("Observe", name)
-	s.r.mu.Lock()
-	defer s.r.mu.Unlock()
-	o, ok := s.r.Observations[name]
-	if !ok {
-		return watchdog.Observation{}, fmt.Errorf("agent %s not found", name)
-	}
-	return o, nil
-}
-
-func (s watchdogSource) LastProduction(name string) (time.Time, bool) {
-	s.r.record("LastProduction", name)
-	s.r.mu.Lock()
-	defer s.r.mu.Unlock()
-	t, ok := s.r.Production[name]
-	return t, ok
-}
-
-func (s watchdogSource) SetConditions(name string, conds []crux.Condition) {
-	s.r.record("SetConditions", name, append([]crux.Condition(nil), conds...))
-	s.r.mu.Lock()
-	s.r.SetConds[name] = append([]crux.Condition(nil), conds...)
-	s.r.mu.Unlock()
 }
 
 // ErrRecorder is a convenient generic failure for tests that set Err.

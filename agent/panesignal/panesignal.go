@@ -71,6 +71,8 @@ var CLIPaneMarkers = []string{
 	// kick is dropped after cliReadyTimeout even though codex is healthy.
 	CodexInputPromptMarker,
 	CodexProductMarker,
+	OMPStatusLineMarker,
+	OMPStatusLogoMarker,
 	// agy defaults to Hive's headless shim rather than the upstream TUI. The
 	// shim prints a stable ready marker at the shell prompt so the normal
 	// launch, reuse, crash-detection and startup-kick gates keep working
@@ -190,7 +192,7 @@ func ShowsAgentWorking(pane string) bool {
 		headlessTurnRunning(pane, ClaudeHeadlessRunningMarker, ClaudeHeadlessReadyMarker) {
 		return true
 	}
-	if ShowsBusyFooter(pane) {
+	if ShowsBusyFooter(pane) || ShowsOMPMidTurn(pane) {
 		return true
 	}
 	for _, marker := range agentWorkingMarkers {
@@ -225,6 +227,9 @@ func headlessTurnRunning(pane, running, ready string) bool {
 //
 // Callers pass captured pane text; empty input is not a prompt.
 func ShowsInputPrompt(output string) bool {
+	if ShowsOMPSetupWizard(output) {
+		return false
+	}
 	if output == "" {
 		return false
 	}

@@ -1,6 +1,10 @@
 package crux
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/hivecommons/crux/taskmcp"
+)
 
 // ProjectContext holds the host-derived project facts (org, repos, policy
 // dir, pause state) a runtime is built with and injects into agent boot
@@ -79,6 +83,24 @@ type ProjectContext struct {
 	// ProjectContext literal still gets.
 	AgentRepos       func(agent string) []string
 	AgentPrimaryRepo func(agent string) string
+	// TaskMCPURL is the hub-served, read-only task context endpoint for
+	// hub-launched agents. Empty keeps launches byte-for-byte unchanged. It
+	// carries NO credential: the dashboard bearer must never reach an agent
+	// (#8348), so the per-launch token comes from TaskMCPLaunchToken instead.
+	TaskMCPURL string
+	// TaskMCPLaunchToken mints the credential one launch presents to the task
+	// MCP endpoint, bound to that launch's scope (task id, repo, agent,
+	// generation) and revoked when the launch ends. Nil means the URL is
+	// handed over without a token; the hub then refuses the agent's calls
+	// rather than falling back to a wider credential.
+	TaskMCPLaunchToken func(scope taskmcp.LaunchScope) string
+	// ExperimentEnv is the hive-wide experimentation environment (RFC
+	// #11585 part 5, pkg/nousengine.HiveEnv): the Nous dispatcher and data
+	// root as the hive resolved them (env > yaml > default). It is exported
+	// ONLY to agents whose role is config.RoleExperimenter - alongside that
+	// agent's own engine name - so the strategist and every other role
+	// launch byte-for-byte as before. Nil exports only the engine name.
+	ExperimentEnv map[string]string
 	// RepoPRRefusal says why the kick (agent, exact kick text message) may
 	// not open a new pull request in repo ("owner/name") under the host's
 	// per-repo open-PRs mode, or "" when it may. The host decides from its

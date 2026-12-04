@@ -418,6 +418,27 @@ func TestGitHubAppMinterScopesTokenToTheSingleRepo(t *testing.T) {
 	}
 }
 
+// The read-only tier must reach the scoper by name so the host maps it to
+// read permissions; the repo narrowing is the same as for the default tier.
+// (The permission table itself lives in the root module's github package and
+// is covered there.)
+func TestGitHubAppMinterReadOnlyTierScopesRepoAndPermissions(t *testing.T) {
+	rec := &scopeRecorder{token: "ghs_readonly"}
+	token, err := (GitHubAppMinter{Auth: rec, Tier: ReadOnlyTier}).MintPushToken(context.Background(), "hivecommons/hive")
+	if err != nil {
+		t.Fatalf("MintPushToken: %v", err)
+	}
+	if token != "ghs_readonly" {
+		t.Fatalf("token = %q, want the minted token", token)
+	}
+	if len(rec.repos) != 1 || rec.repos[0] != "hive" {
+		t.Fatalf("repositories = %v, want exactly [hive]", rec.repos)
+	}
+	if rec.tier != ReadOnlyTier {
+		t.Fatalf("tier = %q, want %q", rec.tier, ReadOnlyTier)
+	}
+}
+
 // A repo string with no owner cannot be narrowed to a single repository, so the
 // minter must leave the scope unrestricted rather than send a bogus name that
 // GitHub would reject.

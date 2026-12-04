@@ -39,6 +39,7 @@ var localOnly = map[string]bool{
 	"StartCredentialWatchdog":        true,
 	"StartCopilotSessionRefresh":     true,
 	"StartTranscriptActivityRefresh": true,
+	"StartRepeatFailureMonitor":      true,
 	"SetKickObserver":                true,
 }
 
@@ -200,6 +201,7 @@ func TestEveryMethodReachesTheRuntime(t *testing.T) {
 	rec.Copilot = "ghu"
 	rec.CopilotSource = "env"
 	rec.ClaudePaths = []string{"/a", "/b"}
+	rec.OmpHomes = []string{"/h/a"}
 	rec.Handles = map[string]crux.ResumeHandle{"alpha": {Backend: "claude", SessionID: "s1"}}
 	rec.Sessions = map[string]string{"alpha": "s1"}
 	rec.Missing = map[string]bool{"alpha": true}
@@ -236,6 +238,7 @@ func TestEveryMethodReachesTheRuntime(t *testing.T) {
 	must("Stop", rt.Stop("alpha"))
 	must("Restart", rt.Restart(ctx, "alpha"))
 	must("RestartWithBootstrap", rt.RestartWithBootstrap(ctx, "alpha", "hello"))
+	must("RestartAfterModelChange", rt.RestartAfterModelChange(ctx, "alpha", "me"))
 	must("Pause", rt.Pause("alpha", "op", "why"))
 	must("PauseBy", rt.PauseBy("alpha", "op", "why", "me"))
 	must("PauseByCause", rt.PauseByCause("alpha", "op", "why", "me", crux.PauseCausation{Depth: 1, HookName: "h"}))
@@ -269,6 +272,7 @@ func TestEveryMethodReachesTheRuntime(t *testing.T) {
 
 	// Kicker
 	must("SendKick", rt.SendKick("alpha", "go"))
+	must("SendKickWithSource", rt.SendKickWithSource("alpha", "go", "governor-cadence"))
 	started, err := rt.SendKickAsync("alpha", "go")
 	must("SendKickAsync", err)
 	check("SendKickAsync", started, true)
@@ -317,6 +321,7 @@ func TestEveryMethodReachesTheRuntime(t *testing.T) {
 	must("ActivateCopilotToken", rt.ActivateCopilotToken("ghu3"))
 	rt.ReloadClaudeToken()
 	check("ClaudeCredentialCandidatePaths", rt.ClaudeCredentialCandidatePaths(), []string{"/a", "/b"})
+	check("OmpAgentHomes", rt.OmpAgentHomes(), []string{"/h/a"})
 
 	// Resumer
 	hd, ok := rt.ResumeHandle("alpha")
@@ -373,6 +378,7 @@ func TestEveryMethodReachesTheRuntime(t *testing.T) {
 	rt.StartCredentialWatchdog(ctx)
 	rt.StartCopilotSessionRefresh(ctx)
 	rt.StartTranscriptActivityRefresh(ctx)
+	rt.StartRepeatFailureMonitor(ctx)
 
 	// Authorizer
 	must("AuthorizePROpen", rt.AuthorizePROpen("alpha", 1000))
@@ -401,7 +407,7 @@ func TestEveryMethodReachesTheRuntime(t *testing.T) {
 	if len(missing) > 0 {
 		t.Errorf("methods never reached the runtime: %s", strings.Join(missing, ", "))
 	}
-	for _, m := range []string{"StartAgentTokenRefresh", "StartCredentialWatchdog", "StartCopilotSessionRefresh", "StartTranscriptActivityRefresh"} {
+	for _, m := range []string{"StartAgentTokenRefresh", "StartCredentialWatchdog", "StartCopilotSessionRefresh", "StartTranscriptActivityRefresh", "StartRepeatFailureMonitor"} {
 		if seen[m] {
 			t.Errorf("%s crossed the wire; Background loops are server-side", m)
 		}

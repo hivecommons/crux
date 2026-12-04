@@ -526,7 +526,13 @@ func (s *Server) handleKick(w http.ResponseWriter, r *http.Request) {
 		s.writeJSON(w, http.StatusAccepted, resp)
 		return
 	}
-	if err := s.Runtime.SendKick(name, req.Message); err != nil {
+	var err error
+	if req.Source != "" {
+		err = s.Runtime.SendKickWithSource(name, req.Message, req.Source)
+	} else {
+		err = s.Runtime.SendKick(name, req.Message)
+	}
+	if err != nil {
 		s.writeRuntimeError(w, name, "kick", err)
 		return
 	}

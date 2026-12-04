@@ -1,9 +1,6 @@
 package config
 
-import (
-	"strings"
-	"time"
-)
+import "time"
 
 // AgentRuntimeConfig is the top-level hive.yaml surface owned by the agent
 // runtime (Crux, hivecommons/hive#13536, stage 1): the agent definitions,
@@ -51,40 +48,9 @@ type AgentRuntimeConfig struct {
 	// Turn gates the re-entrant conversation-as-state rollout (#5799). Default
 	// off leaves every agent on the legacy tmux loop until an operator opts in.
 	Turn TurnConfig `yaml:"turn,omitempty" json:"turn,omitempty"`
-	// Skills holds hive-wide skill settings. Zero value: no default skills,
-	// so every agent gets exactly the skills it declares.
-	Skills SkillsConfig `yaml:"skills,omitempty" json:"skills,omitempty"`
-}
-
-// SkillsConfig is the top-level `skills:` block.
-type SkillsConfig struct {
-	// Default names registry skills that every agent gets in addition to its
-	// own skills (agent spec or agents.<name>.skills). It is hive-wide, so an
-	// agent added later, for example by a level pack, gets them too.
-	Default []string `yaml:"default,omitempty" json:"default,omitempty"`
-}
-
-// EffectiveSkills returns the default skills followed by the agent's own
-// skills, trimmed, without empty names and without duplicates (the first
-// occurrence wins). Defaults go first so the 8 KiB kick cap drops an agent's
-// own skills before a hive-wide one.
-func (s SkillsConfig) EffectiveSkills(agentSkills []string) []string {
-	if len(s.Default) == 0 {
-		return agentSkills
-	}
-	out := make([]string, 0, len(s.Default)+len(agentSkills))
-	seen := make(map[string]bool, cap(out))
-	for _, list := range [][]string{s.Default, agentSkills} {
-		for _, name := range list {
-			name = strings.TrimSpace(name)
-			if name == "" || seen[name] {
-				continue
-			}
-			seen[name] = true
-			out = append(out, name)
-		}
-	}
-	return out
+	// RepeatFailure switches on the monitor-only repeated-failing-command
+	// check (#14550). Nil or enabled false leaves it off.
+	RepeatFailure *RepeatFailureConfig `yaml:"repeat_failure,omitempty" json:"repeat_failure,omitempty"`
 }
 
 // AgentRuntimeGovernorConfig is the slice of `governor:` the agent runtime
@@ -131,6 +97,10 @@ type AgentRuntimeGovernorConfig struct {
 }
 
 type AgentConfig struct {
+	// GitHubAPIHourlyCap overrides agents.github_api_hourly_cap for this agent.
+	// Nil inherits the global value; 0 disables the cap for this agent.
+	GitHubAPIHourlyCap *int `yaml:"github_api_hourly_cap,omitempty" json:"github_api_hourly_cap,omitempty"`
+
 	ID           string             `yaml:"id" json:"id,omitempty"`
 	Backend      string             `yaml:"backend" json:"backend,omitempty"`
 	Model        string             `yaml:"model" json:"model,omitempty"`
@@ -189,7 +159,8 @@ type AgentConfig struct {
 	// ModelOwner / BackendOwner record WHO last set Model / Backend. An ACMM
 	// pack owns these fields until an operator changes them in the Governor
 	// grid; from that point the operator owns them and ApplyPack must not
-	// reconcile them back to the pack value.
+	// reconcile them back to the pack value. Pack apply also stamps operator
+	// on an allowed hand-set backend: that differs from the pack (#13221).
 	//
 	// Without this, a pack re-apply — which happens on EVERY hive restart
 	// (cmd/hive/main.go "merging pack updates") — rewrote Model back to the
@@ -202,6 +173,13 @@ type AgentConfig struct {
 	// of hives whose config predates this field.
 	ModelOwner   string `yaml:"model_owner" json:"model_owner,omitempty"`
 	BackendOwner string `yaml:"backend_owner" json:"backend_owner,omitempty"`
+	// ModeOwner records WHO last set Mode, with the same FieldOwner*
+	// vocabulary as ModelOwner. Without it, a pack re-apply — which happens on
+	// EVERY hive restart — reconciled Mode back to the pack value, so an
+	// operator's deliberate mode change in the dashboard (e.g. giving architect
+	// ISSUES_PRS_MERGE) silently reverted on the next restart. An explicit
+	// level change resets it to the pack so the new level's mode applies.
+	ModeOwner string `yaml:"mode_owner" json:"mode_owner,omitempty"`
 	// PauseOwner records WHO owns this agent's pause/run state, with the same
 	// FieldOwner* vocabulary as ModelOwner/BackendOwner. It is stamped
 	// FieldOwnerOperator when the operator creates the agent by hand via the
@@ -240,23 +218,16 @@ type AgentConfig struct {
 	// would otherwise join.
 	ReposOwner string `yaml:"repos_owner,omitempty" json:"repos_owner,omitempty"`
 
-	// GitHubAPIHourlyCap overrides agents.github_api_hourly_cap for this agent.
-	// Nil inherits the global value; 0 disables the cap for this agent.
-	GitHubAPIHourlyCap *int `yaml:"github_api_hourly_cap,omitempty" json:"github_api_hourly_cap,omitempty"`
-
-	StaleTimeout    int    `yaml:"stale_timeout" json:"stale_timeout,omitempty"`
-	RestartStrategy string `yaml:"restart_strategy" json:"restart_strategy,omitempty"`
-	LaunchCmd       string `yaml:"launch_cmd" json:"launch_cmd,omitempty"`
-	AgentSpec       string `yaml:"agent_spec" json:"agent_spec,omitempty"`
-	// BusyNoActivityThreshold is how long a Working pane may go without any
-	// Copilot transcript activity before repeated undeliverable kicks surface
-	// an operator-visible condition. Unset defaults to 30m. A pane that stays
-	// in that condition for twice the threshold is restarted.
+	StaleTimeout int `yaml:"stale_timeout" json:"stale_timeout,omitempty"`
+	// BusyNoActivityThreshold is how long a Working pane may go without any visible activity
+	// before dashboards surface it as possibly stuck. Zero uses DefaultBusyNoActivityThreshold.
+	// A pane that stays in that condition for twice the threshold is restarted.
 	BusyNoActivityThreshold time.Duration `yaml:"busy_no_activity_threshold,omitempty" json:"busy_no_activity_threshold,omitempty"`
-	// MaxTurnDuration is an optional visibility-only ceiling for a Working
-	// turn. 0 disables it; exceeding it raises busy-over-ceiling but never
-	// interrupts the agent.
+	// MaxTurnDuration is an optional visibility-only ceiling for a Working turn.
 	MaxTurnDuration time.Duration `yaml:"max_turn_duration,omitempty" json:"max_turn_duration,omitempty"`
+	RestartStrategy string        `yaml:"restart_strategy" json:"restart_strategy,omitempty"`
+	LaunchCmd       string        `yaml:"launch_cmd" json:"launch_cmd,omitempty"`
+	AgentSpec       string        `yaml:"agent_spec" json:"agent_spec,omitempty"`
 	// SessionRecycle overrides the fleet agents.session_recycle policy for
 	// this agent (#14842). Nil inherits the fleet value; EnabledAgents()
 	// stamps the fleet block into nil pointers so the agent manager sees one
@@ -275,14 +246,20 @@ type AgentConfig struct {
 	BobDisplayName string `yaml:"bob_display_name,omitempty" json:"bob_display_name,omitempty"`
 
 	// Phase 2: config-driven agent behavior fields
-	Role           string   `yaml:"role" json:"role,omitempty"`
-	SortOrder      int      `yaml:"sort_order" json:"sort_order,omitempty"`
-	Emoji          string   `yaml:"emoji" json:"emoji,omitempty"`
-	Color          string   `yaml:"color" json:"color,omitempty"`
-	Aliases        []string `yaml:"aliases" json:"aliases,omitempty"`
-	LaneKeywords   []string `yaml:"lane_keywords" json:"lane_keywords,omitempty"`
-	DetectKeywords []string `yaml:"detect_keywords" json:"detect_keywords,omitempty"`
-	KickTemplate   string   `yaml:"kick_template" json:"kick_template,omitempty"`
+	Role string `yaml:"role" json:"role,omitempty"`
+	// Engine names the experimentation engine an agent with role
+	// experimenter runs (RFC #11585 part 5). Empty on an experimenter means
+	// DefaultExperimentEngine (nous); it is rejected on any other role. See
+	// ValidExperimentEngines.
+	Engine         string              `yaml:"engine,omitempty" json:"engine,omitempty"`
+	SortOrder      int                 `yaml:"sort_order" json:"sort_order,omitempty"`
+	Emoji          string              `yaml:"emoji" json:"emoji,omitempty"`
+	Color          string              `yaml:"color" json:"color,omitempty"`
+	Aliases        []string            `yaml:"aliases" json:"aliases,omitempty"`
+	LaneKeywords   []string            `yaml:"lane_keywords" json:"lane_keywords,omitempty"`
+	DetectKeywords []string            `yaml:"detect_keywords" json:"detect_keywords,omitempty"`
+	KickTemplate   string              `yaml:"kick_template" json:"kick_template,omitempty"`
+	TaskMCP        *AgentTaskMCPConfig `yaml:"task_mcp,omitempty" json:"task_mcp,omitempty"`
 	// PromptSource, when set, sources the agent's kick prompt from a GitHub repo
 	// instead of (or in addition to) an inline KickTemplate. It is resolved live
 	// at kick time via the hive's GitHub App token, with graceful fallback to the
@@ -339,6 +316,10 @@ type AgentConfig struct {
 	// JevMode opts this agent into the Jev typed-decision tool
 	// (hivecommons/hive#8939): "" | off | assist. See ValidJevModes.
 	JevMode string `yaml:"jev_mode,omitempty" json:"jev_mode,omitempty"`
+	// Advisor is this agent's advisor-lane override (#9722): any field of the
+	// fleet-wide advisor block may be changed here, or the agent opted out
+	// entirely with enabled: false. Nil → inherit the fleet default.
+	Advisor *AdvisorOverride `yaml:"advisor,omitempty" json:"advisor,omitempty"`
 	// ExplainMode opts this agent into emitting EXPLAIN-prefixed reasoning
 	// lines alongside its tool calls, so an operator debugging "why did it do
 	// that" has something to read (#3887). Off by default because the
@@ -363,10 +344,42 @@ type AgentConfig struct {
 	// global turn.reentrant.enabled rollout gate is also true.
 	ReentrantTurn *bool `yaml:"reentrant_turn,omitempty" json:"reentrant_turn,omitempty"`
 
-	// Channels declares how this agent gets triggered. Only "kick" (governor
-	// timer kicks) is a valid type; when nil/empty, the agent uses governor
-	// timer kicks by default (implicit kick channel). See ChannelConfig for
-	// why the former webhook/discord/schedule/bead types are rejected.
+	// Standby is the per-lane standby-contributor block from RFC #7629: when
+	// this lane is paused for budget, offer its queue to approved standby
+	// contributors whose model configuration clears the lane's floor.
+	//
+	// Nil — the zero value, and every config written before this field —
+	// means the lane has no standby block at all, which is what keeps an
+	// existing hive byte-for-byte unchanged through a load/save cycle. As of
+	// S2 the block is parsed, defaulted and validated; NOTHING reads it to
+	// make a decision. See pkg/config/standby.go and
+	// src/docs/design/standby-contributors.md.
+	Standby *StandbyConfig `yaml:"standby,omitempty" json:"standby,omitempty"`
+
+	// ContributorFirst makes a connected contributor relay acting as this
+	// agent's role the lane's PRIMARY worker. While such a relay is connected
+	// (fresh heartbeat, not failure-paused) the governor withholds this
+	// agent's kicks — at the same gates that withhold them for an exhausted
+	// budget — so the hive's own inference budget is not spent on work a
+	// contributor is already covering. Standby (the block above) is the
+	// opposite order: it offers paused budget work to volunteers. Off is the
+	// zero value, and an absent key leaves every existing roster unchanged.
+	//
+	// The role must be one contributors may act as
+	// (hub.contribute_delegatable_roles, or the default scanner / quality /
+	// outreach), or the load fails: a contributor-first lane nobody may claim
+	// would sit inert forever.
+	ContributorFirst bool `yaml:"contributor_first,omitempty" json:"contributor_first,omitempty"`
+	// ContributorFirstGrace is how long kicks stay withheld after the last
+	// covering relay disappears, so a routine relay reconnect does not flap
+	// the resident agent. Absent means DefaultContributorFirstGrace (10m);
+	// negative is rejected at load.
+	ContributorFirstGrace time.Duration `yaml:"contributor_first_grace,omitempty" json:"contributor_first_grace,omitempty"`
+
+	// Channels declares how this agent gets triggered. "kick" is the governor
+	// runtime; "mention" is valid only alongside "kick". When nil/empty, the
+	// agent uses governor timer kicks by default (implicit kick channel).
+	// See ChannelConfig for why former webhook/discord/schedule/bead types are rejected.
 	Channels []ChannelConfig `yaml:"channels,omitempty" json:"channels,omitempty"`
 
 	// Tools declares what tools this agent can use. When nil, the existing Mode field governs.
@@ -393,14 +406,9 @@ type AgentConfig struct {
 	Skills []string `yaml:"skills,omitempty" json:"skills,omitempty"`
 
 	// Variables declares per-agent ${NAME} substitutions for this agent's kick
-	// prompt. They are merged over the hive-level variables.defs (the agent
-	// wins on a name clash) by ResolveRegistryForAgent. Only the two SAFE
-	// resolver types — static and env — are honoured here: an agent entry can
-	// come from the user-writable dashboard overlay, so script/http defs (and
-	// the exec/http security policy, which has no per-agent form at all) stay
-	// hive-level and seed-only. json:"-" keeps static values out of the
-	// generic agent-config JSON; GET /api/config/agent/{name}/variables is the
-	// value-free view.
+	// prompt. They merge over hive-level variables.defs for this agent only,
+	// and only safe static/env resolvers are honored from this user-writable
+	// overlay surface. json:"-" keeps values out of generic agent-config JSON.
 	Variables map[string]VarDef `yaml:"variables,omitempty" json:"-"`
 
 	// Managed is true for agents loaded from the overlay directory (not base config).
@@ -602,6 +610,13 @@ type GatewayConfig struct {
 	// price the dashboard reports the gateway's spend as "price unknown"
 	// rather than $0. omitempty keeps existing hive.yaml files byte-identical.
 	Prices *GatewayPrices `yaml:"prices,omitempty" json:"prices,omitempty"`
+	// TrainsOnInputs marks a gateway (typically a free tier) whose terms let
+	// the provider train on request content. Callers that send private
+	// repository content skip such a gateway unless the operator opts in
+	// (advisory_engine.allow_training_providers_for_private,
+	// hivecommons/hive#18464). YAML-only; omitempty keeps existing files
+	// byte-identical.
+	TrainsOnInputs bool `yaml:"trains_on_inputs,omitempty" json:"trains_on_inputs,omitempty"`
 }
 
 // GatewayPrices is a gateway's configured price, USD per 1M tokens. The
@@ -694,36 +709,6 @@ type RotationConfig struct {
 	// AgentTiers maps agent name → capability tier ("T1","T2","T3").
 	// Rotation stays within tiers; drops only when nothing has headroom.
 	AgentTiers map[string]string `yaml:"agents,omitempty" json:"agents,omitempty"`
-	// AuthFailover configures opt-in, authentication-triggered backend
-	// failover (#21110). It is independent of Enabled above: quota rotation
-	// and auth failover are separate reasons and each needs its own opt-in.
-	AuthFailover AuthFailoverConfig `yaml:"auth_failover,omitempty" json:"auth_failover,omitempty"`
-}
-
-// AuthFailoverConfig is the operator policy for temporarily running a role on
-// an approved alternate backend while its configured provider awaits a human
-// login (#21110). Disabled by default; configuring several providers never
-// enables it. Only routes listed per agent here are ever eligible.
-type AuthFailoverConfig struct {
-	// Enabled turns auth-triggered failover on. Default false, opt-in.
-	Enabled bool `yaml:"enabled" json:"enabled"`
-	// GraceS is how long (seconds) a confirmed login-required state must
-	// persist before a role may fail over. Default 600.
-	GraceS int `yaml:"grace_s,omitempty" json:"grace_s,omitempty"`
-	// RecoveryCooldownS is the minimum time (seconds) between a failover and
-	// the return to the configured backend, and between successive switches,
-	// to prevent flapping. Default 1800.
-	RecoveryCooldownS int `yaml:"recovery_cooldown_s,omitempty" json:"recovery_cooldown_s,omitempty"`
-	// Agents maps agent name to its operator-approved fallback routes, in
-	// preference order. An agent with no entry never fails over.
-	Agents map[string][]AuthFailoverRoute `yaml:"agents,omitempty" json:"agents,omitempty"`
-}
-
-// AuthFailoverRoute is one operator-approved fallback backend/model pair.
-type AuthFailoverRoute struct {
-	Backend string `yaml:"backend" json:"backend"`
-	// Model is the model to run on Backend; empty keeps the backend default.
-	Model string `yaml:"model,omitempty" json:"model,omitempty"`
 }
 
 // ProviderRotationConfig describes one provider in the rotation set.

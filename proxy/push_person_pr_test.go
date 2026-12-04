@@ -319,13 +319,14 @@ func TestPersonPRPushRefusalOwnershipSeamPanics(t *testing.T) {
 	}
 }
 
-// The hive itself and non-push requests are never looked up. An
-// unidentified caller is (#20837): its push onto a person's PR branch is
-// refused like a lane's.
+// The hive itself, an unidentified caller and non-push requests are never
+// looked up.
 func TestPersonPRPushRefusalScope(t *testing.T) {
 	p, calls, _ := personPRProxy(personPRJSON, nil)
-	if reason := p.personPRPushRefusal(pushReq(laneCommitPush(t)), internalCallerName); reason != "" {
-		t.Fatalf("the hive itself was refused: %q", reason)
+	for _, agentName := range []string{"", internalCallerName} {
+		if reason := p.personPRPushRefusal(pushReq(laneCommitPush(t)), agentName); reason != "" {
+			t.Fatalf("caller %q refused: %q", agentName, reason)
+		}
 	}
 	get, _ := http.NewRequest(http.MethodGet, "https://github.com/o/r.git/info/refs", nil)
 	if reason := p.personPRPushRefusal(get, "scanner"); reason != "" {
@@ -336,11 +337,6 @@ func TestPersonPRPushRefusalScope(t *testing.T) {
 	}
 	if atomic.LoadInt32(calls) != 0 {
 		t.Fatalf("lookups = %d, want 0", atomic.LoadInt32(calls))
-	}
-
-	reason := p.personPRPushRefusal(pushReq(laneCommitPush(t)), "")
-	if !strings.Contains(reason, "#42") {
-		t.Fatalf("an unidentified caller's push onto a person's PR branch was not refused: %q", reason)
 	}
 	odd, _ := http.NewRequest(http.MethodPost, "https://github.com/git-receive-pack", bytes.NewReader(laneCommitPush(t)))
 	if reason := p.personPRPushRefusal(odd, "scanner"); !strings.Contains(reason, "could not confirm") {

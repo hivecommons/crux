@@ -17,6 +17,7 @@ import (
 	"github.com/hivecommons/crux/effects"
 	"github.com/hivecommons/crux/keystore"
 	"github.com/hivecommons/crux/sandbox"
+	"github.com/hivecommons/crux/taskmcp"
 	"github.com/hivecommons/crux/watchdog"
 )
 
@@ -215,6 +216,9 @@ type AgentProcess struct {
 	// because the pane never became safe for input. It resets on delivery or
 	// restart, so operators can tell "due now" from "due but still busy".
 	KicksUndeliverable int
+	// ConsecutiveKickFailures survives restarts and resets only on delivery.
+	ConsecutiveKickFailures int
+	LastKickError           string
 	// BusySince is the first undeliverable-kick time in the current busy run.
 	BusySince time.Time
 	// LastTranscriptActivity is the newest backend transcript mtime seen;
@@ -255,6 +259,7 @@ type AgentProcess struct {
 	paneMu            sync.RWMutex
 	KickHistory       []KickRecord
 	LastKickMessage   string
+	LastKickSource    string
 	KickRefused       bool
 	KickRefusalReason string
 	// lastKickInput is the last kick as handed to delivery, before the
@@ -281,13 +286,19 @@ type AgentProcess struct {
 	// solely to serialize concurrent Start(sameName): with m.mu no longer held
 	// across the launch, a second Start would otherwise race the first one's
 	// tmux launch and its guarded-field writes. Guarded by m.mu.
-	launching           bool
-	startupLaunchQueued bool
-	startupKickInFlight bool
-	startupKickGen      int
-	pendingStartupKick  string
-	BootstrapOverride   string // when set, replaces buildBootstrapPrompt output
-	LastError           string // captured from bare copilot diagnostic launch
+	launching            bool
+	startupLaunchQueued  bool
+	startupKickInFlight  bool
+	startupKickGen       int
+	pendingStartupKick   string
+	pendingStartupSource string
+	// deferredMentionKicks is a FIFO of mention/action-sourced kicks that
+	// arrived while startup owned delivery (#12982). Unlike the coalesced
+	// pendingStartupKick, a later cadence kick never evicts them: each one
+	// backs a human-visible 👀 ack and is delivered on its own turn.
+	deferredMentionKicks []deferredKick
+	BootstrapOverride    string // when set, replaces buildBootstrapPrompt output
+	LastError            string // captured from bare copilot diagnostic launch
 	// kickDelivering is true for exactly as long as deliverKickLocked is
 	// typing a kick into this agent's pane. Delivery is NOT instantaneous: a
 	// kick is typed as 400-rune chunks with a pause between them, so a 37KB
@@ -447,6 +458,10 @@ type AgentProcess struct {
 	ProviderErrorLine           string
 	ProviderErrorBackoffUntil   time.Time
 	providerErrorBackoffAttempt int
+	// modelRejection counts identical "the CLI rejected the configured model"
+	// failures (see model_rejection.go). It survives restarts on purpose: a
+	// restart relaunches with the same --model and cannot fix the rejection.
+	modelRejection modelRejectionState
 	// BackendAuth is the per-agent backend-auth canary (#6558), derived from
 	// provider-auth failures observed in the CLI pane.
 	BackendAuth BackendAuthState
@@ -475,6 +490,10 @@ type AgentProcess struct {
 	// report, or plain "ended". Settled(LastKick) is false while the current
 	// turn is still running. Guarded by m.mu; see kick_outcome.go.
 	KickOutcome KickOutcome
+	// RepeatFailure is the repeat-failure check's row note and check state
+	// (#14550), refreshed at each record collection. Zero while the check is
+	// off. Guarded by m.mu; see repeat_failure_status.go.
+	RepeatFailure RepeatFailureStatus
 	// SandboxLastRun is the outcome of this agent's most recent sandboxed
 	// kick (podman or Job runtime). Sandboxed agents sit in StateIdle between
 	// kicks with no session to probe, so health and the activity summary are
@@ -569,6 +588,7 @@ type Manager struct {
 	lastRateLimitRelaunch time.Time
 	cliMemory             cliMemoryState         // shared-store warning and drain hook, see cli_memory_drain.go
 	strayGitIdentity      strayGitIdentityWarned // warn-once state, see git_identity_warn_dedupe.go
+	claudeFirstRunSkip    claudeFirstRunSkipLog  // warn-once state, see claude_first_run_seed.go
 	firstRunNoticeLogged  sync.Map               // agents whose first-run notice was logged; never under m.mu (claude_first_run.go)
 
 	// thrashMu guards thrash — its own mutex, NEVER m.mu: the breaker runs on
@@ -613,7 +633,6 @@ type Manager struct {
 	claudeAuthToken           string
 	claudeOperatorToken       string                   // HIVE_CLAUDE_OAUTH_TOKEN, read once at construction; a dashboard sign-in never replaces it
 	claudeOperatorModeLogOnce sync.Once                // one-time "re-bridge and watchdog suspended" log for operator-token mode (claude_operator_token_mode.go)
-	plukLogsDirDeniedWarned   atomic.Bool              // errPlukLogsDirDenied already reported at WARN (pluk_dirs.go, #21173)
 	claudeSharedRefresh       claudeSharedRefreshState // hive's own refresh of the shared Claude login (claude_shared_refresh.go)
 	sessionLogins             sessionLoginCache        // user-session login copies already judged (usersession_login.go)
 	uidMap                    *UIDMap
@@ -658,6 +677,26 @@ type Manager struct {
 	// bobAPIKeyResolver above: it is read from deliverKickLocked and
 	// agentEnvPairs, both of which already hold m.mu.
 	explainModeDefaultResolver atomic.Pointer[func() string]
+	// advisorEnabledResolver reports whether the advisor lane (#9722) is on
+	// for an agent, resolved at LAUNCH time off the live config so a toggle
+	// takes effect on the next launch without a restart. Read from the launch
+	// and env paths, which hold m.mu — same atomic.Pointer discipline as
+	// explainModeDefaultResolver.
+	advisorEnabledResolver atomic.Pointer[func(agentName string) bool]
+	// repeatFailureEnabledResolver reports the live repeat_failure.enabled
+	// switch (#14550), read at launch so a toggle applies on the next launch.
+	// Same atomic.Pointer discipline as advisorEnabledResolver.
+	repeatFailureEnabledResolver atomic.Pointer[func() bool]
+	// repeatFailureConfigResolver returns the live repeat_failure block for
+	// the detector and the not-receiving-data safeguard. Same discipline.
+	repeatFailureConfigResolver atomic.Pointer[func() *config.RepeatFailureConfig]
+	// repeatFailure is the repeat-failure detector and safeguard state behind
+	// AgentProcess.RepeatFailure; see repeat_failure_status.go.
+	repeatFailure repeatFailureMonitor
+	// advisorRolesResolver returns the live model_roles map the OMP adapter
+	// projects as a --config overlay at launch (#9723). Same discipline as
+	// advisorEnabledResolver.
+	advisorRolesResolver atomic.Pointer[func() map[string]config.ModelRole]
 	// repoAutoMergeEnabled resolves the live per-repo auto-merge switch used by
 	// the merge relay. Nil preserves the historic default-on behavior.
 	repoAutoMergeEnabled atomic.Pointer[func(repo string) bool]
@@ -926,6 +965,7 @@ func NewManagerWithOptions(agents map[string]config.AgentConfig, logger *slog.Lo
 	}
 
 	for name, cfg := range agents {
+		cfg = withTaskMCPConnection(cfg, project.TaskMCPURL, taskmcp.LaunchScope{}, "")
 		if !AgentAvailableAtACMMLevel(name, project.ACMMLevel) {
 			logger.Info("agent below ACMM gate; not instantiating", "agent", name, "level", project.ACMMLevel)
 			continue
@@ -1388,6 +1428,8 @@ func (m *Manager) Stop(name string) error {
 		m.mu.Unlock()
 		return fmt.Errorf("agent %s not found", name)
 	}
+
+	m.drainDeferredMentionKicksLocked(agent, "agent stopped")
 	if agent.State == StateStopped {
 		agent.OperatorStopped = true
 	}
@@ -1416,6 +1458,7 @@ func (m *Manager) Stop(name string) error {
 func (m *Manager) AddAgent(name string, cfg config.AgentConfig) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	cfg = withTaskMCPConnection(cfg, m.project.TaskMCPURL, taskmcp.LaunchScope{}, "")
 
 	if !AgentAvailableAtACMMLevel(name, m.project.ACMMLevel) {
 		m.logger.Info("agent below ACMM gate; not adding", "agent", name, "level", m.project.ACMMLevel)
@@ -1490,6 +1533,7 @@ func (m *Manager) ReconcileAgents(configs map[string]config.AgentConfig) []strin
 	allowedConfigs := make(map[string]config.AgentConfig, len(configs))
 
 	for name, cfg := range configs {
+		cfg = withTaskMCPConnection(cfg, m.project.TaskMCPURL, taskmcp.LaunchScope{}, "")
 		if !AgentAvailableAtACMMLevel(name, m.project.ACMMLevel) {
 			continue
 		}
@@ -1584,55 +1628,22 @@ func (m *Manager) RemoveAgent(name string) {
 	))
 }
 
-// AuthorizeReviewRequest enforces the policy for the review-request watcher.
-// It mirrors AuthorizePROpen's forge-resistance, but grants on capability as
-// well as mode (hivecommons/hive#7485).
-//
-// The review-request watcher is the SANCTIONED path: its doc comment tells an
-// agent to write a request file "INSTEAD of running `gh pr review` from its
-// own shell", because the file relay is App-authored and lands on the audit
-// trail. But it was gated with AuthorizePROpen, which requires CanPush() —
-// while the proxy, which is what a direct `gh pr review` goes through, grants
-// the same write on Converse alone:
-//
-//	MinMode: agent.ModeIssuesAndPRs, Capability: agent.AgentCapabilities.CanConverse
-//	                                            — pkg/proxy/rules.go:152
-//
-// So an ADVISORY+converse agent could post a review by going AROUND the relay
-// but not THROUGH it: the audited path was strictly stricter than the
-// unaudited one, which is exactly backwards — it pressures agents off the
-// trail. This aligns the relay with the proxy so the sanctioned route is never
-// the more restricted one. Converse stays conversation-only: it does not grant
-// pushing, opening PRs, or merging, which all remain on the mode ladder.
-//
-// A nil manager or unknown agent is denied.
-func (m *Manager) AuthorizeReviewRequest(agentName string, fileUID int) error {
-	if strings.TrimSpace(agentName) == "" {
-		return fmt.Errorf("no agent named in the request")
-	}
-	// Forge check: when we have a UID map and a real owning UID, the file owner
-	// must BE this agent.
-	if m.uidMap != nil && fileUID > 0 {
-		owner := m.uidMap.LookupByUID(fileUID)
-		if owner == "" {
-			return fmt.Errorf("request file owned by unknown uid %d (not a registered agent)", fileUID)
-		}
-		if owner != agentName {
-			return fmt.Errorf("request claims agent %q but file is owned by agent %q (uid %d)", agentName, owner, fileUID)
-		}
-	}
-	m.mu.RLock()
-	agent := m.agents[agentName]
-	m.mu.RUnlock()
+func (m *Manager) bobPreflightUnlocked(agent *AgentProcess) {
 	if agent == nil {
-		return fmt.Errorf("unknown agent %q", agentName)
+		return
 	}
-	if m.agentCapabilities(agent).CanConverse() {
-		return nil
+	backend := agent.Config.Backend
+	if agent.BackendOverride != "" {
+		backend = agent.BackendOverride
 	}
-	if !m.agentMode(agent).CanPush() {
-		return fmt.Errorf("agent %q may not review PRs at this ACMM level (mode %s) and does not have the `converse` capability",
-			agentName, m.agentMode(agent).String())
+	if backend != bobBackend || m.bobAPIKey() == "" {
+		return
 	}
-	return nil
+	// Bob shared-home repair and readability probes touch /data/home and run
+	// subprocesses. Keep them in unlocked prep phases so a slow PVC or UID
+	// probe cannot block AllStatuses()/heartbeat while boot launches stagger
+	// across the agent fleet.
+	m.ensureBobAuthSettings(agent.Name, bobSharedHome)
+	m.verifyBobKeyReadable(agent.Name, m.bobKeyFilePath(), agent.UID)
+	_ = m.verifyBobStateDirsWritable(agent.Name, bobStateHome(agent.Name, agent.UID, backend), m.workDir+"/"+agent.Name, agent.UID)
 }

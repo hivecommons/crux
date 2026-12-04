@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sync"
 	"syscall"
 
 	"github.com/hivecommons/crux/sharedfile"
@@ -38,20 +39,6 @@ var plukSharedDirMode = os.FileMode(0o770) | os.ModeSetgid
 // appends to a file that is already correct.
 var plukLogFileMode = os.FileMode(0o660)
 
-// plukPipeUmask is the umask the pipe-pane shell runs under. It is the
-// complement of plukLogFileMode, so that when the hive process could not
-// pre-create the log (errPlukLogsDirDenied) the shell's own `>>` still creates
-// it 0660 instead of inheriting the pane's umask (a 0077 one yields 0600).
-const plukPipeUmask = "0007"
-
-// errPlukLogsDirDenied marks a session log the hive process can neither open
-// nor replace, because the logs dir itself refuses it write access: it is owned
-// by another uid and the process is outside its group (a spoke running the hive
-// under a uid the image did not give the dir to). Nothing this process does can
-// repair that, and every agent launch hits it again, so the caller reports it
-// once instead of once per launch (#21173).
-var errPlukLogsDirDenied = errors.New("pluk logs dir is not writable by this process")
-
 // plukSessionLogPath is where pluk's events for one tmux session are appended.
 // It mirrors what pluk's own `attach` builds — <run-dir>/logs/<session>.jsonl —
 // and is the path src/deploy/hive-panes.sh globs.
@@ -82,15 +69,8 @@ func ensurePlukLogFile(runDir, session string) (string, error) {
 		// is not a log at all. The shared setgid logs dir is group-writable, so
 		// the entry can be replaced. Replacing beats leaving the session's log
 		// unreadable to peers, or following a planted link.
-		rmErr := os.Remove(path)
-		switch {
-		case rmErr == nil:
+		if rmErr := os.Remove(path); rmErr == nil {
 			f, err = openPlukLogNoFollow(path)
-		case errors.Is(err, fs.ErrPermission) && (errors.Is(rmErr, fs.ErrPermission) || errors.Is(rmErr, fs.ErrNotExist)):
-			// Denied the open and unable to remove what is there (or
-			// nothing is there to remove, so the open was denied the
-			// create): the logs dir does not let this process write.
-			return "", fmt.Errorf("%w: creating %s: %w (replacing it: %v)", errPlukLogsDirDenied, path, err, rmErr)
 		}
 	}
 	if err != nil {
@@ -111,28 +91,6 @@ func ensurePlukLogFile(runDir, session string) (string, error) {
 	}
 
 	return path, nil
-}
-
-// logPlukLogSetupFailure reports an ensurePlukLogFile failure for one launch.
-// A logs dir that refuses this process (errPlukLogsDirDenied) is a property of
-// the deployment, not of the session: it fails identically for every agent on
-// every launch, and a WARN per launch is what tripped the repeated-error
-// self-report (#21173). It is reported at WARN once, with the fix, then at
-// DEBUG. Any other failure is per-session and stays a WARN every time.
-func (m *Manager) logPlukLogSetupFailure(agent *AgentProcess, err error) {
-	if !errors.Is(err, errPlukLogsDirDenied) {
-		m.logger.Warn("pluk log file setup failed; peer agents may not be able to read this session's log",
-			"agent", agent.Name, "error", err)
-		return
-	}
-	if m.plukLogsDirDeniedWarned.Swap(true) {
-		m.logger.Debug("pluk log file not pre-created; logs dir is not writable by the hive process",
-			"agent", agent.Name, "error", err)
-		return
-	}
-	m.logger.Warn("pluk logs dir is not writable by the hive process; each pane shell creates its own session log instead (reported once)",
-		"agent", agent.Name, "dir", filepath.Join(plukRunDir, "logs"), "uid", os.Geteuid(), "error", err,
-		"fix", "give the hive process's uid write access to the logs dir (the image ships it dev:node 2770)")
 }
 
 // openPlukLogNoFollow opens (creating if absent) the regular file at path for
@@ -163,9 +121,6 @@ func openPlukLogNoFollow(path string) (*os.File, error) {
 	return f, nil
 }
 
-// plukChmodDir is a test seam for chmoding a dir this process does not own.
-var plukChmodDir = os.Chmod
-
 func ensurePlukRunDirs(runDir string) error {
 	for _, name := range []string{"logs", "commands"} {
 		dir := filepath.Join(runDir, name)
@@ -177,17 +132,29 @@ func ensurePlukRunDirs(runDir string) error {
 				return fmt.Errorf("chowning %s to %d:%d: %w", dir, DevUID, NodeGID, err)
 			}
 		}
-		// A dir owned by another uid (the image ships it dev:node 2770) cannot
-		// be chmodded by this process even when its mode is already right, so
-		// only chmod one that needs it.
-		if info, err := os.Stat(dir); err == nil && info.Mode()&(os.ModePerm|os.ModeSetgid) == plukSharedDirMode {
-			continue
-		}
-		if err := plukChmodDir(dir, plukSharedDirMode); err != nil {
+		if err := chmodPlukDir(dir, plukSharedDirMode); err != nil {
 			return fmt.Errorf("chmoding %s to %s: %w", dir, plukSharedDirMode, err)
 		}
 	}
 	return nil
+}
+
+// plukChmod is a test seam for simulating EPERM.
+var plukChmod = os.Chmod
+
+// chmodPlukDir widens dir to mode. A directory left by an earlier run under
+// another uid rejects chmod with EPERM; that is benign when it already grants
+// the group access the shared mode is meant to provide.
+func chmodPlukDir(dir string, mode os.FileMode) error {
+	err := plukChmod(dir, mode)
+	if err == nil || !errors.Is(err, fs.ErrPermission) {
+		return err
+	}
+	info, statErr := os.Stat(dir)
+	if statErr == nil && info.IsDir() && info.Mode().Perm()&mode.Perm() == mode.Perm() {
+		return nil
+	}
+	return err
 }
 
 // plukPipePaneCmd builds the shell command tmux pipe-pane runs for one agent
@@ -220,17 +187,73 @@ func ensurePlukRunDirs(runDir string) error {
 // Every operand is shell-quoted. The whole string is handed to a shell by tmux,
 // and the log path now embeds the session name, so a name carrying a space or a
 // shell metacharacter would otherwise split the redirect target.
-//
-// The leading umask keeps a log the shell creates peer-readable: ensurePlukLogFile
-// normally pre-creates it, but when the logs dir refuses the hive process the
-// `>>` here (run as the agent uid) is what creates it (#21173).
 func plukPipePaneCmd(plukPath, session, backend, logFile string) string {
-	return fmt.Sprintf("umask %s; PLUK_RUN_DIR=%s %s watch %s --cli=%s --include-raw >> %s",
-		plukPipeUmask,
+	patternsFlag := ""
+	if _, ok := hivePlukPatternBackends[backend]; ok {
+		patternsFlag = " --patterns-dir=" + shellQuote(plukPatternsDir)
+	}
+	return fmt.Sprintf("PLUK_RUN_DIR=%s %s watch %s --cli=%s --include-raw%s >> %s",
 		shellQuote(plukRunDir),
 		shellQuote(plukPath),
 		shellQuote(session),
 		shellQuote(backend),
+		patternsFlag,
 		shellQuote(logFile),
 	)
+}
+
+// plukPatternsDir holds pattern sets Hive ships for backends the pinned pluk
+// has none for. It is a var so tests can point it at a temp dir.
+var plukPatternsDir = "/opt/hive/pluk-patterns"
+
+// hivePlukPatternBackends lists backends whose pattern file is shipped in
+// plukPatternsDir and must be passed to pluk via --patterns-dir.
+var hivePlukPatternBackends = map[string]struct{}{"omp": {}}
+
+var plukNoPatternsWarned sync.Map
+
+// warnNoPlukPatternsOnce returns true only the first time it is called for a
+// backend, so a pattern-less backend does not emit a WARN on every agent attach.
+func warnNoPlukPatternsOnce(backend string) bool {
+	_, loaded := plukNoPatternsWarned.LoadOrStore(backend, struct{}{})
+	return !loaded
+}
+
+// logPlukAttached reports a successful pipe-pane attach. A backend with no
+// pattern set warns once per process; later attaches for it log at debug.
+func (m *Manager) logPlukAttached(plukPath, backend, agentName, logFile string) {
+	if plukHasPatterns(plukPath, backend) {
+		m.logger.Info("pluk publisher attached", "agent", agentName, "cli", backend, "log", logFile)
+		return
+	}
+	if warnNoPlukPatternsOnce(backend) {
+		m.logger.Warn(fmt.Sprintf("no pluk pattern set for cli=%s; only raw_output will be recorded", backend),
+			"agent", agentName, "log", logFile)
+		return
+	}
+	m.logger.Debug("no pluk pattern set; only raw_output will be recorded", "agent", agentName, "cli", backend, "log", logFile)
+}
+
+// plukHasPatterns reports whether pluk will classify events for backend: either
+// Hive ships a pattern file for it, or the installed pluk package bundles one.
+func plukHasPatterns(plukPath, backend string) bool {
+	name := backend + ".patterns"
+	if _, ok := hivePlukPatternBackends[backend]; ok {
+		if _, err := os.Stat(filepath.Join(plukPatternsDir, name)); err == nil {
+			return true
+		}
+	}
+	resolved, err := filepath.EvalSymlinks(plukPath)
+	if err != nil {
+		return false
+	}
+	// <pkg>/dist/cli.js or <pkg>/bin/pluk: the patterns dir sits at the package root.
+	dir := filepath.Dir(resolved)
+	for i := 0; i < 3; i++ {
+		if _, err := os.Stat(filepath.Join(dir, "patterns", name)); err == nil {
+			return true
+		}
+		dir = filepath.Dir(dir)
+	}
+	return false
 }

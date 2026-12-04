@@ -21,6 +21,10 @@ type WatchdogFleet struct {
 	// one (manufacturing them). Injected because queue depth lives in the
 	// governor, which pkg/agent does not import.
 	Queued func() (int, bool)
+	// QueuedRefs names the items behind Queued's count (at most
+	// watchdog.MaxQueuedRefs are used), so a not-producing alert can link
+	// them. Nil means the items cannot be named; the alert keeps the count.
+	QueuedRefs func() []watchdog.QueuedRef
 	// KickSuppressed reports why the governor is deliberately not kicking
 	// the named agent right now (cadence paused in the current mode, reviewer
 	// lane with nothing to adjudicate), or "" when it would kick it. Nil means
@@ -189,7 +193,7 @@ func (f WatchdogFleet) QueuedWork(name string) (int, bool) {
 	}
 	f.M.mu.RLock()
 	agent, ok := f.M.agents[name]
-	advisory := ok && agentIsAdvisoryOnly(agent)
+	advisory := ok && agentIsAdvisoryOnly(agent, f.M.project.ACMMLevel)
 	f.M.mu.RUnlock()
 	if !ok {
 		return 0, false
@@ -198,6 +202,17 @@ func (f WatchdogFleet) QueuedWork(name string) (int, bool) {
 		return 0, true
 	}
 	return f.Queued()
+}
+
+// QueuedWorkRefs implements watchdog.QueuedWorkLister. The queue behind
+// QueuedWork is the governor's hive-wide one, not a per-agent queue, so
+// hiveWide is always true: two agents alerting on the same single item must
+// not read as each having its own backlog.
+func (f WatchdogFleet) QueuedWorkRefs(string) ([]watchdog.QueuedRef, bool) {
+	if f.QueuedRefs == nil {
+		return nil, true
+	}
+	return f.QueuedRefs(), true
 }
 
 // KickSuppressedReason implements watchdog.KickSuppressionReporter: an agent
@@ -220,11 +235,15 @@ func (f WatchdogFleet) KickPeriod(name string) (time.Duration, bool) {
 
 // agentIsAdvisoryOnly reports whether an agent is barred from opening issues
 // or PRs, and therefore cannot drain the queue no matter how deep it gets.
-// Both the explicit mode and the tools-derived mode are checked, because an
-// agent can reach the advisory tier either way.
-func agentIsAdvisoryOnly(agent *AgentProcess) bool {
+// The effective mode (explicit mode, else the ACMM level default) and the
+// tools-derived mode are both checked, because an agent can reach the advisory
+// tier either way and pack agents carry no explicit mode.
+func agentIsAdvisoryOnly(agent *AgentProcess, level int) bool {
 	const advisoryMode = "ADVISORY"
 	if strings.EqualFold(strings.TrimSpace(agent.Config.Mode), advisoryMode) {
+		return true
+	}
+	if effectiveAgentMode(agent.Name, strings.TrimSpace(agent.Config.Mode), level) == ModeAdvisory {
 		return true
 	}
 	return agent.Config.Tools.EffectiveMode() == advisoryMode

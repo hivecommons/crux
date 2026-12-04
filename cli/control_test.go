@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hivecommons/crux/agent"
 	"github.com/hivecommons/crux"
+	"github.com/hivecommons/crux/agent"
 	"github.com/hivecommons/crux/config"
 )
 

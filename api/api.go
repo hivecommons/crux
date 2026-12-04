@@ -190,6 +190,9 @@ type RunRequest struct {
 type KickRequest struct {
 	Message string `json:"message"`
 	Async   bool   `json:"async,omitempty"`
+	// Source records the kick's origin on its kick record
+	// (Kicker.SendKickWithSource); empty means unattributed.
+	Source string `json:"source,omitempty"`
 }
 
 // AgentResponse is the body of a successful run, kick, stop or other

@@ -126,12 +126,18 @@ func (m *Manager) CheckAndRestartCrashedAgents(ctx context.Context) []string {
 				)
 				continue
 			}
+			// Carry the evidence with the verdict: the last pane lines hold the
+			// CLI's own exit message (e.g. `error: unknown option '--mcp-server'`),
+			// which otherwise only an operator attached to the tmux session
+			// ever sees — 230 restarts of one agent went by without it.
 			m.logger.Warn("agent CLI crashed (bare shell detected)",
 				"name", name,
 				"session", agent.tmuxSession,
 				"restart_count", agent.RestartCount,
 				"uptime_seconds", int(uptimeSeconds),
 				"recovery_owner", deadSessionRecoveryOwner(m.deadSessionRecoveryOwnedElsewhere),
+				"exit_code", crashExitCode(pane),
+				"pane_tail", crashPaneTail(pane),
 			)
 			if !m.deadSessionRecoveryOwnedElsewhere {
 				crashed = append(crashed, crashCandidate{name: name})

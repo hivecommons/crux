@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/hivecommons/crux"
 	"github.com/hivecommons/crux/config"
+	"github.com/hivecommons/crux/logscrub"
 	"go.opentelemetry.io/otel/attribute"
 )
 
@@ -107,13 +109,24 @@ func notRunningReason(agent *AgentProcess) string {
 	}
 }
 
+// GovernorCadenceKickSource is the source the governor eval loop passes for
+// its cadence kicks. It matches the "governor-eval" trigger the dispatcher
+// already audits. Only kicks carrying it may be superseded by a queued
+// mention: the governor re-sends a cadence kick on its next tick, whereas any
+// other caller's message is one-shot (#12982).
+const GovernorCadenceKickSource = crux.GovernorCadenceKickSource
+
 func (m *Manager) SendKick(name string, message string) error {
-	return m.sendKick(name, message, "send-kick")
+	return m.SendKickWithSource(name, message, "")
 }
 
 // sendKick is SendKick with the delivery trigger spelled out; the trigger is
 // what the audit log, prompt history and the canary-retry bookkeeping see.
-func (m *Manager) sendKick(name, message, trigger string) (err error) {
+func (m *Manager) sendKick(name, message, trigger string) error {
+	return m.SendKickWithSource(name, message, trigger)
+}
+
+func (m *Manager) SendKickWithSource(name string, message string, source string) (err error) {
 	// Agent-kick span. No-op with zero export cost when tracing is disabled
 	// (the default). SendKick has no context parameter, so this span roots at
 	// Background; it still captures the kick leg of the governor→agent
@@ -133,11 +146,24 @@ func (m *Manager) sendKick(name, message, trigger string) (err error) {
 	if !ok {
 		return fmt.Errorf("agent %s not found", name)
 	}
+	// Preserve the identity across unlocked waits: a removed/replaced agent
+	// must not receive a stale attempt's failure.
+	kickAgent := agent
+	defer func() {
+		if m.agents[name] == kickAgent {
+			recordKickFailureLocked(kickAgent, err)
+		}
+	}()
 	role = name
 	span.SetAttributes(attribute.String("agent.name", role))
 
+	trigger := "send-kick"
+	if strings.TrimSpace(source) != "" {
+		trigger = strings.TrimSpace(source)
+	}
+
 	if m.agentSandboxEnabledLocked(agent) {
-		return m.startSandboxKickLocked(agent, message)
+		return m.startSandboxKickLocked(agent, message, trigger)
 	}
 
 	if agent.State != StateRunning {
@@ -154,13 +180,13 @@ func (m *Manager) sendKick(name, message, trigger string) (err error) {
 			if !ok || agent.State != StateRunning {
 				return fmt.Errorf("agent %s failed to enter running state", name)
 			}
-		} else if m.deferStartupKickLocked(agent, message) {
+		} else if m.deferStartupKickLocked(agent, message, trigger) {
 			return nil
 		} else {
 			return fmt.Errorf("agent %s cannot be kicked: %s", name, notRunningReason(agent))
 		}
 	}
-	if m.deferStartupKickLocked(agent, message) {
+	if m.deferStartupKickLocked(agent, message, trigger) {
 		return nil
 	}
 	if remaining := m.providerErrorBackoffRemainingLocked(agent, time.Now()); remaining > 0 {
@@ -244,7 +270,15 @@ func (m *Manager) sendKick(name, message, trigger string) (err error) {
 		return err
 	}
 
-	return m.deliverKickLocked(agent, message, trigger)
+	message, trigger, fromQueue := m.nextDeferredMentionKickLocked(agent, message, trigger)
+	if err := m.deliverKickLocked(agent, message, trigger); err != nil {
+		return err
+	}
+	if fromQueue {
+		removeDeferredMentionKickLocked(agent, trigger)
+	}
+
+	return nil
 }
 
 // deliverKickLocked types a message into the agent's CLI and records the
@@ -400,6 +434,9 @@ func (m *Manager) deliverKickLocked(agent *AgentProcess, message, trigger string
 	return nil
 }
 
+// deliverAgyHeadlessKickLocked returns an error when the prompt file could
+// not be written or the pane write failed and the kick was therefore never
+// sent.
 func (m *Manager) deliverAgyHeadlessKickLocked(agent *AgentProcess, message, trigger string) error {
 	if err := m.tmuxSendKeysForAgent(agent, "C-u"); err != nil {
 		return m.kickDeliveryFailedLocked(agent, "clear input", err)
@@ -419,7 +456,9 @@ func (m *Manager) deliverAgyHeadlessKickLocked(agent *AgentProcess, message, tri
 	}
 	model = normalizeModelNameForBackend(model, "agy", false)
 	// ClearOnKick maps to a new agy conversation: there is no TUI to /clear.
-	cmd := agyHeadlessTurnShellCommand(agyTurnRunnerBinary(), "agy", model, agent.Config.ReasoningEffort, promptFile, agent.Config.ClearOnKick)
+	// The repeat-failure switch is read per kick, so turning it off stops the
+	// next turn's records without a relaunch.
+	cmd := agyHeadlessTurnShellCommand(agyTurnRunnerBinary(), "agy", model, agent.Config.ReasoningEffort, promptFile, agent.Config.ClearOnKick, m.repeatFailureAgyRecordFile(agent))
 	if err := m.tmuxSendLiteralForAgent(agent, cmd); err != nil {
 		return m.kickDeliveryFailedLocked(agent, "send text", err)
 	}
@@ -440,11 +479,25 @@ func (m *Manager) kickDeliveryFailedLocked(agent *AgentProcess, stage string, er
 	return err
 }
 
+// recordKickFailureLocked counts delivery failures, not busy or restart deferrals.
+// Caller holds m.mu.
+func recordKickFailureLocked(agent *AgentProcess, err error) {
+	if err == nil || errors.Is(err, errKickHeldAfterRestart) ||
+		errors.Is(err, errKickCancelledByRestart) || errors.Is(err, crux.ErrAgentBusy) {
+		return
+	}
+	agent.ConsecutiveKickFailures++
+	agent.LastKickError = logscrub.RedactPaneTokens(logscrub.ScrubString(err.Error()))
+}
+
 func (m *Manager) recordDeliveredKickLocked(agent *AgentProcess, message, trigger string) {
 	now := time.Now()
+	agent.ConsecutiveKickFailures = 0
+	agent.LastKickError = ""
 	m.resetBusyVisibilityLocked(agent)
 	agent.LastKick = &now
 	agent.LastKickMessage = message
+	agent.LastKickSource = trigger
 	agent.KickRefused = false
 	agent.KickRefusalReason = ""
 	agent.canaryRetryDone = trigger == kickTriggerCanaryRetry
@@ -483,6 +536,9 @@ func (m *Manager) recordDeliveredKickLocked(agent *AgentProcess, message, trigge
 	const maxSnippetLen = 120
 	snippet := truncateStr(previewBody, maxSnippetLen)
 	record := KickRecord{Timestamp: now, Agent: agent.Name, Snippet: snippet}
+	if trigger != "send-kick" {
+		record.Source = trigger
+	}
 	if len(agent.KickHistory) >= kickHistoryCapacity {
 		agent.KickHistory = agent.KickHistory[1:]
 	}
@@ -521,12 +577,14 @@ func (m *Manager) deliverStartupKick(agent *AgentProcess, prompt string, gen int
 	if !m.waitForCLIReadyForAgent(agent) {
 		m.logger.Warn("startup kick dropped: CLI never became ready",
 			"name", agent.Name, "session", agent.tmuxSession, "trigger", "startup")
+		m.recordStartupKickFailure(agent, gen, fmt.Errorf("agent %s CLI never became ready for startup kick", agent.Name))
 		m.clearStartupKickInFlight(agent, gen)
 		return
 	}
 	if !m.waitForInputPromptForAgent(agent) {
 		m.logger.Warn("startup kick dropped: CLI never reached input prompt",
 			"name", agent.Name, "session", agent.tmuxSession, "trigger", "startup")
+		m.recordStartupKickFailure(agent, gen, fmt.Errorf("agent %s CLI never reached input prompt for startup kick", agent.Name))
 		m.clearStartupKickInFlight(agent, gen)
 		return
 	}
@@ -565,17 +623,37 @@ func (m *Manager) deliverStartupKick(agent *AgentProcess, prompt string, gen int
 			"name", agent.Name, "trigger", "startup")
 		return
 	}
-	trigger := "startup"
+	trigger := startupKickTrigger
 	if agent.pendingStartupKick != "" {
 		prompt = agent.pendingStartupKick
+		if agent.pendingStartupSource != "" {
+			trigger = agent.pendingStartupSource
+		} else {
+			trigger = "send-kick"
+		}
 		agent.pendingStartupKick = ""
-		trigger = "send-kick"
+		agent.pendingStartupSource = ""
 	}
+	prompt, trigger, fromQueue := m.nextDeferredMentionKickLocked(agent, prompt, trigger)
 	if prompt == "" {
 		return
 	}
 	if err := m.deliverKickLocked(agent, prompt, trigger); err != nil {
+		recordKickFailureLocked(agent, err)
 		m.logger.Warn("startup kick delivery failed", "name", agent.Name, "error", err)
+		return
+	}
+	if fromQueue {
+		removeDeferredMentionKickLocked(agent, trigger)
+	}
+}
+
+// recordStartupKickFailure ignores work invalidated by a newer launch.
+func (m *Manager) recordStartupKickFailure(agent *AgentProcess, gen int, err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.agents[agent.Name] == agent && agent.launchGen == gen && agent.State == StateRunning {
+		recordKickFailureLocked(agent, err)
 	}
 }
 
@@ -891,6 +969,17 @@ func (m *Manager) nudgeIfKickStalled(name, pane string) {
 	sinceKick := now.Sub(agent.lastInferKickAt)
 	if match, ok := classifyProviderError(paneAfterKickBaseline(pane, agent.lastInferKickVisible)); ok {
 		m.creditStallRecoveryLocked(agent, paneContentHash(pane))
+		if match.Class == ModelRejectedClass {
+			// Counted per turn, so the same refusal re-read on every stall
+			// check is one failure, and the Nth parks the agent instead of
+			// cycling backoff → kick → refusal forever.
+			count, _, park := m.recordModelRejectionLocked(agent, match, now)
+			m.mu.Unlock()
+			if park {
+				m.parkForModelRejection(name, match.Model, count)
+			}
+			return
+		}
 		backoff := m.markProviderErrorLocked(agent, match, now)
 		attempt := agent.providerErrorBackoffAttempt
 		m.mu.Unlock()
@@ -1152,66 +1241,6 @@ const (
 	ProviderErrorBackoffBaseEnv     = "HIVE_PROVIDER_ERROR_BACKOFF_BASE"
 	ProviderErrorBackoffMaxEnv      = "HIVE_PROVIDER_ERROR_BACKOFF_MAX"
 )
-
-// MarkStartupLaunchQueued tells SendKick that the named agents are still in the
-// boot stagger. A governor/manual kick that arrives before the agent reaches its
-// pane is then held for delivery by the startup kick path instead of being
-// refused as "stopped" and lost for the whole cadence interval.
-func (m *Manager) MarkStartupLaunchQueued(names []string) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	for _, name := range names {
-		if agent, ok := m.agents[name]; ok {
-			agent.startupLaunchQueued = true
-		}
-	}
-}
-
-// GovernorMayStart reports whether the governor's kick path may start the named
-// agent: it must be stopped and not stopped explicitly by an operator.
-func (m *Manager) GovernorMayStart(name string) bool {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	agent, ok := m.agents[name]
-	return ok && agent.State == StateStopped && !agent.OperatorStopped
-}
-
-// deferStartupKickLocked records the latest kick that arrives while startup
-// owns delivery. It deliberately replaces the normal bootstrap prompt: one
-// readiness-gated kick should be typed into the fresh pane, and the governor's
-// actionable queue message is the fresher, more specific instruction.
-//
-// Caller holds m.mu.
-func (m *Manager) deferStartupKickLocked(agent *AgentProcess, message string) bool {
-	if agent.Paused || agent.State == StatePaused || agent.State == StateFailed {
-		return false
-	}
-	startupKickInFlight := agent.startupKickInFlight && agent.startupKickGen == agent.launchGen
-	if agent.startupKickInFlight && !startupKickInFlight {
-		agent.startupKickInFlight = false
-	}
-	if !agent.startupLaunchQueued && !startupKickInFlight {
-		return false
-	}
-	agent.pendingStartupKick = message
-	agent.KickRefused = true
-	agent.KickRefusalReason = "deferred until startup completes"
-	m.logger.Info("agent kick deferred until startup completes",
-		"name", agent.Name,
-		"state", agent.State,
-		"startup_queued", agent.startupLaunchQueued,
-		"startup_kick_in_flight", startupKickInFlight,
-	)
-	return true
-}
-
-func (m *Manager) clearStartupKickInFlight(agent *AgentProcess, gen int) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if current, ok := m.agents[agent.Name]; ok && current == agent && agent.startupKickGen == gen {
-		agent.startupKickInFlight = false
-	}
-}
 
 // cliChromeFooterMarkers are hint-bar fragments that the Copilot CLI renders
 // on a line BELOW the input box (e.g. "/ commands · ? help · tab next tab" and

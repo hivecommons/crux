@@ -3,15 +3,12 @@ package proxy
 import (
 	"bufio"
 	"bytes"
-	"context"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
-	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -316,22 +313,13 @@ func referenceWriteCredential(pol ReferenceRepoPolicy, method, path, rawQuery st
 	return d != referenceNotReference && d != referenceDeny
 }
 
-// referenceRequestHost returns the hostname used to select the REST API.
-func referenceRequestHost(req *http.Request) string {
-	host := req.Host
-	if host == "" && req.URL != nil {
-		host = req.URL.Host
-	}
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		host = h
-	}
-	return canonicalHost(host)
-}
-
 // referenceAPIBase derives the REST base for the forge host a request is bound
 // for: api.github.com for github.com, <host>/api/v3 for GHE.
 func referenceAPIBase(req *http.Request) string {
-	host := referenceRequestHost(req)
+	host := canonicalHost(req.Host)
+	if host == "" {
+		host = canonicalHost(req.URL.Host)
+	}
 	switch host {
 	case "", "github.com", "api.github.com":
 		return "https://api.github.com"
@@ -345,10 +333,6 @@ type referenceLookupFunc func(url, token string) ([]byte, error)
 
 func defaultReferenceLookup(url, token string) ([]byte, error) {
 	client := &http.Client{Timeout: 10 * time.Second, CheckRedirect: egressCheckRedirect()}
-	return referenceLookupWithClient(client, url, token)
-}
-
-func referenceLookupWithClient(client *http.Client, url, token string) ([]byte, error) {
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
@@ -367,65 +351,53 @@ func referenceLookupWithClient(client *http.Client, url, token string) ([]byte, 
 		return nil, err
 	}
 	if resp.StatusCode/100 != 2 {
-		return nil, fmt.Errorf("GitHub answered %d", resp.StatusCode)
+		return nil, newGitHubLookupStatusError(resp, body)
 	}
 	return body, nil
 }
 
 // referenceLookupOrDefault returns the lookup wrapped in the policy-seam
 // guard (#19224): a lookup that panics or outlives referenceLookupTimeout
-// answers an error, which every caller already turns into a refusal.
+// answers an error, which every caller already turns into a refusal. The two
+// errors differ (errReferenceLookupPanicked, errReferenceLookupTimedOut) so
+// the review-thread gate retries only the timeout.
 func (p *GitHubProxy) referenceLookupOrDefault() referenceLookupFunc {
 	lookup := p.referenceLookup
 	if lookup == nil {
-		lookup = p.defaultReferenceLookup
+		lookup = defaultReferenceLookup
 	}
 	return func(url, token string) ([]byte, error) {
 		type answer struct {
 			body []byte
 			err  error
 		}
-		a, ok := callPolicySeam(p, "reference lookup", referenceLookupTimeout, func() answer {
+		a, ok := callPolicySeam(p, "reference lookup", referenceLookupTimeout, func() (a answer) {
+			// Recovered here, not in callPolicySeam, so !ok below is only
+			// the deadline.
+			defer func() {
+				if r := recover(); r != nil {
+					p.logPolicyCallbackFailure("reference lookup", fmt.Sprintf("panic: %v", r))
+					a = answer{err: errReferenceLookupPanicked}
+				}
+			}()
 			body, err := lookup(url, token)
 			return answer{body, err}
 		})
 		if !ok {
-			return nil, errReferenceLookupFailed
+			return nil, errReferenceLookupTimedOut
 		}
 		return a.body, a.err
 	}
 }
 
-// defaultReferenceLookup uses the validated host's CA and the same upstream
-// selector as intercepted traffic, without changing trust for other hosts.
-func (p *GitHubProxy) defaultReferenceLookup(rawURL, token string) ([]byte, error) {
-	u, err := url.Parse(rawURL)
-	if err != nil || p.gheRootForHost(u.Hostname()) == nil {
-		return defaultReferenceLookup(rawURL, token)
-	}
-	transport := &http.Transport{
-		DialTLSContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
-			host, _, err := net.SplitHostPort(addr)
-			if err != nil {
-				return nil, err
-			}
-			return p.dialUpstreamTLSContext(ctx, addr, host, upstreamDialTimeout, p.gheRootForHost(host))
-		},
-	}
-	defer transport.CloseIdleConnections()
-	redirect := egressCheckRedirect()
-	client := &http.Client{Transport: transport, Timeout: 10 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
-		if len(via) > 0 && (!strings.EqualFold(req.URL.Scheme, "https") || !strings.EqualFold(req.URL.Host, via[0].URL.Host)) {
-			return fmt.Errorf("GHE API redirect outside original HTTPS host")
-		}
-		return redirect(req, via)
-	}}
-	return referenceLookupWithClient(client, rawURL, token)
-}
-
 // errReferenceLookupFailed is the error a guarded lookup answers when the
-// lookup itself panicked or timed out.
-var errReferenceLookupFailed = errors.New("the GitHub lookup failed or timed out")
+// lookup itself panicked or timed out; errors.Is matches both of the
+// reference lookup's own errors below against it.
+var (
+	errReferenceLookupFailed   = errors.New("the GitHub lookup failed or timed out")
+	errReferenceLookupTimedOut = fmt.Errorf("%w: timed out", errReferenceLookupFailed)
+	errReferenceLookupPanicked = fmt.Errorf("%w: panicked", errReferenceLookupFailed)
+)
 
 func (p *GitHubProxy) referenceToken(pol ReferenceRepoPolicy) string {
 	if pol.Token == nil {

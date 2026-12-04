@@ -2,15 +2,18 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"log/slog"
+	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/hivecommons/crux/config"
+	"github.com/hivecommons/crux/taskmcp"
 )
 
 func (m *Manager) launchInTmux(ctx context.Context, agent *AgentProcess) error {
@@ -24,7 +27,7 @@ func (m *Manager) launchInTmux(ctx context.Context, agent *AgentProcess) error {
 
 	launchCmdOverride, missing := effectiveLaunchCmd(agent, backend)
 	if backend == "cline" {
-		if err := validateClineLaunch(ctx, "cline", agent); err != nil {
+		if err := validateClineLaunch(ctx, "cline", agent, m.project.TaskMCPURL); err != nil {
 			return err
 		}
 	}
@@ -150,9 +153,19 @@ func (m *Manager) launchInTmux(ctx context.Context, agent *AgentProcess) error {
 		launchCmd = backendLaunchCmdWithBobSession(binary, model, backend, isInference, effort, bobSessionLabel(agent, m.project.BobSessionPrefix))
 	}
 
-	if mcpFlags := connectionMCPFlags(agent.Config.Connections, backend); mcpFlags != "" {
+	launchScope := m.launchScopeForAgentLocked(agent, agent.launchGen+1)
+	launchCfg := withTaskMCPConnection(agent.Config, m.project.TaskMCPURL, launchScope, m.taskMCPLaunchToken(launchScope))
+	if mcpFlags := connectionMCPFlags(launchCfg.Connections, backend); mcpFlags != "" {
 		launchCmd += mcpFlags
 	}
+	// Advisor lane (#9722): project the turn-end hook into the backend at
+	// launch — a settings argument for Claude Code — never a config-file edit.
+	if advisorFlag := m.advisorLaunchFlag(agent, backend, isInference); advisorFlag != "" {
+		launchCmd += advisorFlag
+	}
+	// Repeat-failure check (#14550): omp loads Hive's record extension with
+	// its own --extension, whether or not the advisor is on.
+	launchCmd += m.repeatFailureOmpLaunchFlag(agent, backend)
 	launchCmd = m.dropDanglingModelFlag(agent, backend, launchCmd)
 
 	// headless_turns (#19902): the claude line built above becomes the
@@ -183,6 +196,7 @@ func (m *Manager) launchInTmux(ctx context.Context, agent *AgentProcess) error {
 		now := time.Now()
 		agent.LastKick = &now
 		agent.LastKickMessage = bootstrapPrompt
+		agent.LastKickSource = "startup"
 		agent.kickLogPending = true
 		snippet := bootstrapPrompt
 		const maxBootstrapSnippet = 200
@@ -197,7 +211,7 @@ func (m *Manager) launchInTmux(ctx context.Context, agent *AgentProcess) error {
 		m.recordPrompt(agent.Name, "startup", bootstrapPrompt)
 
 		// Only goose (and unknown backends, which never embed) reach this
-		// block — claude/copilot/gemini/bob bootstrap prompts were deferred to
+		// block — claude/copilot/gemini/pi/bob/agy/omp bootstrap prompts were deferred to
 		// deliverStartupKick above, so no /tmp/.hive-bootstrap-<name>.txt is
 		// written for them. bob used to land here and get a file nothing ever
 		// read; that dead write is gone with the deferral above.
@@ -288,6 +302,21 @@ func (m *Manager) launchInTmux(ctx context.Context, agent *AgentProcess) error {
 
 	m.fixSharedConfigPerms(agent)
 
+	// A subscription claude agent's own ~/.claude.json gets the onboarding
+	// and workspace-trust answers inference agents get from
+	// ensureClaudeSettings, so a HOME where Claude Code never ran does not
+	// open on "Security notes" and a trust dialog whose default is "No, exit".
+	// After the reap above, so no CLI of this agent is rewriting the file, and
+	// after ensureTmuxSession's session adoption, so it merges into that copy.
+	if backend == "claude" && !isInference {
+		m.seedClaudeFirstRunForAgent(agent)
+	}
+
+	// Repeat-failure check (#14550): write the BASH_ENV route the env prefix
+	// below points at, or remove it when the check is now off.
+	m.provisionRepeatFailureBashEnv(agent, backend)
+	m.provisionRepeatFailureAgyRecordDir(agent, backend)
+
 	// NOTE on Copilot's "Confirm folder trust" modal (≥1.0.78): #4563 tried to
 	// pre-seed config.json trusted_folders here so it never appears. That does
 	// NOT work — the shared config is rewritten wholesale by every running CLI
@@ -312,6 +341,8 @@ func (m *Manager) launchInTmux(ctx context.Context, agent *AgentProcess) error {
 	fullCmd := envCmd + launchCmd
 	if agentUsesAgyHeadless(backend, agent) || backend == "cline" || headless {
 		fullCmd = agyHeadlessFullLaunchCmd(envCmd, launchCmd)
+	} else {
+		fullCmd = withCLIExitEcho(fullCmd)
 	}
 
 	// A previously spilled kick can leave bash in PS2 quote-continuation
@@ -340,6 +371,10 @@ func (m *Manager) launchInTmux(ctx context.Context, agent *AgentProcess) error {
 	agent.LastError = ""
 	agent.copilotModelFallbackRequested = ""
 	agent.lastLaunchFailureBanner = ""
+	// A launch on a different model than the one the CLI rejected starts
+	// clean; a relaunch on the same rejected id keeps the count and the kick
+	// backoff, because nothing about it changed (model_rejection.go).
+	m.clearStaleModelRejectionLocked(agent, agent.effectiveModel(), now)
 	m.markCLILaunchedLocked(agent, now)
 	m.logger.Info("audit: agent started",
 		"name", agent.Name,
@@ -393,135 +428,6 @@ func (m *Manager) launchInTmux(ctx context.Context, agent *AgentProcess) error {
 	}
 
 	return nil
-}
-
-// installCavemanForAgent runs the backend-specific caveman installer before
-// the agent CLI starts. Auto-activating backends (claude, copilot, gemini)
-// get caveman wired in so it's active from message one. Per-session backends
-// (goose, codex, aider) get the skill pre-installed; activation happens via
-// /caveman command sent after launch.
-func (m *Manager) installCavemanForAgent(agent *AgentProcess, backend string) {
-	mode := agent.Config.CavemanMode
-	if mode == "" {
-		return
-	}
-
-	// AgentHome so caveman's ~/.claude / ~/.copilot writes land in the same
-	// HOME the agent's CLI runs with (per-agent layout, bridged to shared).
-	home := AgentHome(agent.Name, agent.UID, backend)
-	if agent.UID == 0 {
-		home = os.Getenv("HOME")
-		if home == "" {
-			home = "/root"
-		}
-	}
-
-	m.logger.Info("installing caveman", "agent", agent.Name, "backend", backend, "mode", mode)
-
-	// The installer must run AS THE AGENT USER, not as the hive user. Caveman
-	// spawns the backend's own CLI (`claude plugin list` / `plugin install`,
-	// caveman bin/install.js), and Claude Code rewrites $HOME/.claude.json
-	// wholesale on every invocation. Run as the hive user with the agent's
-	// HOME, that CLI cannot read the agent-owned 0600 session file, treats
-	// the home as a fresh install, and replaces the signed-in session with a
-	// blank skeleton — the agent drops to the login menu on its next start.
-	// This is the #4596 wholesale-rewrite clobber reintroduced from inside
-	// the manager, through the per-agent home layout that #4619 built to end
-	// it. su-exec here matches every other command that touches the per-agent
-	// HOME (tmuxCmd, setupCodexHome).
-	userSpec := ""
-	if agent.UID > 0 {
-		userSpec = m.agentExecUserSpec(agent)
-	}
-	argv := cavemanInstallArgv(backend, mode, userSpec)
-	if argv == nil {
-		m.logger.Info("caveman not supported for backend", "backend", backend)
-		return
-	}
-
-	agentDir := filepath.Join("/data/agents", agent.Name)
-	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.Dir = agentDir
-	npmCache := cavemanNpmCachePath(agentDir, agent.UID)
-	cmd.Env = append(os.Environ(), "HOME="+home, "npm_config_cache="+npmCache)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		m.logger.Warn("caveman install failed", "agent", agent.Name, "backend", backend, "error", err, "output", string(out))
-	}
-}
-
-// cavemanInstallArgv builds the argv for a backend's caveman installer, or
-// nil for backends caveman does not support. A non-empty userSpec prefixes
-// the command with su-exec so the whole install — including the backend CLIs
-// caveman spawns — runs as the agent user (see installCavemanForAgent for
-// why that is load-bearing).
-func cavemanInstallArgv(backend, mode, userSpec string) []string {
-	// Use a commit archive so npm does not need git ls-remote or its SSH
-	// fallback to fetch the installer on hosted agents. This is v1.9.1;
-	// bump deliberately after checking --help (upstream removed --mode).
-	// Keep the skills ref on the matching tag: `skills add` uses
-	// `git clone --branch <ref>`, which cannot clone a bare commit SHA.
-	// Bump both pins together so every backend installs the same release.
-
-	const cavemanRef = "https://codeload.github.com/JuliusBrussee/caveman/tar.gz/0d95a81d35a9f2d123a5e9430d1cfc43d55f1bb0"
-	const skillsRef = "JuliusBrussee/caveman#v1.9.1"
-	// Upstream replaced `--mode full|minimal` with `--all` / `--minimal`
-	// (--all = hooks + init).
-	modeFlag := "--all"
-	if mode == "minimal" {
-		modeFlag = "--minimal"
-	}
-
-	var argv []string
-	switch backend {
-	case "claude":
-		argv = []string{"npx", "-y", cavemanRef, "--", "--only", "claude", modeFlag}
-	case "copilot":
-		argv = []string{"npx", "-y", cavemanRef, "--", "--only", "copilot", "--with-init", modeFlag}
-	case "gemini":
-		argv = []string{"npx", "-y", cavemanRef, "--", "--only", "gemini", modeFlag}
-	case "goose":
-		argv = []string{"npx", "-y", "skills", "add", skillsRef, "-a", "goose", "-y"}
-	case "codex":
-		argv = []string{"npx", "-y", "skills", "add", skillsRef, "-a", "codex", "-y"}
-	case "aider":
-		argv = []string{"npx", "-y", "skills", "add", skillsRef, "-a", "aider-desk", "-y"}
-	default:
-		return nil
-	}
-	if userSpec != "" {
-		argv = append([]string{"su-exec", userSpec}, argv...)
-	}
-	return argv
-}
-
-// cavemanNpmCachePath returns the npm cache dir for an agent's caveman
-// install. The shared npm cache under /data/home accumulates
-// content-addressed entries owned by whichever UID wrote them first; npx
-// then fails with EACCES on those shards and the agent launches without its
-// proxy. A per-agent cache can never collide across UIDs.
-//
-// Caches written before the install ran as the agent user are owned by the
-// hive user, and npm EACCESes on them the same way — so a cache owned by
-// another UID is removed (best-effort; the hive user owns the old one and
-// can), and one that cannot be removed is sidestepped with a per-UID path
-// rather than allowed to fail the install.
-func cavemanNpmCachePath(agentDir string, uid int) string {
-	cache := filepath.Join(agentDir, ".npm-caveman-cache")
-	if uid <= 0 {
-		return cache
-	}
-	info, err := os.Stat(cache)
-	if err != nil {
-		return cache
-	}
-	st, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || int(st.Uid) == uid {
-		return cache
-	}
-	if err := os.RemoveAll(cache); err == nil {
-		return cache
-	}
-	return fmt.Sprintf("%s-u%d", cache, uid)
 }
 
 // launchFailurePrefix opens every in-pane launch-failure banner so the line is
@@ -825,161 +731,6 @@ func bobLaunchCmdV2(binary string, sessionLabels ...string) string {
 	return cmd
 }
 
-// toolRulesToLaunchCmdWithBobSession builds a backend-specific CLI command from
-// ToolsConfig. effort is the configured per-agent reasoning effort; only
-// backends with an effort control consume it (see codexEffortFlag /
-// agyLaunchEffort / claudeEffortFlag).
-func toolRulesToLaunchCmdWithBobSession(binary, model, backend string, tools *config.ToolsConfig, isInference bool, effort, bobLabel string) string {
-	denies := tools.DenyPatterns()
-
-	switch backend {
-	case bobBackend:
-		// bob has no deny-tool flag, so ToolsConfig cannot be expressed here.
-		// It must still go through bobLaunchCmd rather than falling to the
-		// default branch below, which would append `--model` and crash bob
-		// with "Cannot read properties of undefined (reading 'maxTokens')".
-		// A bob agent with tools configured therefore launches identically to
-		// one without; the deny patterns are silently inapplicable, exactly as
-		// they already were before this branch existed.
-		return bobLaunchCmd(binary, bobLabel)
-	case "claude":
-		bareFlag := ""
-		if isInference {
-			bareFlag = fmt.Sprintf(" --bare --settings %s", claudeInferenceSettingsPath)
-		}
-		cmd := fmt.Sprintf("%s%s --dangerously-skip-permissions%s%s", binary, config.ModelFlag(model), bareFlag, claudeEffortFlag(effort))
-		for _, p := range denies {
-			cmd += fmt.Sprintf(" --disallowed-tools '%s'", p)
-		}
-		return cmd
-	case "copilot":
-		// Never pass --enable-all-github-mcp-tools: Copilot CLI's built-in GitHub
-		// MCP server is READ-ONLY BY DEFAULT (v0.0.350+), so the write tools are
-		// never registered and read tools stay available. Enabling it would turn
-		// writes on and let agents author as the login USER via the MCP.
-		cmd := fmt.Sprintf("%s%s --no-auto-update --allow-all", binary, config.ModelFlag(model))
-		for _, p := range denies {
-			// Translate claude-style `mcp__github__<tool>` deny patterns to
-			// copilot's built-in server syntax `github-mcp-server(<tool>)`. The
-			// server is named `github-mcp-server` (per `copilot --help`), NOT
-			// `github` — the old `github(` name matched nothing (silent no-op).
-			copilotPattern := strings.ReplaceAll(p, "mcp__github__", "github-mcp-server(")
-			if strings.HasPrefix(copilotPattern, "github-mcp-server(") {
-				copilotPattern += ")"
-			}
-			cmd += fmt.Sprintf(" --deny-tool='%s'", copilotPattern)
-		}
-		return cmd
-	case codexBackend:
-		// Codex has no deny-tool flag, so ToolsConfig cannot be expressed
-		// here (same shape as bob above); model and reasoning effort still
-		// apply, matching backendLaunchCmdWithBobSession. The hub tmux path is unattended
-		// and has the pod/egress proxy as its boundary, so mirror Claude's
-		// bypass posture rather than letting Codex prompt in an unwatched pane.
-		return codexUnattendedLaunchCmd(binary) + config.ModelFlag(model) + codexEffortFlag(effort)
-	case "agy":
-		// agy has no deny-tool flag, so ToolsConfig cannot be expressed here.
-		// Keep launch-mode selection centralized with the default path rather
-		// than falling through to the bare-binary default, which would drop
-		// agy's unattended approval and model/effort contract.
-		return agyLaunchCmd(binary, model, effort)
-	case "omp":
-		return ompLaunchCmd(binary, model, effort)
-	case "opencode":
-		return opencodeLaunchCmd(binary)
-	default:
-		return binary + config.ModelFlag(model)
-	}
-}
-
-// backendLaunchCmdWithBobSession builds the per-backend CLI command used when
-// an agent has no explicit ToolsConfig. It is the default-path counterpart to
-// toolRulesToLaunchCmdWithBobSession and is deliberately pure — no Manager, no
-// tmux, no process — so the flag contract each backend depends on can be
-// asserted directly in tests instead of by polling a live pane for typed
-// output. effort is the configured per-agent reasoning effort; only backends
-// with an effort control consume it (see codexEffortFlag / agyLaunchEffort /
-// claudeEffortFlag).
-func backendLaunchCmdWithBobSession(binary, model, backend string, isInference bool, effort, bobLabel string) string {
-	var launchCmd string
-	switch backend {
-	case "cline":
-		return clineLaunchCmd()
-	case "claude":
-		bareFlag := ""
-		if isInference {
-			bareFlag = fmt.Sprintf(" --bare --settings %s", claudeInferenceSettingsPath)
-		}
-		base := fmt.Sprintf("%s%s --dangerously-skip-permissions%s%s", binary, config.ModelFlag(model), bareFlag, claudeEffortFlag(effort))
-		// Deny ALL GitHub MCP write tools in EVERY mode: agents author via the
-		// App-gated gh wrapper, never as the user via the MCP. Mode governs the
-		// gh-wrapper/proxy layer only, not what the MCP may write.
-		launchCmd = base + claudeGitHubWriteDenyFlags + claudeHostStateDenyFlags()
-	case "copilot":
-		// model arrives here already canonicalized by normalizeModelName
-		// (CanonicalizeCopilotModel: separator drift like claude-fable.5 is
-		// normalized to the CLI-accepted claude-fable-5, #4262) and is then
-		// passed as-is to `copilot --model %s`. It may be a
-		// concrete id OR the auto-selection sentinel "auto" (copilotAutoModel
-		// in cli_models.go), which lets the Copilot CLI pick/adjust the model
-		// per task. Nothing here assumes a concrete id, so the sentinel flows
-		// through unchanged.
-		// PRIMARY defense against authoring as the login USER via the MCP:
-		// we do NOT pass --enable-all-github-mcp-tools. Copilot CLI's built-in
-		// GitHub MCP server is READ-ONLY BY DEFAULT (v0.0.350+), so the write
-		// tools (create_issue/create_pull_request/…) are never registered.
-		// READ tools (get_issue/list/search) stay available in that read-only
-		// default, so nothing here disables useful lookups. All GitHub writes
-		// must go through the App-gated gh wrapper / hive-open-pr.
-		// copilotGitHubWriteDenyFlags is applied as belt-and-suspenders (with
-		// the CORRECT `github-mcp-server(` server name) on top of the read-only
-		// default. This is identical across ModeIssuesAndPRs / ModeIssuesOnly /
-		// advisory — the mode never changes what the MCP can write (it never
-		// legitimately should), it only governs the separate, unchanged
-		// gh-wrapper/proxy layer that still reads Mode for the App-gated writes.
-		launchCmd = fmt.Sprintf("%s%s --no-auto-update --allow-all%s",
-			binary, config.ModelFlag(model), copilotGitHubWriteDenyFlags)
-	case "gemini":
-		launchCmd = binary + config.ModelFlag(model)
-	case "agy":
-		launchCmd = agyLaunchCmd(binary, model, effort)
-	case "pi":
-		// pi takes the model as a CLI flag, not a subcommand. Without
-		// this case the launch command never receives the configured
-		// model (previously it also hit the goose binary via the alias).
-		launchCmd = binary + config.ModelFlag(model)
-	case "goose":
-		launchCmd = fmt.Sprintf("%s run -s", binary) + config.ModelFlag(model)
-	case bobBackend:
-		launchCmd = bobLaunchCmd(binary, bobLabel)
-	case codexBackend:
-		// Codex takes the model as a CLI flag like the others. Without this
-		// case codex fell to the bare-binary default below, so a dashboard
-		// model choice was silently dropped on this launch path (the codex
-		// dropdown existed, the selection never reached the CLI). The hub
-		// tmux path is unattended: unlike contributor-local mode, there is no
-		// human watching the pane and workspace-write would also cut off the
-		// proxy-backed gh/git network path, so use Codex's explicit full
-		// bypass posture (the pod and egress proxy are the boundary). The
-		// reasoning effort rides alongside as a config key — codex has no
-		// dedicated flag for it — and is valid with OR without --model
-		// (effort alone runs codex's default model at that effort, the same
-		// contract as AGENT_REASONING_EFFORT on the relay path).
-		launchCmd = codexUnattendedLaunchCmd(binary) + config.ModelFlag(model) + codexEffortFlag(effort)
-	case "omp":
-		launchCmd = ompLaunchCmd(binary, model, effort)
-	case "opencode":
-		launchCmd = opencodeLaunchCmd(binary)
-	default:
-		launchCmd = binary
-	}
-	return launchCmd
-}
-
-func codexUnattendedLaunchCmd(binary string) string {
-	return binary + " --dangerously-bypass-approvals-and-sandbox -c features.daemon_auto_start=false"
-}
-
 const (
 	agyLaunchModeEnv         = "HIVE_AGY_LAUNCH_MODE"
 	agyLaunchModeHeadless    = "headless"
@@ -1060,6 +811,22 @@ func agyHeadlessFullLaunchCmd(envPrefix, launchCmd string) string {
 	return "export " + envPrefix + "; " + launchCmd
 }
 
+// cliExitMarker prefixes the line bash prints into the pane the moment the
+// CLI process returns, carrying its exit status. The launch line is typed
+// into an interactive shell, so the status is otherwise lost the instant the
+// prompt redraws; this is the only place it can be observed. The crash
+// detector reads it back (crashExitCode) and attaches it to the bare-shell
+// log line. The wording must match no entry of cliPaneMarkers, or a dead CLI
+// would look alive.
+const cliExitMarker = "hive: CLI exited rc="
+
+// withCLIExitEcho appends the exit-status echo to a fully assembled launch
+// line. `$?` is expanded by the shell after the CLI returns; the typed line
+// itself shows the literal `$?`, which crashExitCode skips.
+func withCLIExitEcho(fullCmd string) string {
+	return fullCmd + `; echo "` + cliExitMarker + `$?"`
+}
+
 // staleLaunchCmdBinary reports the missing path when launchCmd's leading token
 // is an absolute path to the backend's own CLI binary that does not exist.
 //
@@ -1119,8 +886,9 @@ var agyTurnRunnerBinary = func() string {
 
 // agyHeadlessTurnShellCommand is the line a kick types into a headless agy
 // pane: one `hive agy-turn` run, then the ready marker. The prompt stays in a
-// file and reaches agy on stdin (see agy_turn.go for why not argv).
-func agyHeadlessTurnShellCommand(hiveBinary, agyBinary, model, effort, promptFile string, newConversation bool) string {
+// file and reaches agy on stdin (see agy_turn.go for why not argv). A
+// non-empty recordFile turns on the repeat-failure route for this turn.
+func agyHeadlessTurnShellCommand(hiveBinary, agyBinary, model, effort, promptFile string, newConversation bool, recordFile string) string {
 	args := []string{shellQuote(hiveBinary), agyTurnSubcommand, "--agy", shellQuote(agyBinary)}
 	if model = strings.TrimSpace(model); model != "" {
 		args = append(args, "--model", shellQuote(model), "--effort", shellQuote(agyLaunchEffort(model, effort)))
@@ -1130,6 +898,178 @@ func agyHeadlessTurnShellCommand(hiveBinary, agyBinary, model, effort, promptFil
 	if newConversation {
 		args = append(args, "--new-conversation")
 	}
+	if recordFile != "" {
+		args = append(args, "--"+agyRepeatFailureRecordFlag, shellQuote(recordFile))
+	}
 	return fmt.Sprintf("printf '\\n%s\\n'; %s; echo %s",
 		agyHeadlessRunningMarker, strings.Join(args, " "), agyHeadlessReadyMarker)
+}
+
+const ompDefaultApprovalMode = "yolo"
+
+var (
+	ompApprovalModes  = map[string]bool{"always-ask": true, "write": true, "yolo": true}
+	ompThinkingLevels = map[string]bool{"off": true, "minimal": true, "low": true, "medium": true, "high": true, "xhigh": true, "max": true, "auto": true}
+)
+
+// ompShellArg quotes v only when it holds characters outside a conservative
+// plain-token set, so ordinary model ids render unchanged.
+func ompShellArg(v string) string {
+	plain := strings.IndexFunc(v, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("-_./:@+=,", r))
+	}) < 0
+	if plain && v != "" {
+		return v
+	}
+	return shellQuote(v)
+}
+
+func ompLaunchCmd(binary, model, effort string) string {
+	approval := strings.TrimSpace(os.Getenv("HIVE_OMP_APPROVAL_MODE"))
+	if approval == "" {
+		approval = ompDefaultApprovalMode
+	} else if !ompApprovalModes[approval] {
+		slog.Warn("invalid HIVE_OMP_APPROVAL_MODE; falling back to default",
+			"value", approval, "default", ompDefaultApprovalMode)
+		approval = ompDefaultApprovalMode
+	}
+	cmd := fmt.Sprintf("%s --approval-mode %s", binary, ompShellArg(approval))
+	if model := strings.TrimSpace(model); model != "" {
+		cmd += fmt.Sprintf(" --model %s", ompShellArg(model))
+	}
+	if effort != "" {
+		if ompThinkingLevels[effort] {
+			cmd += fmt.Sprintf(" --thinking %s", ompShellArg(effort))
+		} else {
+			slog.Warn("invalid omp thinking level; launching without --thinking", "value", effort)
+		}
+	}
+	return cmd
+}
+
+// connectionMCPFlags builds MCP-related launch flags from connection configs.
+//
+// Claude Code has no `--mcp-server` flag (2.1.x: `error: unknown option
+// '--mcp-server'`, which exited the CLI before it drew a prompt and left every
+// Claude agent in the bare-shell crash loop). It loads servers through
+// `--mcp-config`, which takes JSON files or inline JSON strings, so every mcp
+// connection becomes one inline `{"mcpServers": {...}}` document.
+func connectionMCPFlags(conns []config.ConnectionConfig, backend string) string {
+	if backend != "claude" {
+		return ""
+	}
+	var flags string
+	for i, conn := range conns {
+		if conn.Type != "mcp" || conn.URI == "" {
+			continue
+		}
+		flags += " --mcp-config " + shellQuote(claudeMCPConfigJSON(conn, i))
+	}
+	return flags
+}
+
+// claudeMCPConfigJSON renders one connection as a Claude Code --mcp-config
+// document. The task MCP endpoint and operator-declared servers are all HTTP
+// transports; the launch credential stays in the URL query (taskmcp.TokenQueryParam)
+// so the dashboard-side scope resolution is unchanged.
+func claudeMCPConfigJSON(conn config.ConnectionConfig, index int) string {
+	name := strings.TrimSpace(conn.Name)
+	if name == "" {
+		name = "mcp-" + strconv.Itoa(index)
+	}
+	doc := map[string]map[string]map[string]string{
+		"mcpServers": {name: {"type": "http", "url": conn.URI}},
+	}
+	// SetEscapeHTML(false): the task MCP URL carries `&`-joined query
+	// parameters; keep them literal so the launch line stays greppable.
+	var b strings.Builder
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(doc); err != nil {
+		return ""
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
+// taskMCPLaunchToken asks the boot-owned minter for this launch's scoped
+// credential. Empty when no minter is wired or the scope is incomplete: the
+// launch then carries no token at all, never a wider one (#8348).
+func (m *Manager) taskMCPLaunchToken(scope taskmcp.LaunchScope) string {
+	if m == nil || m.project.TaskMCPLaunchToken == nil {
+		return ""
+	}
+	if strings.TrimSpace(scope.TaskID) == "" || strings.TrimSpace(scope.Repo) == "" {
+		return ""
+	}
+	return strings.TrimSpace(m.project.TaskMCPLaunchToken(scope))
+}
+
+// withTaskMCPConnection injects (or re-scopes) the hive-task MCP connection.
+// token is the per-launch credential from taskMCPLaunchToken; empty at
+// config-registration time, when no launch exists yet to scope it to.
+func withTaskMCPConnection(cfg config.AgentConfig, uri string, scope taskmcp.LaunchScope, token string) config.AgentConfig {
+	uri = strings.TrimSpace(uri)
+	if uri == "" {
+		return cfg
+	}
+	scopedURI := taskMCPURIWithScope(uri, scope, token)
+	conns := append([]config.ConnectionConfig(nil), cfg.Connections...)
+	cfg.Connections = conns
+	for _, conn := range conns {
+		if conn.Type == "mcp" && conn.Name == "hive-task" {
+			if sameTaskMCPEndpoint(conn.URI, uri) {
+				for i := range conns {
+					if conns[i].Type == "mcp" && conns[i].Name == "hive-task" {
+						conns[i].URI = scopedURI
+						break
+					}
+				}
+			}
+			return cfg
+		}
+	}
+	cfg.Connections = append(conns, config.ConnectionConfig{
+		Name: "hive-task",
+		Type: "mcp",
+		URI:  scopedURI,
+	})
+	return cfg
+}
+
+func taskMCPURIWithScope(raw string, scope taskmcp.LaunchScope, token string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return raw
+	}
+	q := u.Query()
+	if token = strings.TrimSpace(token); token != "" {
+		q.Set(taskmcp.TokenQueryParam, token)
+	}
+	if strings.TrimSpace(scope.TaskID) != "" {
+		q.Set("task_id", strings.TrimSpace(scope.TaskID))
+	}
+	if strings.TrimSpace(scope.Repo) != "" {
+		q.Set("repo", strings.TrimSpace(scope.Repo))
+	}
+	if strings.TrimSpace(scope.TaskID) != "" || strings.TrimSpace(scope.Repo) != "" || scope.Number > 0 {
+		q.Set("number", strconv.Itoa(scope.Number))
+	}
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
+func sameTaskMCPEndpoint(existing, base string) bool {
+	e, errE := url.Parse(strings.TrimSpace(existing))
+	b, errB := url.Parse(strings.TrimSpace(base))
+	if errE != nil || errB != nil {
+		return strings.TrimSpace(existing) == strings.TrimSpace(base)
+	}
+	stripScope := func(v url.Values) string {
+		v.Del("task_id")
+		v.Del("repo")
+		v.Del("number")
+		v.Del(taskmcp.TokenQueryParam)
+		return v.Encode()
+	}
+	return e.Scheme == b.Scheme && e.Host == b.Host && e.Path == b.Path && stripScope(e.Query()) == stripScope(b.Query())
 }

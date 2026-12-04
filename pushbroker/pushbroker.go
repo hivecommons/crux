@@ -26,6 +26,7 @@ import (
 const (
 	DefaultRemote = "origin"
 	DefaultTier   = agentmode.TokenTierContributor
+	ReadOnlyTier  = "spektacular-read"
 )
 
 var DefaultProtectedPaths = []string{

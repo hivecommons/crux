@@ -173,6 +173,10 @@ func TestLifecycleRoutes(t *testing.T) {
 	if c := f.called("RestartWithBootstrap"); c.Args[1] != "hello" {
 		t.Fatalf("bootstrap: %v", c)
 	}
+	f.expect(http.MethodPost, api.RestartPath("alpha"), api.RestartRequest{ModelChange: true, By: "owner"}, http.StatusOK, &resp)
+	if c := f.called("RestartAfterModelChange"); c.Args[1] != "owner" {
+		t.Fatalf("model change: %v", c)
+	}
 	f.rt.Err = cruxtest.ErrRecorder
 	f.expectCode(http.MethodPost, api.RestartPath("alpha"), nil, http.StatusInternalServerError, api.CodeRuntime)
 	f.expectCode(http.MethodPost, api.StartPath("alpha"), nil, http.StatusInternalServerError, api.CodeRuntime)
@@ -774,7 +778,7 @@ func TestHostObserversReachTheEventStream(t *testing.T) {
 		return resp
 	}
 
-	waitUntil(t, "background loops started", func() bool { return len(rt.Background()) == 4 })
+	waitUntil(t, "background loops started", func() bool { return len(rt.Background()) == len(backgroundLoops) })
 	var h api.Health
 	resp := get(api.PathHealth)
 	if err := json.NewDecoder(resp.Body).Decode(&h); err != nil {

@@ -276,12 +276,25 @@ func TestToolRulesToLaunchCmd_Default(t *testing.T) {
 
 func TestConnectionMCPFlags_Claude(t *testing.T) {
 	conns := []config.ConnectionConfig{
-		{Type: "mcp", URI: "https://mcp.example.com"},
+		{Name: "ops", Type: "mcp", URI: "https://mcp.example.com/x?a=1&b=2"},
 		{Type: "http", URI: "https://ignored"},
 		{Type: "mcp", URI: ""},
 	}
 	flags := connectionMCPFlags(conns, "claude")
-	if want := ` --mcp-config '{"mcpServers":{"mcp-0":{"type":"http","url":"https://mcp.example.com"}}}'`; flags != want {
+	want := ` --mcp-config '{"mcpServers":{"ops":{"type":"http","url":"https://mcp.example.com/x?a=1&b=2"}}}'`
+	if flags != want {
+		t.Errorf("flags = %q, want %q", flags, want)
+	}
+	if containsBoot(flags, "--mcp-server") {
+		t.Errorf("Claude Code has no --mcp-server flag, got %q", flags)
+	}
+}
+
+func TestConnectionMCPFlags_ClaudeUnnamedAndQuoted(t *testing.T) {
+	conns := []config.ConnectionConfig{{Type: "mcp", URI: "https://it's.example"}}
+	flags := connectionMCPFlags(conns, "claude")
+	want := ` --mcp-config '{"mcpServers":{"mcp-0":{"type":"http","url":"https://it'"'"'s.example"}}}'`
+	if flags != want {
 		t.Errorf("flags = %q, want %q", flags, want)
 	}
 }
@@ -320,6 +333,11 @@ func TestNormalizeModelName(t *testing.T) {
 		{"gpt-4o-preview", "copilot", "gpt-4o-preview"},   // non-digit suffix unchanged
 		{"nohyphen", "copilot", "nohyphen"},               // no hyphen
 		{"trailing-", "copilot", "trailing-"},             // trailing hyphen
+		// Gemini CLI aliases go to `gemini --model` verbatim: no dot rewrite.
+		{"auto", "gemini", "auto"},
+		{"pro", "gemini", "pro"},
+		{"flash", "gemini", "flash"},
+		{"flash-lite", "gemini", "flash-lite"},
 	}
 	for _, c := range cases {
 		if got := normalizeModelNameForBackend(c.model, c.backend, IsInferenceBackend(c.backend)); got != c.want {

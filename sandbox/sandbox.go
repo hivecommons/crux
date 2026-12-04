@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/hivecommons/crux/cline"
 	"github.com/hivecommons/crux/posture"
@@ -45,6 +46,9 @@ type LaunchSpec struct {
 	// PidsLimit caps processes in the container; zero means DefaultPidsLimit.
 	PidsLimit     int
 	ClineProvider *cline.ProviderFile
+	// OnStarted reports that the launcher accepted the run, not merely that
+	// the manager queued it. Called at most once.
+	OnStarted func()
 	// Relays asks the launcher to supply hive's sandbox relays (RelayNames)
 	// on PATH inside the sandbox (#18512). Set for agent kicks only.
 	Relays bool
@@ -52,9 +56,6 @@ type LaunchSpec struct {
 	// read-only at RelayMountPath. PodmanLauncher.Run stages it when Relays
 	// is set; PodmanArgs mounts it and wraps the command when it is non-empty.
 	RelayHostDir string
-	// Broker registers a Substrate actor with hive's phase-3 broker for the
-	// run (#17933). Only the Substrate launcher reads it; nil runs phase 2.
-	Broker *BrokerLaunch
 }
 
 type Result struct {
@@ -107,6 +108,17 @@ func (l PodmanLauncher) Run(ctx context.Context, spec LaunchSpec) (res Result, r
 	if err != nil {
 		return Result{}, err
 	}
+	// A started podman process is not evidence that a container was accepted.
+	var cidPath string
+	if spec.OnStarted != nil {
+		dir, err := os.MkdirTemp("", "hive-sandbox-cid-")
+		if err != nil {
+			return Result{}, fmt.Errorf("sandbox: create cidfile directory: %w", err)
+		}
+		defer os.RemoveAll(dir)
+		cidPath = filepath.Join(dir, "cid")
+		args = append(args[:1], append([]string{"--cidfile", cidPath}, args[1:]...)...)
+	}
 	if spec.ClineProvider != nil {
 		defer func() {
 			cleanupCtx, cancel := context.WithTimeout(context.Background(), clineContainerCleanupTimeout)
@@ -127,7 +139,34 @@ func (l PodmanLauncher) Run(ctx context.Context, spec LaunchSpec) (res Result, r
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
+	var done, observed chan struct{}
+	if cidPath != "" {
+		done, observed = make(chan struct{}), make(chan struct{})
+		go func() {
+			defer close(observed)
+			ticker := time.NewTicker(100 * time.Millisecond)
+			defer ticker.Stop()
+			for {
+				if id, err := os.ReadFile(cidPath); err == nil && len(strings.TrimSpace(string(id))) != 0 {
+					spec.OnStarted()
+					return
+				}
+				select {
+				case <-done:
+					if id, err := os.ReadFile(cidPath); err == nil && len(strings.TrimSpace(string(id))) != 0 {
+						spec.OnStarted()
+					}
+					return
+				case <-ticker.C:
+				}
+			}
+		}()
+	}
 	err = cmd.Run()
+	if done != nil {
+		close(done)
+		<-observed
+	}
 	res = Result{Stdout: stdout.String(), Stderr: stderr.String()}
 	if cmd.ProcessState != nil {
 		res.ExitCode = cmd.ProcessState.ExitCode()

@@ -42,12 +42,12 @@ const (
 	AuditClaudeTokenMissing = "claude_token_missing"
 
 	// AuditClaudeCredentialRebridged is recorded when an agent's per-agent
-	// ~/.claude/.credentials.json symlink to the shared Claude login had been
-	// replaced by a regular file (Claude Code saves a token refresh by renaming
-	// over the path) and hive re-bridged it: either promoting the agent's
-	// fresher token into the shared login or re-linking the agent to the
-	// shared one. The detail's kept= says which; it never carries token
-	// material.
+	// Claude credential link ($HOME/.claude/.credentials.json -> the shared
+	// /data/home/.claude/.credentials.json) had been replaced by a private
+	// regular file (a Claude Code token refresh renames its temp file over the
+	// link) and hive re-bridged it. The detail names the trigger (launch,
+	// watchdog, sign-in), which credential the shared file kept (shared or
+	// agent), and where the moved-aside file now lives. Never token material.
 	AuditClaudeCredentialRebridged = "claude_credential_rebridged"
 
 	// AuditClaudeCredentialRefreshed is recorded when the hive itself redeems

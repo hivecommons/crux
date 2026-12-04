@@ -37,3 +37,34 @@ func TestScrubStringLeavesBasicProseAlone(t *testing.T) {
 		}
 	}
 }
+
+func TestScrubStringCountedReportsCategories(t *testing.T) {
+	github := "gh" + "p_" + strings.Repeat("a", 30)
+	in := strings.Join([]string{
+		github,
+		github,
+		"Authorization: Basic aGl2ZTpzM2NyM3QtdmFsdWU=",
+		"key sk-" + strings.Repeat("b", 12),
+	}, " ")
+	out, counts := ScrubStringCounted(in, WithMarkers())
+	if strings.Contains(out, github) {
+		t.Fatalf("github token leaked: %q", out)
+	}
+	want := map[string]int{"github-token": 2, "basic-auth": 1, "api-key": 1}
+	for k, v := range want {
+		if counts[k] != v {
+			t.Fatalf("counts[%q] = %d, want %d (all: %#v)", k, counts[k], v, counts)
+		}
+	}
+	if len(counts) != len(want) {
+		t.Fatalf("unexpected categories counted: %#v", counts)
+	}
+	if out2 := ScrubString(in, WithMarkers()); out2 != out {
+		t.Fatalf("counted and uncounted scrubs differ: %q vs %q", out, out2)
+	}
+
+	clean, none := ScrubStringCounted("nothing to see here")
+	if clean != "nothing to see here" || none != nil {
+		t.Fatalf("clean text = %q, counts = %#v", clean, none)
+	}
+}

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/url"
 	"os"
-	"regexp"
 	"strings"
 	"time"
 )
@@ -118,20 +117,22 @@ type StatsDisplayEntry struct {
 
 // ChannelConfig declares a trigger channel for an agent.
 //
-// Only ChannelTypeKick (governor timer kicks) has a runtime. The former
-// webhook/discord/schedule/bead trigger types were declarative-only: the
-// pkg/channels runtime meant to serve them was never wired into the binary
-// and was removed (#5591). Declaring one of those types used to validate
-// cleanly while suppressing governor kicks, leaving the agent permanently
-// dormant with no diagnostics; ValidateChannels now rejects them instead.
+// ChannelTypeKick has the governor runtime; ChannelTypeMention has the GitHub
+// @-mention runtime, but must be paired with kick so an agent never becomes
+// mention-only dormant. The former webhook/discord/schedule/bead trigger types
+// were declarative-only: the pkg/channels runtime meant to serve them was never
+// wired into the binary and was removed (#5591). ValidateChannels rejects them.
 type ChannelConfig struct {
 	Type    string `yaml:"type" json:"type"`
 	Enabled *bool  `yaml:"enabled,omitempty" json:"enabled,omitempty"`
 }
 
-// ChannelTypeKick is the only channel type with a live trigger runtime:
-// ordinary governor timer kicks.
-const ChannelTypeKick = "kick"
+const (
+	// ChannelTypeKick is ordinary governor timer kicks.
+	ChannelTypeKick = "kick"
+	// ChannelTypeMention is the GitHub @-mention trigger runtime.
+	ChannelTypeMention = "mention"
+)
 
 // IsEnabled returns whether this channel is active (defaults to true).
 func (c *ChannelConfig) IsEnabled() bool {
@@ -589,7 +590,7 @@ func (a *AgentConfig) SandboxPublishVerifyTimeoutS(global AgentSandboxConfig) in
 const DefaultBusyNoActivityThreshold = 30 * time.Minute
 
 // EffectiveBusyNoActivityThreshold returns the silence threshold for surfacing
-// a Working-but-quiet agent. Non-positive values use the operator-safe default.
+// busy-but-quiet agents. A zero value keeps the fleet default.
 func (a AgentConfig) EffectiveBusyNoActivityThreshold() time.Duration {
 	if a.BusyNoActivityThreshold > 0 {
 		return a.BusyNoActivityThreshold
@@ -645,7 +646,9 @@ const (
 	// are reconciled to the current pack on every apply.
 	FieldOwnerPack = "pack"
 	// FieldOwnerOperator marks a value an operator chose in the Governor grid.
-	// Operator-owned values are never overwritten by a pack apply.
+	// Operator-owned values are never overwritten by a pack apply. Pack apply
+	// also stamps this on an allowed hand-set backend: that differs from the
+	// pack (#13221).
 	FieldOwnerOperator = "operator"
 	// FieldOwnerSpec marks a value sourced from a BYO agent spec. Spec-owned
 	// values are refreshed from the spec on config load/reload unless the
@@ -1107,48 +1110,6 @@ func SupportedBackends() []string {
 	return out
 }
 
-// WildcardMatch checks if text matches a pattern supporting:
-// - * wildcards (match any substring)
-// - /regex/ syntax for full regex
-// - plain substring match (case-insensitive)
-func WildcardMatch(text, pattern string) bool {
-	text = strings.ToLower(text)
-	pattern = strings.TrimSpace(pattern)
-
-	if strings.HasPrefix(pattern, "/") && strings.HasSuffix(pattern, "/") {
-		re, err := regexp.Compile("(?i)" + pattern[1:len(pattern)-1])
-		if err != nil {
-			return false
-		}
-		return re.MatchString(text)
-	}
-
-	pattern = strings.ToLower(pattern)
-	if strings.Contains(pattern, "*") {
-		parts := strings.Split(pattern, "*")
-		idx := 0
-		for _, part := range parts {
-			if part == "" {
-				continue
-			}
-			found := strings.Index(text[idx:], part)
-			if found < 0 {
-				return false
-			}
-			idx += found + len(part)
-		}
-		if !strings.HasPrefix(pattern, "*") && !strings.HasPrefix(text, parts[0]) {
-			return false
-		}
-		if !strings.HasSuffix(pattern, "*") && !strings.HasSuffix(text, parts[len(parts)-1]) {
-			return false
-		}
-		return true
-	}
-
-	return strings.Contains(text, pattern)
-}
-
 // SelfMergeMinACMMLevel is the lowest ACMM level at which the App is allowed
 // to self-merge its own PRs. examples/acmm/l5.md is explicit that L5 does NOT
 // grant merge authority ("Merge pull requests — no; L5 PRs remain hold-gated
@@ -1160,3 +1121,18 @@ func WildcardMatch(text, pattern string) bool {
 // flag below. This was the root cause of ks/hive (acmm_level: 4) wrongly
 // self-merging its own PR — the sweep previously had no ACMM check at all.
 const SelfMergeMinACMMLevel = 6
+
+func (a *AgentConfig) HasEnabledChannel(t string) bool {
+	for _, ch := range a.Channels {
+		if ch.Type == t && ch.IsEnabled() {
+			return true
+		}
+	}
+	return false
+}
+
+// ModeIsOperatorOwned reports whether an operator explicitly chose this
+// agent's mode, which makes it immune to pack reconciliation on restart.
+func (a AgentConfig) ModeIsOperatorOwned() bool {
+	return a.ModeOwner == FieldOwnerOperator
+}

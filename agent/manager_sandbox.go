@@ -7,6 +7,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/hivecommons/crux"
@@ -197,18 +198,19 @@ func (m *Manager) validateSandboxKickLocked(agent *AgentProcess) (string, error)
 		}
 	}
 	if effectiveBackend(agent) == "cline" {
-		if err := validateClineSandbox(agent, runtime, agent.Config.SandboxJob(m.sandboxConfig)); err != nil {
+		if err := validateClineSandbox(agent, runtime, agent.Config.SandboxJob(m.sandboxConfig), m.project.TaskMCPURL); err != nil {
 			return "", err
 		}
 	}
 	return runtime, nil
 }
 
-func (m *Manager) startSandboxKickLocked(agent *AgentProcess, message string) error {
+func (m *Manager) startSandboxKickLocked(agent *AgentProcess, message, source string) error {
 	runtime, err := m.validateSandboxKickLocked(agent)
 	if err != nil {
 		return err
 	}
+	repo := m.project.PrimaryRepo()
 	launcher := m.sandboxLauncher
 	switch runtime {
 	case config.SandboxRuntimeJob:
@@ -218,7 +220,6 @@ func (m *Manager) startSandboxKickLocked(agent *AgentProcess, message string) er
 	case config.SandboxRuntimeSubstrate:
 		launcher = m.substrateLauncherLocked(agent.Config.SandboxSubstrate(m.sandboxConfig))
 	}
-	repo := m.project.PrimaryRepo()
 	// Resolve the forge before anything about the kick is recorded: a repo
 	// on a forge hive cannot clone from or push to is refused, never cloned
 	// from github.com under the same name.
@@ -231,8 +232,14 @@ func (m *Manager) startSandboxKickLocked(agent *AgentProcess, message string) er
 	agent.State = StateRunning
 	agent.sandboxKickActive = true
 	agent.StartedAt = &now
+	// Each sandbox kick is a launch: the generation lets the run goroutine
+	// detect that a later kick or restart superseded it (manager_kick.go uses
+	// the same token for stale startup kicks).
+	agent.launchGen++
+	gen := agent.launchGen
 	agent.LastKick = &now
 	agent.LastKickMessage = message
+	agent.LastKickSource = source
 	agent.KickRefused = false
 	agent.KickRefusalReason = ""
 	agent.LastError = ""
@@ -242,11 +249,15 @@ func (m *Manager) startSandboxKickLocked(agent *AgentProcess, message string) er
 	if len(agent.KickHistory) >= kickHistoryCapacity {
 		agent.KickHistory = agent.KickHistory[1:]
 	}
-	agent.KickHistory = append(agent.KickHistory, KickRecord{Timestamp: now, Agent: agent.Name, Snippet: snippet})
+	record := KickRecord{Timestamp: now, Agent: agent.Name, Snippet: snippet}
+	if source != "" {
+		record.Source = source
+	}
+	agent.KickHistory = append(agent.KickHistory, record)
 	if agent.OutputBuffer != nil {
 		agent.OutputBuffer.Write("sandbox kick started (runtime=" + runtime + ")")
 	}
-	m.recordPrompt(agent.Name, "sandbox-kick", message)
+	m.recordPrompt(agent.Name, source, message)
 	m.logger.Info("audit: sandbox agent kicked", "name", agent.Name, "repo", repo, "runtime", runtime)
 
 	spec := SandboxKickSpec{
@@ -360,16 +371,7 @@ func (m *Manager) startSandboxKickLocked(agent *AgentProcess, message string) er
 			m.auditSandbox(agent.Name, crux.AuditActionAgentWriteRefused, "repo="+m.project.Org+"/"+repo+", op=open_pr, gate=open-prs, via=sandbox, outcome=refused, reason="+reason)
 		}
 	}
-	if runtime == config.SandboxRuntimeSubstrate {
-		// Phase 3 (#17933) is a per-agent opt-in; anything missing falls
-		// back to phase 2, where hive pushes after the kick.
-		var why string
-		spec.SubstrateBroker, why = substrateBrokerFor(agent.Config.SandboxSubstrate(m.sandboxConfig))
-		if why != "" {
-			m.logger.Warn("substrate broker not used for this kick", "name", agent.Name, "reason", why)
-		}
-	}
-	go m.runSandboxKick(runCtx, agent.Name, runtime, spec, launcher, runner, cloneMinter, pushMinter, pushEnabled, prClient, prReader, targetReader, mutationBoundary)
+	go m.runSandboxKick(runCtx, agent, gen, runtime, spec, launcher, runner, cloneMinter, pushMinter, pushEnabled, prClient, prReader, targetReader, mutationBoundary)
 	return nil
 }
 
@@ -381,8 +383,10 @@ func (m *Manager) tieredSandboxMinterLocked(tier agentmode.TokenTier) pushbroker
 	return pushbroker.WithTier(m.sandboxGit.pushMinter, tier)
 }
 
-func (m *Manager) runSandboxKick(ctx context.Context, name, runtime string, spec SandboxKickSpec, launcher sandbox.Launcher, runner sandboxCommandRunner, cloneMinter, minter pushbroker.TokenMinter, pushEnabled bool, prClient PRCreator, prReader crux.PRReviewContextReader, targetReader crux.PRPushTargetReader, mutationBoundary effects.Boundary) {
+func (m *Manager) runSandboxKick(ctx context.Context, agent *AgentProcess, gen int, runtime string, spec SandboxKickSpec, launcher sandbox.Launcher, runner sandboxCommandRunner, cloneMinter, minter pushbroker.TokenMinter, pushEnabled bool, prClient PRCreator, prReader crux.PRReviewContextReader, targetReader crux.PRPushTargetReader, mutationBoundary effects.Boundary) {
+	name := agent.Name
 	started := time.Now()
+	var accepted atomic.Bool
 	exec := &SandboxExecutor{
 		Launcher:       launcher,
 		Runner:         runner,
@@ -394,6 +398,16 @@ func (m *Manager) runSandboxKick(ctx context.Context, name, runtime string, spec
 		PRTargetReader: targetReader,
 		Mutation:       mutationBoundary,
 		Logger:         m.logger,
+		onStarted: func() {
+			accepted.Store(true)
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			if m.agents[name] == agent && agent.launchGen == gen {
+				agent.ConsecutiveKickFailures = 0
+				agent.LastKickError = ""
+				m.notifyKickObserver(name, KickObserverEventDelivered, agent.LastKickSource)
+			}
+		},
 	}
 	if in := m.sandboxReadRelay.cur.Load(); in != nil {
 		exec.GitHubReadRelay = in.relay
@@ -423,11 +437,15 @@ func (m *Manager) runSandboxKick(ctx context.Context, name, runtime string, spec
 	}()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	agent, ok := m.agents[name]
-	if !ok {
+	current, ok := m.agents[name]
+	if !ok || current != agent || agent.launchGen != gen {
 		return
 	}
+	if err != nil && !accepted.Load() {
+		recordKickFailureLocked(agent, err)
+	}
 	agent.cancel = nil
+	kickSource := agent.LastKickSource
 	agent.sandboxKickActive = false
 	clearSandboxPhase(agent)
 	// The run record is what a sandboxed agent's health and activity derive
@@ -465,6 +483,7 @@ func (m *Manager) runSandboxKick(ctx context.Context, name, runtime string, spec
 				agent.OutputBuffer.Write("sandbox kick cancelled during resume")
 			}
 			m.auditSandbox(name, "sandbox_cancelled", "sandbox kick cancelled while resuming")
+			m.notifyKickObserver(agent.Name, KickObserverEventArchived, kickObserverArchiveDetail("sandbox-cancelled", kickSource))
 			return
 		}
 		if m.sandboxInfraFailureLocked(agent, name, res, err) {
@@ -489,6 +508,7 @@ func (m *Manager) runSandboxKick(ctx context.Context, name, runtime string, spec
 		if res.Broker != nil && res.Broker.Error != "" {
 			m.auditSandbox(name, "sandbox_broker_rejected", res.Broker.Error)
 		}
+		m.notifyKickObserver(agent.Name, KickObserverEventArchived, kickObserverArchiveDetail("sandbox-failed", kickSource))
 		return
 	}
 	agent.sandboxResumeAfterCancel = false
@@ -517,6 +537,7 @@ func (m *Manager) runSandboxKick(ctx context.Context, name, runtime string, spec
 	}
 	m.auditSandbox(name, "sandbox_complete", detail)
 	m.creditSandboxPR(name, spec, res, effectiveBackend(agent), agent.Config.Model)
+	m.notifyKickObserver(agent.Name, KickObserverEventArchived, kickObserverArchiveDetail("sandbox-complete", kickSource))
 }
 
 // creditSandboxPR records the agent_pr_created entry for a PR the kick

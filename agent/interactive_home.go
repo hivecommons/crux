@@ -271,6 +271,10 @@ func (m *Manager) setupInteractiveHome(agent *AgentProcess, backend string) {
 		return
 	}
 
+	// Before the bridges: the aider repeat-failure route (#14752) replaces
+	// the .bashrc bridge while the check is on, and removing its file when
+	// the check is off lets the bridge below restore the link.
+	m.provisionRepeatFailureAiderBashrc(agent, home, backend)
 	m.bridgeInteractiveHome(agent.Name, home)
 	m.retireSharedGitConfigBridge(agent.Name, home)
 	m.setupAgentXDGDirs(agent.Name, home, agent.UID)
@@ -449,6 +453,13 @@ func (m *Manager) setupPerAgentCLIHome(agentName, home string, uid int, spec per
 			m.logger.Debug("shared CLI dir absent; per-agent bridge deferred",
 				"agent", agentName, "link", link, "target", target)
 			continue
+		}
+		if spec.dir == claudeHomeDirName && name == claudeCredentialsFileName {
+			// A Claude token refresh replaces this link with a private regular
+			// file, which bridgeHomeEntry deliberately refuses to clobber.
+			// Re-bridge it first (moving the file aside, never deleting it);
+			// see claude_credential_bridge.go.
+			m.rebridgeClaudeCredential(agentName, link, target, claudeBridgeTriggerLaunch)
 		}
 		m.bridgeHomeEntry(agentName, link, target)
 	}
