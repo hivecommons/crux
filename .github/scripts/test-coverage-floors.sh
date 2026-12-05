@@ -7,7 +7,7 @@
 #
 # The gate's job is to fail closed. In CI it only ever sees green logs, so
 # every failure branch (below floor, FAIL, no test files, Go >= 1.20 zero-
-# coverage form, NOT MEASURED, ok-without-figure, worst-of-duplicates, and the
+# coverage form, NOT MEASURED, ok-without-figure, no-statements, worst-of-duplicates, and the
 # UNTESTED_CMD_MAINS exemption) would otherwise run for the first time on the
 # day it matters. This test runs them
 # on every change to the script.
@@ -175,6 +175,17 @@ echo "case: ok line without a coverage figure"
 run_gate nocover -- "$TMP/nocover.log"
 assert_exit 1 "$RC" "ok without -cover output fails"
 assert_contains "$OUT" "crux/agent: ok but no coverage figure (was -cover passed?)" "says -cover was probably dropped"
+
+echo "case: ok line for a package with no statements"
+{ green_without github.com/hivecommons/crux/agent/tmux; printf 'ok  \tgithub.com/hivecommons/crux/agent/tmux\t1.0s\tcoverage: [no statements]\n'; } >"$TMP/nostmt.log"
+run_gate nostmt -- "$TMP/nostmt.log"
+assert_exit 0 "$RC" "a package with no statements passes"
+assert_contains "$OUT" "crux/agent/tmux: no statements (nothing to score)" "shows it in the report"
+assert_not_contains "$OUT" "COVERAGE GATE FAILED" "no failure banner for a statement-less package"
+printf 'ok  \tgithub.com/hivecommons/crux/agent/tmux\t1.0s\n' >"$TMP/bareonly.log"
+run_gate nostmt-bare -- "$TMP/nostmt.log" "$TMP/bareonly.log"
+assert_exit 1 "$RC" "a second log with no coverage information still fails closed"
+assert_contains "$OUT" "crux/agent/tmux: ok but no coverage figure" "reports the missing figure"
 
 echo "case: a package reported in two logs takes the lowest percentage"
 { green_without github.com/hivecommons/crux/agent; ok_line github.com/hivecommons/crux/agent 95.0; } >"$TMP/dup-a.log"

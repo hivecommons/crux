@@ -8,9 +8,17 @@
 # here too once hive consumes the module from this repository.
 #
 #   ok    <pkg>  coverage: NN.N% of statements  -> scored against its floor
+#   ok    <pkg>  coverage: [no statements]      -> nothing to score (pass)
+#   ok    <pkg>  (no coverage information)      -> cannot be scored (hard fail)
 #   FAIL  <pkg>                                 -> TESTS FAILING (hard fail)
 #   ?     <pkg>  [no test files]                -> NO TEST FILES (hard fail)
 #   <pkg>\t\tcoverage: 0.0% of statements       -> NO TEST FILES (Go >= 1.20 form)
+#
+# A package with no statements (constants only) has no blocks in a coverage
+# profile, so hive's profile-based scorer has no figure for it and skips it.
+# This gate reads the log instead, so it requires go's explicit
+# "[no statements]" marker: an ok line that says nothing about coverage still
+# fails.
 #
 # Any package `go list ./...` knows about that produced no result at all is
 # reported NOT MEASURED and fails the gate (fail closed: a lost shard log must
@@ -85,10 +93,14 @@ awk '
     seen[$2] = 1
     if ($1 == "ok") {
       ok[$2] = 1
+      info = 0
+      if ($0 ~ /coverage: \[no statements\]/) { empty[$2] = 1; info = 1 }
       for (i = 3; i <= NF; i++) if ($i ~ /^[0-9]+\.[0-9]+%$/) {
         p = $i; sub(/%$/, "", p)
+        info = 1
         if (!(($2) in pct) || p + 0 < pct[$2] + 0) pct[$2] = p
       }
+      if (!info) bare[$2] = 1
     } else if ($1 == "FAIL") fail[$2] = 1
     else no_tests[$2] = 1
     next
@@ -100,7 +112,10 @@ awk '
     for (pkg in seen) {
       if (fail[pkg]) print "FAIL", pkg, "-"
       else if (no_tests[pkg]) print "?", pkg, "-"
-      else if (ok[pkg]) print "ok", pkg, (pkg in pct ? pct[pkg] : "-")
+      else if (ok[pkg]) {
+        if (pkg in pct) print "ok", pkg, pct[pkg]
+        else print "ok", pkg, (empty[pkg] && !bare[pkg] ? "none" : "-")
+      }
     }
   }
 ' existing-pkgs.txt cover-run.log | LC_ALL=C sort -u > pkg-states.txt
@@ -121,6 +136,10 @@ while read -r state pkgpath pct; do
       if [ "$pct" = "-" ]; then
         BROKEN="${BROKEN}${pkg}: ok but no coverage figure (was -cover passed?)\n"
         REPORT="${REPORT}${pkg}: ok, unscored\n"
+        continue
+      fi
+      if [ "$pct" = "none" ]; then
+        REPORT="${REPORT}${pkg}: no statements (nothing to score)\n"
         continue
       fi
       int_pct=${pct%.*}
