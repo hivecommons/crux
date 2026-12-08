@@ -166,7 +166,7 @@ crux logs -f scout                  # follow its output
 `--listen 127.0.0.1:PORT --token T` adds a loopback TCP listener. It
 refuses to start without a token. Set `CRUX_TOKEN` instead of passing
 `--token` each time. The routes are documented in Hive's
-[`crux serve`](https://github.com/hivecommons/hive/blob/v5/src/docs/crux-serve.md)
+[`crux serve`](https://github.com/hivecommons/hive/blob/v6/src/docs/crux-serve.md)
 page; the Go client lives in `github.com/hivecommons/crux/api`.
 
 When a running service misbehaves (`/v1/health` fails, an agent is stuck,
@@ -182,7 +182,7 @@ Hive is its first user and can run Crux as a sidecar: a second process
 that sits next to Hive and is reached over the unix socket from
 `crux serve`. In-process is still Hive's default while the sidecar mode is
 proven. Nothing in Crux depends on Hive. Hive's
-[security model](https://github.com/hivecommons/hive/blob/v5/src/docs/security-model.md)
+[security model](https://github.com/hivecommons/hive/blob/v6/src/docs/security-model.md)
 lists the controls, which ones belong to Crux, and what is still missing.
 
 ## Commands
@@ -237,10 +237,10 @@ What is not there yet:
 - Standalone `crux run` does not set up the proxy, tool approval or
   sandbox for you.
 
-Progress is tracked in
-[hivecommons/hive#14138](https://github.com/hivecommons/hive/issues/14138).
-The design record is
-[`src/docs/design/crux.md`](https://github.com/hivecommons/hive/blob/v5/src/docs/design/crux.md).
+The staged split was tracked in
+[hivecommons/hive#14138](https://github.com/hivecommons/hive/issues/14138),
+which closed on 2026-10-26. The design record is
+[`src/docs/design/crux.md`](https://github.com/hivecommons/hive/blob/v6/src/docs/design/crux.md).
 
 ## What crux exposes
 
@@ -383,7 +383,7 @@ project-authenticated auth domain; neither the unix socket nor the legacy
 admin token grants lane access — each request must carry a project
 credential in the Bearer token. The full contract, including delivery group
 semantics, receipt fencing, and replay, is at
-https://github.com/hivecommons/hive/blob/v5/src/docs/crux-lanes.md.
+https://github.com/hivecommons/hive/blob/v6/src/docs/crux-lanes.md.
 
 | Route | Verb | What it does |
 |---|---|---|
@@ -467,10 +467,13 @@ a refusal.
 ## Contributing
 
 The Go code in this repository is not edited here. It is a copy of
-[`src/crux`](https://github.com/hivecommons/hive/tree/v5/src/crux) in
-hivecommons/hive, pushed by Hive's
-[`crux-sync`](https://github.com/hivecommons/hive/blob/v5/.github/workflows/crux-sync.yml)
-workflow on every change. `.hive-sync` names the exact Hive commit this
+[`src/crux`](https://github.com/hivecommons/hive/tree/v6/src/crux) on
+Hive's `v6` branch, pushed by Hive's
+[`crux-sync`](https://github.com/hivecommons/hive/blob/v6/.github/workflows/crux-sync.yml)
+workflow on every change there. Crux is published from `v6` only
+([hivecommons/hive#21302](https://github.com/hivecommons/hive/issues/21302));
+which Hive branch a change should target is set by Hive's
+[CONTRIBUTING.md](https://github.com/hivecommons/hive/blob/v5/CONTRIBUTING.md). `.hive-sync` names the exact Hive commit this
 tree came from, and a `Sync guard` check rejects pull requests here that
 touch Go files, `go.mod`, `go.sum`, `.hive-sync`, `Makefile` or
 `docs/MODULE.md`. Only the scaffolding is maintained in this repository:
@@ -491,8 +494,9 @@ So: file issues and code changes in
 [hivecommons/hive#17004](https://github.com/hivecommons/hive/issues/17004)
 is decided and done. Commits must be signed off (`git commit -s`, the DCO), and
 PR titles start with an emoji: ✨ feature, 🐛 fix, 📖 docs, 🌱 chore, ⚠️ breaking. Releases are cut
-by tagging Hive `crux/vX.Y.Z`. How the publish works is in
-[`src/docs/crux-publish.md`](https://github.com/hivecommons/hive/blob/v5/src/docs/crux-publish.md).
+by tagging a Hive `v6` commit `crux/vX.Y.Z`; the sync refuses a tag that is
+not reachable from `v6`. How the publish works is in
+[`src/docs/crux-publish.md`](https://github.com/hivecommons/hive/blob/v6/src/docs/crux-publish.md).
 
 Questions? Join the [Hive Commons Discord](https://hivecommons.dev/discord).
 Want to see the hive at work? [Watch the hive live on Twitch](https://www.twitch.tv/hivecommons).
