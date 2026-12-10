@@ -4,6 +4,16 @@ Status: proposal for discussion. The Go signatures below are sketches of the
 public contract, not shipped API. Names, field sets and package paths may
 change before implementation.
 
+Since this was written, all four mechanisms have shipped in this module as
+root packages, not under `core/`: `effectledger`, `audit`, the `Profile`
+types in `sandbox` (`sandbox/profile.go`) and `gate`. The "Shipped as" column
+of the table below names each one. Their APIs differ from the sketches in
+places, so read the package documentation (`go doc ./effectledger` from a
+checkout, and so on) for the shipped contract. The in-repo example consumer is `examples/effectdemo/`, not
+`examples/plainstore/`. The tree has no `core/` directory and CI has no
+`go list -deps ./core/...` check yet. The rules, admission test and
+sequencing below are the proposal as written.
+
 This is a planning document, not a runbook. It lives under `runbooks/`
 because that is the only documentation directory this repository maintains;
 `docs/MODULE.md` is generated from Hive and everything else in the tree is
@@ -37,12 +47,12 @@ adopted on its own. None of them requires the other three.
 
 ## The four mechanisms
 
-| Mechanism | Where the reference implementation lives in Hive | Target package |
-| --- | --- | --- |
-| Effect ledger and write-back gate | `src/pkg/convergence/mutation` | `core/effect` |
-| Audit chain | `src/pkg/auditchain` | `core/audit` |
-| Sandbox and secret isolation profiles | `src/crux/sandbox`, `src/crux/kubejob` | `core/sandbox` |
-| Generic gate pipeline | `src/crux/toolapprove` | `core/gate` |
+| Mechanism | Where the reference implementation lives in Hive | Target package | Shipped as |
+| --- | --- | --- | --- |
+| Effect ledger and write-back gate | `src/pkg/convergence/mutation` | `core/effect` | `effectledger` |
+| Audit chain | `src/pkg/auditchain` | `core/audit` | `audit` |
+| Sandbox and secret isolation profiles | `src/crux/sandbox`, `src/crux/kubejob` | `core/sandbox` | `sandbox` (`profile.go`) |
+| Generic gate pipeline | `src/crux/toolapprove` | `core/gate` | `gate` |
 
 ### 1. Effect ledger and write-back gate
 
