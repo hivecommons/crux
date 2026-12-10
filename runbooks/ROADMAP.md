@@ -1,0 +1,628 @@
+# Crux Roadmap: Four Mechanisms, Domain-Neutral
+
+Status: proposal for discussion. The Go signatures below are sketches of the
+public contract, not shipped API. Names, field sets and package paths may
+change before implementation.
+
+This is a planning document, not a runbook. It lives under `runbooks/`
+because that is the only documentation directory this repository maintains;
+`docs/MODULE.md` is generated from Hive and everything else in the tree is
+replaced by the module sync.
+
+## Why this roadmap
+
+Crux today is the agent runtime extracted from Hive: it supervises agents,
+feeds them work, runs them in tmux sessions, containers and Kubernetes jobs,
+supports several agent CLIs, and ships the proxy, tool-approval and sandbox
+primitives that Hive wires together. That answers "how does an agent run and
+get work?" It does not yet answer the four questions every governed agent
+system has to answer once an agent can reach the outside world:
+
+1. Did the external write happen, and is it safe to try again?
+2. Can someone verify what happened after the fact, without trusting the
+   process that wrote the record?
+3. Can an untrusted workload be launched with a known isolation boundary in
+   one call?
+4. Can a caller put ordered checks in front of and behind an action and get
+   an observable verdict, without adopting a workflow engine?
+
+The owner's direction is that Crux takes on these four mechanisms while
+staying domain-neutral. A mechanism is a reusable capability with a contract.
+A policy is a decision about a particular domain. Crux will own the first and
+never the second. Hive keeps owning the policies and remains the complete
+control-plane example (see the last section).
+
+The four mechanisms are independent. Each can ship, be versioned and be
+adopted on its own. None of them requires the other three.
+
+## The four mechanisms
+
+| Mechanism | Where the reference implementation lives in Hive | Target package |
+| --- | --- | --- |
+| Effect ledger and write-back gate | `src/pkg/convergence/mutation` | `core/effect` |
+| Audit chain | `src/pkg/auditchain` | `core/audit` |
+| Sandbox and secret isolation profiles | `src/crux/sandbox`, `src/crux/kubejob` | `core/sandbox` |
+| Generic gate pipeline | `src/crux/toolapprove` | `core/gate` |
+
+### 1. Effect ledger and write-back gate
+
+**Purpose.** Make an external write crash-safe and idempotent. Before the
+write, Crux records the intent and a stable idempotency key. After the write,
+it records the outcome. When the process dies or the network fails in a way
+that leaves the result ambiguous, the effect is marked Unknown, and the ledger
+refuses to retry it until a caller-supplied Reconciler establishes the
+authoritative external state. A definite refusal is marked NotApplied and may
+be retried. An applied effect is never attempted again. This is the Unknown
+operation class: the failure mode where "it might have happened" is worse
+than "it did not happen".
+
+**Contract.**
+
+```go
+// Package effect records intent before an external write and settles the
+// outcome after it, so a crash or an ambiguous failure can be retried safely.
+package effect
+
+import (
+	"context"
+	"errors"
+	"time"
+)
+
+// Kind names a class of external write. It is caller-defined; the core
+// assigns no meaning to any particular value.
+type Kind string
+
+// Effect is one logical external write.
+type Effect struct {
+	Kind           Kind
+	Target         string // caller-defined locator, opaque to the core
+	Payload        []byte // canonical request body the adapter will send
+	IdempotencyKey string // stable for the logical operation
+}
+
+// Outcome is what the ledger knows about an effect.
+type Outcome int
+
+const (
+	NotApplied Outcome = iota // safe to attempt
+	Applied                   // settled; never attempt again
+	Unknown                   // attempted, external state not established
+)
+
+// Result is the settled record of one effect.
+type Result struct {
+	Outcome    Outcome
+	Provenance string // adapter-defined evidence for operators
+}
+
+// Observed is authoritative external state, read by a Reconciler.
+type Observed struct {
+	Applied    bool
+	Provenance string
+}
+
+// Reconciler is supplied by the caller. It is the only part that knows how
+// to ask a particular external system whether an effect landed.
+type Reconciler interface {
+	Observe(ctx context.Context, e Effect) (Observed, error)
+	Resolve(ctx context.Context, e Effect, o Observed) (Result, error)
+}
+
+// ErrRefused marks a definite refusal: the external system answered and the
+// effect certainly did not happen. Any other error is treated as Unknown.
+var ErrRefused = errors.New("effect refused")
+
+// Ledger stores intent and outcomes. Implementations must be crash-safe:
+// a returned success means the record survives a process restart.
+type Ledger interface {
+	Begin(ctx context.Context, e Effect) (prior Result, settled bool, err error)
+	Settle(ctx context.Context, e Effect, r Result) error
+	Unresolved(ctx context.Context, olderThan time.Time) ([]Record, error)
+}
+
+// Record is one journal entry.
+type Record struct {
+	Effect  Effect
+	Result  Result
+	Attempt int
+	At      time.Time
+}
+
+// JSONLLedger is the default Ledger: one fsynced JSON object per line, with
+// the idempotency key as the index. It is a single-writer log.
+func NewJSONLLedger(path string) (*JSONLLedger, error)
+
+// Do runs an effect through the ledger: Begin, resolve a prior outcome,
+// call write only when the effect is safe to attempt, then Settle.
+func Do(ctx context.Context, l Ledger, r Reconciler, e Effect, write func(context.Context) (Result, error)) (Result, error)
+```
+
+**Semantics.**
+
+- `Begin` is called before `write`. If the key is already settled Applied,
+  `Do` returns the prior result and does not call `write`.
+- If the key is Unknown, `Do` calls `r.Observe`. An applied observation is
+  resolved as Applied and returned. A not-applied observation is resolved as
+  NotApplied and the write is retried once.
+- If `Observe` fails or no Reconciler is available, the effect stays Unknown
+  and `Do` returns an error. It never blind-retries an Unknown effect.
+- `write` returning `ErrRefused` settles NotApplied. Any other error after
+  the request may have been sent, including a timeout, a connection reset or
+  a server error, settles Unknown.
+- `Unresolved` is the operator and repair surface. A caller can list what is
+  stuck and reconcile it out of band.
+- The core has no notion of a forge, a repository, an issue or a pull
+  request. Hive's GitHub effects become an adapter that maps its vocabulary
+  onto `Kind`, `Target`, `Payload` and `IdempotencyKey`.
+
+### 2. Audit chain
+
+**Purpose.** Make an append-only record tamper-evident and verifiable
+offline. Every entry carries the actor, the subject, the action, the
+timestamp, the previous entry's hash and its own hash. Editing a row breaks
+its hash. Dropping, inserting or reordering rows breaks the next row's
+previous hash and sequence. A verifier reads the file with no network and no
+Crux code beyond the verifier, and reports the first break.
+
+**Contract.**
+
+```go
+// Package audit appends hash-chained records and verifies them offline.
+package audit
+
+import (
+	"context"
+	"time"
+)
+
+// Entry is one chained record. The JSON names are the on-disk contract.
+type Entry struct {
+	Seq       uint64    `json:"seq"`
+	Actor     string    `json:"actor"`
+	Subject   string    `json:"subject"`
+	Action    string    `json:"action"`
+	Timestamp time.Time `json:"timestamp"`
+	PrevHash  string    `json:"prev_hash,omitempty"`
+	Hash      string    `json:"hash"`
+}
+
+// Sink appends entries and reads them back in order.
+type Sink interface {
+	Append(ctx context.Context, e Entry) (Entry, error)
+	Entries(ctx context.Context, fromSeq uint64) (Iterator, error)
+}
+
+type Iterator interface {
+	Next() (Entry, bool, error)
+	Close() error
+}
+
+// FileSink is the default Sink: an fsynced JSON Lines file, one entry per
+// line, opened for append only.
+func NewFileSink(path string) (*FileSink, error)
+
+// Verify replays a chain and reports the first break.
+func Verify(ctx context.Context, it Iterator) (Report, error)
+
+type Report struct {
+	Entries uint64
+	Head    Entry
+	Broken  *Break
+}
+
+type Break struct {
+	Seq    uint64
+	Reason string
+}
+```
+
+**Semantics.**
+
+- `Hash` is SHA-256 over the RFC 8785 (JCS) canonical form of the entry with
+  `hash` removed, so field order and JSON escaping do not matter. The first
+  entry has an empty `PrevHash`.
+- `Actor`, `Subject` and `Action` are opaque strings. The core does not
+  define roles, tiers or review states.
+- The chain is tamper-evident, not tamper-proof. A writer that controls the
+  file can rebuild the whole chain. To detect truncation of the newest rows,
+  publish the head (the sequence and hash of the latest entry) somewhere the
+  writer cannot rewrite, on a schedule. Crux defines the head type; where it
+  is published is the caller's choice.
+- `FileSink` is the default. A sink backed by an external log is an adapter,
+  not part of the core.
+- Entries pass through the caller's redaction before `Append`. The core
+  stores what it is given and never resolves a secret.
+
+### 3. Sandbox and secret isolation profiles
+
+**Purpose.** Finish the profile contract so that launching an untrusted
+workload with a known isolation boundary is one call. A profile is
+declarative data: the runtime kind (process, container or Kubernetes job),
+the image and command, mounts, the network policy, the secret sources and
+the resource limits. Runtime adapters translate it to podman, Docker, a
+process or a job. Crux does not know what a lane, a team or a repository is;
+it knows a process, a container and a job.
+
+**Contract.**
+
+```go
+// Package sandbox declares isolation profiles and launches them through a
+// runtime adapter.
+package sandbox
+
+import (
+	"context"
+	"time"
+)
+
+// RuntimeKind is where the workload runs.
+type RuntimeKind string
+
+const (
+	RuntimeProcess   RuntimeKind = "process"
+	RuntimeContainer RuntimeKind = "container"
+	RuntimeJob       RuntimeKind = "job"
+)
+
+// Profile is declarative isolation data. It carries no statement about what
+// the workload is or why it runs.
+type Profile struct {
+	Name    string
+	Runtime RuntimeKind
+	Image   string   // container and job only
+	Command []string // argv, never a shell string
+	Env     []EnvVar
+	Mounts  []Mount
+	Network NetworkPolicy
+	Secrets []SecretSource
+	Limits  Limits
+}
+
+type EnvVar struct {
+	Name  string
+	Value string // empty means resolve from Secrets
+}
+
+type Mount struct {
+	Source   string
+	Target   string
+	ReadOnly bool
+}
+
+type NetworkMode string
+
+const (
+	NetworkNone      NetworkMode = "none"
+	NetworkAllowlist NetworkMode = "allowlist"
+	NetworkOpen      NetworkMode = "open"
+)
+
+type NetworkPolicy struct {
+	Mode       NetworkMode
+	AllowHosts []string // host or host:port; no URLs
+}
+
+// SecretSource says where a secret comes from. The value is resolved at
+// launch, passed to the workload, and never logged or written back.
+type SecretSource struct {
+	Name string
+	Kind SecretKind
+	Ref  string
+}
+
+type SecretKind string
+
+const (
+	SecretEnv  SecretKind = "env"
+	SecretFile SecretKind = "file"
+	SecretRef  SecretKind = "ref"
+)
+
+type Limits struct {
+	CPUs        float64
+	MemoryBytes int64
+	PIDs        int
+	Timeout     time.Duration
+}
+
+// SecretProvider resolves a SecretSource at launch. Adapters implement it;
+// the core ships none that reads a particular secret store.
+type SecretProvider interface {
+	Resolve(ctx context.Context, s SecretSource) (string, error)
+}
+
+// Launcher is a runtime adapter. Process, container and job launchers
+// implement it; the core never imports their SDKs.
+type Launcher interface {
+	Start(ctx context.Context, p Profile) (Handle, error)
+}
+
+type Handle interface {
+	Wait(ctx context.Context) (Exit, error)
+	Stop(ctx context.Context) error
+}
+
+type Exit struct {
+	Code int
+	Err  error
+}
+
+// Option supplies the adapter and the secret provider for one launch.
+type Option func(*launchConfig)
+
+func WithLauncher(l Launcher) Option
+func WithSecretProvider(p SecretProvider) Option
+
+// Run validates p, resolves its secrets and starts it through the launcher
+// supplied in opts. It never silently falls back to an unrestricted runtime.
+func Run(ctx context.Context, p Profile, opts ...Option) (Handle, error)
+
+// Untrusted returns a profile with the safe baseline: no network, a
+// read-only root, no ambient environment, a process cap and a timeout.
+func Untrusted(image string, command ...string) Profile
+```
+
+**The one-liner.**
+
+```go
+h, err := sandbox.Run(ctx, sandbox.Untrusted("agent:latest", "agent", "--flag"), sandbox.WithLauncher(l))
+```
+
+**Semantics.**
+
+- `Untrusted` is the safe baseline and must be safe on every adapter. A
+  caller relaxes it only by naming the capability it adds, for example an
+  allowed host or a writable mount. No default starts looser.
+- `NetworkNone` is the zero value. `NetworkAllowlist` accepts hosts and
+  `host:port`, never URLs, and the adapter enforces it at the runtime
+  boundary, not in the workload.
+- `Secrets` are resolved by a `SecretProvider` and injected at launch. The
+  profile, logs and the audit record carry the name and the source, never
+  the value.
+- `Handle.Stop` is idempotent. `Wait` returns the exit status after the
+  workload and its runtime sandbox are gone.
+- The existing `sandbox.LaunchSpec` is container-shaped and carries
+  Hive-specific fields. It becomes an adapter input during the transition;
+  it is not the public contract.
+
+### 4. Generic gate pipeline
+
+**Purpose.** Put ordered checks in front of and behind an action and get an
+observable verdict. A caller supplies an Operation and a context, the
+pipeline runs its Before hooks in order, the action runs only if every hook
+allows it, and the After hooks run in reverse. Each hook returns Allow, Deny
+or Hold with a reason. Crux owns ordering and composition. The caller owns
+every policy decision. This is an interface only: there is no stage machine
+and there are no named stages.
+
+**Contract.**
+
+```go
+// Package gate composes ordered hooks around one operation. It decides
+// nothing; every verdict comes from a caller-supplied Hook.
+package gate
+
+import "context"
+
+// Operation is one action a caller wants to take. The core assigns no
+// meaning to Verb or Target.
+type Operation struct {
+	Verb   string
+	Target string
+	Actor  string
+	Fields map[string]string
+}
+
+// Verdict is the outcome of one hook.
+type Verdict int
+
+const (
+	Deny Verdict = iota
+	Hold
+	Allow
+)
+
+type Decision struct {
+	Verdict Verdict
+	Reason  string
+	Hook    string
+}
+
+// Hook is one ordered check. Before runs before the operation; After runs
+// after it. Deny stops, Hold stops and hands the decision back to the
+// caller, Allow continues.
+type Hook interface {
+	Name() string
+	Before(ctx context.Context, op Operation) (Decision, error)
+	After(ctx context.Context, op Operation, result Result) (Decision, error)
+}
+
+type Result struct {
+	Outcome string
+	Detail  []byte
+}
+
+// Pipeline runs hooks in order. Ordering and composition are Crux's;
+// policy is the caller's.
+type Pipeline interface {
+	Run(ctx context.Context, op Operation, fn func(context.Context) (Result, error)) (Result, []Decision, error)
+}
+
+// New builds a pipeline from hooks in execution order. With no hooks the
+// pipeline denies every operation; AllowAll is the explicit no-policy form.
+func New(hooks ...Hook) Pipeline
+
+// NewObserved is New with an observer that receives every decision as it is
+// made.
+func NewObserved(observe func(Decision), hooks ...Hook) Pipeline
+
+// AllowAll is an explicit pipeline that allows every operation. It exists
+// for tests and for callers that genuinely have no policy.
+func AllowAll() Pipeline
+```
+
+**Semantics.**
+
+- Before hooks run in registration order. The first Deny or Hold stops the
+  pipeline and the action does not run. The action runs only if every Before
+  hook returns Allow.
+- A hook error, or a verdict outside the closed set, is a Deny with the
+  error as the reason. Nothing fails open.
+- After hooks run in reverse registration order. An After hook can escalate
+  to Deny; it cannot turn a Deny into an Allow.
+- Every decision is emitted to the observer with the hook name, verdict and
+  reason. The reason is caller-supplied and must already be free of secrets;
+  the core does not log the operation's payload.
+- Hooks are the only source of policy. The core ships no hook that knows
+  what a repository, an approval, a role or a review is. The existing human
+  gate service can be implemented as a Hook, but it is not the pipeline.
+- Composition is structural: a caller can wrap a Pipeline in a Hook and pass
+  it to another pipeline, so groups of checks compose without a registry of
+  named steps and without a serialized workflow.
+
+## Genericity rules as enforceable policy
+
+The rules below are not aspirations. Each has a check that fails a pull
+request, so a boundary violation cannot merge quietly.
+
+### Vocabulary rule
+
+Crux's public API contains no Hive vocabulary. The banned tokens are `kick`,
+`clank`, `acmm`, `lane`, `stage`, `spoke` and `hive`, matched
+case-insensitively in exported identifiers, exported struct field names and
+string constants of `core/...`.
+
+The module path `github.com/hivecommons/crux` and import paths are excluded;
+the check looks at the API surface, not at the repository name.
+
+Enforcement: a CI check (`scripts/check-neutral-vocabulary.sh`) runs
+`go doc -all` over each `core` package and scans the result. Existing debt in
+the current tree (`hivecap`, `kick.go`, `lanes/`, `AuditAgentKicked` and
+similar) is frozen in a baseline file. The baseline only shrinks: a new
+occurrence fails the check, and a package that moves into `core/` starts with
+an empty allowance.
+
+### Dependency rule
+
+`core/...` imports only the Go standard library. It imports no Hive package,
+no forge SDK, no cloud SDK, no Kubernetes client, no message broker client
+and no model provider SDK. Adapters are separate optional packages, for
+example `adapters/github`, `adapters/podman`, `adapters/kubernetes`, and
+they may import whatever their system requires. The core never imports an
+adapter.
+
+Enforcement: CI runs `go list -deps ./core/...` and fails on any dependency
+outside the standard library. The module already imports NATS, CEL, an
+OpenShell SDK and OpenTelemetry in the runtime, serve and proxy packages;
+the mechanisms get a clean core and do not inherit those dependencies. Hive
+packages are never imported anywhere in this module, and that stays true.
+
+### In-repo non-Hive example consumer
+
+The leak guard is a small consumer that is deliberately not Hive-shaped:
+`examples/plainstore/`, a notes service that writes a note file, records an
+audit entry, runs the write in a sandbox and gates it with a size rule. It
+imports only `core/...` and the standard library and contains none of the
+banned words. CI builds it and runs its tests.
+
+Because the example is not Hive, a core API that leaks a Hive concept makes
+the example awkward or impossible to write. A change that requires editing
+the example to accommodate Hive vocabulary is a boundary violation, not a
+documentation update.
+
+### Additive-only versioning
+
+Within a release line, the public contract is additive only:
+
+- New fields, new concrete methods, new optional interfaces and new packages
+  may be added in a minor release.
+- Adding a method to an existing exported interface is a breaking change.
+  Capabilities are added as a separate optional interface that callers type
+  assert, not by widening an interface they already implement.
+- No exported symbol is removed or changed in place in a minor release.
+
+Deprecation window: a deprecated symbol stays for at least two minor
+releases and 90 days, whichever is longer. It carries a `// Deprecated:`
+comment naming its replacement. Removal happens only in a major release, and
+the release notes list every removal.
+
+## Admission test for future extractions
+
+A mechanism moves from Hive into Crux only when all four conditions hold. If
+one fails, it stays in Hive until it does.
+
+| Test | Question | Evidence |
+| --- | --- | --- |
+| Stable in Hive | Has it shipped unchanged for two release cycles of the Hive line that carries it? | Two tagged releases and no contract churn between them |
+| No Hive-specific config | Does it run from plain values, with no Hive config key, file path or environment variable required? | The example consumer runs it with zero Hive imports |
+| Independently testable | Do its tests import no Hive package and pass with `GOWORK=off`? | The package's own `go test ./...` in CI |
+| Second consumer | Does a second consumer exist, or has one committed to adopt it? | A named consumer and a tracked commitment |
+
+The test is deliberately strict. Extracting a mechanism that only Hive will
+ever use moves code without widening the boundary, and it makes the core
+carry a policy it cannot name.
+
+## Non-goals
+
+Crux does not take on any of the following. These are policies about how a
+particular system is run, and they stay in Hive or in another control plane.
+
+- **The stage machine and named stages.** No fixed sequence of named phases,
+  no per-phase state, no phase registry. The gate pipeline is ordered hooks,
+  not a workflow engine.
+- **ACMM.** Not a mechanism; it is a specific assessment and campaign model.
+- **Review ladders.** No reviewer roles, escalation levels or verdict
+  schemas.
+- **Merge pipelines.** No merge queue, soak window, merge method selection or
+  branch policy.
+- **Scheduling and claiming.** No assignment, lease, claim or ownership
+  model for work.
+- **The consolidator.** No policy for combining or deduplicating work.
+- **Fleet and hub control planes.** No enrollment, heartbeat-driven fleet
+  state, channel selection or cross-cluster control.
+- **Anything that encodes how a repository is co-maintained.** Labels,
+  trust tiers, contributor roles, approval rules, ownership files and
+  co-maintenance workflow are out of scope, even when they are expressed as
+  data.
+
+Crux may host a caller's policy as a Hook, a Reconciler, a SecretProvider or
+a Launcher. It does not ship those policies as named concepts, and it does
+not grow a configuration surface for them.
+
+## Sequencing
+
+Do not widen the surface yet. Hive v7 is the crux-based line, and it has to
+run its v6-to-v7 sync for a couple of weeks before Crux takes on new public
+contract. Until that soak completes, this roadmap lands as a document and as
+the `examples/plainstore/` consumer only. No behavior change, no adapter that
+pulls an ecosystem SDK into the core, and no new exported surface beyond what
+the example needs.
+
+After the soak, the suggested order is:
+
+1. Effect ledger. It has the clearest failure mode to test and the smallest
+   contract to stabilize.
+2. Audit chain. It depends on nothing else and can be verified offline from
+   day one.
+3. Gate pipeline. It composes the other mechanisms without owning policy.
+4. Sandbox profiles. It has the largest adapter surface and benefits from
+   the versioning and vocabulary checks already being green.
+
+Each step is additive and reversible. If a step does not meet the admission
+test, it stops at the previous step.
+
+## Credit and the reference implementation
+
+Hive is the reference implementation for all four mechanisms. The effect
+ledger follows the journaling and reconciliation boundary in
+`src/pkg/convergence/mutation`. The audit chain follows
+`src/pkg/auditchain`, including its canonical JSON hashing and offline
+verifier. The sandbox profiles follow `src/crux/sandbox` and
+`src/crux/kubejob`. The gate pipeline follows `src/crux/toolapprove`, the
+seam Hive already puts in front of tool calls.
+
+Hive remains the full control-plane example: it wires these mechanisms into
+a complete system with agents, repositories, review, merge and fleet
+operation. Crux ships the mechanisms. Hive shows one complete way to use
+them, and it is the proof that the mechanisms are sufficient.

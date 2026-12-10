@@ -9,3 +9,8 @@ Start here when something is wrong with a Crux release or a running server.
 | A published release is broken and must be withdrawn or superseded | [release-rollback.md](release-rollback.md) |
 | An incident is live and needs a status log | [incident-template.md](incident-template.md) |
 | After any incident that reached users | [postmortem-template.md](postmortem-template.md) |
+
+## Planning
+
+[ROADMAP.md](ROADMAP.md) records the mechanisms Crux takes on next and the
+boundary it keeps while doing it. It is a planning document, not a runbook.
