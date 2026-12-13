@@ -73,5 +73,5 @@ jobs:
           if [ "$posted" = 0 ]; then
             echo "::warning::could not post the sync-guard comment (GITHUB_TOKEN is read-only on pull_request runs from forks); the pointer follows as an error annotation instead."
           fi
-          echo "::error::PR touches sync-owned files ($(printf '%s' "$sync_files" | tr '\n' ' ')). Source of truth is hivecommons/hive src/crux (base v5, under src/crux/); this repository only maintains scaffolding."
+          echo "::error::PR touches sync-owned files ($(printf '%s' "$sync_files" | tr '\n' ' ')). Source of truth is hivecommons/hive src/crux (base v6, under src/crux/); this repository only maintains scaffolding."
           exit 1

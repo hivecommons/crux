@@ -473,7 +473,7 @@ Hive's `v6` branch, pushed by Hive's
 workflow on every change there. Crux is published from `v6` only
 ([hivecommons/hive#21302](https://github.com/hivecommons/hive/issues/21302));
 which Hive branch a change should target is set by Hive's
-[CONTRIBUTING.md](https://github.com/hivecommons/hive/blob/v5/CONTRIBUTING.md). `.hive-sync` names the exact Hive commit this
+[CONTRIBUTING.md](https://github.com/hivecommons/hive/blob/v6/CONTRIBUTING.md). `.hive-sync` names the exact Hive commit this
 tree came from, and a `Sync guard` check rejects pull requests here that
 touch Go files, `go.mod`, `go.sum`, `.hive-sync`, `Makefile` or
 `docs/MODULE.md`. Only the scaffolding is maintained in this repository:
