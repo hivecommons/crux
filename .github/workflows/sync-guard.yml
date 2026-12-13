@@ -4,8 +4,8 @@ name: Sync guard
 # (Go code, module files, Makefile, scripts, testdata, docs, ...)
 # are produced by hivecommons/hive's crux-sync workflow from src/crux there.
 # Edits here would be overwritten by the next sync, so they are refused with a pointer
-# to the source of truth. Scaffolding (.github/, .goreleaser.yaml, Dockerfile,
-# README.md, LICENSE) is maintained here and passes.
+# to the source of truth. Scaffolding (the KEEP paths: .github/, runbooks/,
+# .goreleaser.yaml, Dockerfiles, README.md, LICENSE, ...) is maintained here and passes.
 
 on:
   pull_request:
@@ -52,12 +52,12 @@ jobs:
           body="$marker
           ### This repository is a synced copy
 
-          The Go code, module files, \`Makefile\` and \`docs/MODULE.md\` here are generated from [\`hivecommons/hive\` \`src/crux\`](https://github.com/hivecommons/hive/tree/v5/src/crux) by hive's \`crux-sync\` workflow and would be overwritten by the next sync. Please open this change as a pull request against **hivecommons/hive** (base \`v5\`, under \`src/crux/\`); it will be published here automatically once it merges.
+          The Go code, module files, \`Makefile\` and \`docs/MODULE.md\` here are generated from [\`hivecommons/hive\` \`src/crux\`](https://github.com/hivecommons/hive/tree/v6/src/crux) by hive's \`crux-sync\` workflow and would be overwritten by the next sync. Please open this change as a pull request against **hivecommons/hive** (base \`v6\`, under \`src/crux/\`); it will be published here automatically once it merges.
 
           Files this PR touches that are owned by the sync:
           $list
 
-          Only scaffolding is maintained in this repository: \`.github/\`, \`.goreleaser.yaml\`, \`Dockerfile\`, \`README.md\`, \`LICENSE\`."
+          Only scaffolding is maintained in this repository: \`.github/\`, \`runbooks/\`, \`.goreleaser.yaml\`, \`Dockerfile\`, \`Dockerfile.goreleaser\`, \`README.md\`, \`LICENSE\`, \`.gitignore\`, \`.golangci.yml\`, \`.dockerignore\`."
           # Strip the YAML indentation the lines above carry.
           body="$(printf '%s\n' "$body" | sed 's/^          //')"
           # Attempt to post/update the comment, but on fork PRs the GITHUB_TOKEN is read-only
