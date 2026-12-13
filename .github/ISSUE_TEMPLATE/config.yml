@@ -4,7 +4,7 @@ contact_links:
     url: https://github.com/hivecommons/hive/issues/new/choose
     about: The Go code here is a synced copy of src/crux in hivecommons/hive. File code issues there. Use a blank issue here only for this repo's CI, release or README.
   - name: Report a security vulnerability
-    url: https://github.com/hivecommons/hive/blob/v5/SECURITY.md
+    url: https://github.com/hivecommons/hive/blob/v6/SECURITY.md
     about: Please do not file vulnerabilities as public issues. Crux's code is covered by Hive's SECURITY.md; follow it instead.
   - name: Join our Discord
     url: https://hivecommons.dev/discord
