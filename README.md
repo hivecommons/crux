@@ -362,6 +362,7 @@ Fleet-wide routes:
 | `/v1/credentials/copilot` | GET, PUT | Read or set the shared Copilot token. |
 | `/v1/credentials/claude` | GET | Where crux looks for Claude credentials. |
 | `/v1/credentials/claude/reload` | POST | Re-read the Claude credential store. |
+| `/v1/credentials/omp/homes` | GET | The HOME of every omp agent, where its sign-ins live. |
 | `/v1/backends/{backend}/auth` | GET | Whether a backend has credentials. |
 | `/v1/audit` | POST | Append a host action to the audit trail. |
 | `/v1/trajectory` | GET | Running agents with intent and transcript. |
