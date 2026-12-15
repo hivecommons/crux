@@ -300,7 +300,31 @@ attach the logs. It passes only when:
   and is relied on.
 - The version number at the top changes with every merged change.
 
-## 9. Sources
+## 9. Rossoctl pilot
+
+This is a pilot. It changes nothing in sections 1 to 8.
+
+- `crux.Runtime` stays the boundary and crux stays the default runtime.
+  Rossoctl (moca Sandbox as the runtime, cortex as the proxy) is an opt-in,
+  per-hive backend behind that boundary, never a replacement for it.
+- A backend is accepted only if it passes the platform contract conformance
+  suite (`src/crux/conformance` in hivecommons/hive, PR #24149), which covers
+  R1 to R52.
+- Selection fails closed. If the rossoctl backend is requested and cannot be
+  built or does not pass, the hive does not start on crux or any other
+  fallback silently.
+- moca Harness cannot meet R10 (real CLIs), because it runs its own agent. The
+  first candidate is therefore moca Sandbox under crux.
+- moca resumes sessions by default. That is the opposite of R1 (clear on
+  kick), so clean context per run must be verified, not assumed.
+- cortex chains through `listener.upstream_proxy`, after crux's own policy
+  has run, so it can add checks but never relax crux's.
+
+Links: the hive RFC `src/docs/design/rossoctl-backends.md` in
+[hivecommons/hive](https://github.com/hivecommons/hive), and the tracking
+issue [#198](https://github.com/hivecommons/crux/issues/198).
+
+## 10. Sources
 
 - Delivery path: `agent/manager_kick.go` in this repository.
 - Agent definition: `AGENT-DEFINITION.md` in
