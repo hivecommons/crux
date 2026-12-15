@@ -31,6 +31,20 @@ Hive's behavior breaks without these.
 - A callback contract for scoped tokens and credentials the host serves.
 - OpenTelemetry spans and metrics.
 
+## How Hive uses Crux
+
+Hive reaches everything below it through `crux.Runtime` and nothing else.
+
+- Hive calls `crux.Runtime` (definitions, lifecycle, observer, kicker).
+- Crux launches agents through pluk and owns pluk's run and log directories and its session logs.
+- Rationguard and promptargs are separate extracted repos. Hive does not import them.
+
+Known exception: Hive's dashboard still reads pluk JSONL logs directly (for
+example the inception watcher and `hive-panes`). That is accepted for now. The
+target is for those reads to move behind the Crux observer, so that Hive depends
+on the runtime alone and a different platform only has to supply the same
+observer.
+
 ## Parity test
 
 Run one quality kick end to end on the platform under test. It passes when it:
