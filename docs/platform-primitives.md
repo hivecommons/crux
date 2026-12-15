@@ -30,7 +30,9 @@ The words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
    Hive to give up the behavior counts as unmet.
 5. SHOULD clauses are weighed, not blocking.
 6. Production use is the standard. A platform with no production deployment
-   has not demonstrated conformance, whatever its design says.
+   has not demonstrated conformance, whatever its design says. Evidence of
+   production use is a named production deployment or a running Hive demo. A
+   candidate in preview can plan against that bar.
 
 ## 3. Today's baseline
 
@@ -45,10 +47,13 @@ quietly dropping the clause.
 
 - **R1.** The platform MUST start every run with no conversation history from
   any earlier run of the same agent. In Crux this is `clear_on_kick`, on by
-  default, delivered as `/clear` before the prompt.
+  default, delivered as `/clear` before the prompt. A candidate may use any
+  mechanism that gives the same outcome.
 - **R2.** Before clearing, the platform MUST drain the agent CLI's own
   persistent memory into reviewable, scoped draft knowledge, then wipe that
-  store, in that order. No hidden per-agent memory may survive a run.
+  store, in that order. No hidden per-agent memory may survive a run. If the
+  agent CLI has no persistent store, "not applicable, no persistent store" is
+  acceptable with evidence.
 - **R3.** A resume run MUST be able to skip the clear, because it continues
   prior work.
 - **R4.** Context MUST live with the project (repository, `AGENTS.md`, issue
@@ -73,11 +78,14 @@ quietly dropping the clause.
 ### 4.3 Agents and CLIs
 
 - **R10.** The platform MUST drive real coding-agent CLIs (Copilot, Claude,
-  Codex, Gemini, Bob and others), not only inference endpoints, including
-  prompt-ready checks, input clearing, delivery and submission.
-- **R11.** Delivery to one agent MUST be exclusive. A second delivery to the
-  same agent while one is in progress MUST be refused, and a restart during
-  delivery MUST abandon the remainder.
+  Codex, Gemini, Bob and others), not only inference endpoints. A real agent
+  CLI binary does the work, driven through any supported control channel
+  (terminal, headless `-p`, SDK or ACP). The platform MUST confirm the agent is
+  ready for a prompt, start from a clean input, deliver the prompt and submit
+  it, whatever the channel.
+- **R11.** Delivery to one agent MUST be exclusive: one in-flight prompt per
+  agent. A second delivery to the same agent while one is in progress MUST be
+  refused, and a restart during delivery MUST abandon the remainder.
 - **R12.** Each run's output MUST be archived as its own log.
 - **R13.** An agent MUST be defined declaratively: backend, model, role,
   permission mode, clear-on-run, prompt template, stale timeout, restart
@@ -94,7 +102,8 @@ quietly dropping the clause.
 ### 4.5 Containment and policy
 
 - **R16.** Runs MUST be able to execute from a checkout pinned at a commit and
-  in a sandbox (container or Kubernetes Job) that returns a real exit code.
+  in an isolated execution environment (container, Job or microVM) that
+  returns a real exit code.
 - **R17.** Agents MUST NOT hold credentials. The platform MUST enforce policy
   at the tool boundary (proxy, tool approval, push broker).
 - **R18.** A sandbox MUST fail closed. If credentials or capabilities cannot
@@ -126,13 +135,15 @@ enforcement point behind R14 and R17.
 - **R45.** GraphQL MUST be inspected by mutation, for GitHub and Linear, so an
   agent cannot reach a write the REST rules deny. An unknown mutation MUST
   NOT be permitted.
-- **R46.** The proxy MUST know which agent each connection belongs to (process
-  and uid identity) and MUST apply that agent's repo scope, repo pause,
+- **R46.** The proxy MUST know which agent each connection belongs to, however
+  the platform determines the identity (process and uid, VM, session or token),
+  and MUST apply that agent's repo scope, repo pause,
   auto-merge setting and per-repo autonomy level.
 - **R47.** Write surfaces MUST be enforced: writes to issues, PRs, reviews,
   comments and merges are limited to what the lane may do, with write counters
-  and a guard on lane writes (`write_surface_enforce`, `lane_write_guard`,
-  `write_counters`).
+  and a guard on lane writes. In Crux these are `write_surface_enforce`,
+  `lane_write_guard` and `write_counters`; a candidate may use equivalent
+  mechanisms, keyed on the calling agent's identity as in R46.
 - **R48.** Outbound content MUST be checked before it leaves: prose rules,
   slash commands, commit trailers and sign-off (DCO), and a check that a push
   targets an allowed repo and PR.
@@ -151,9 +162,10 @@ enforcement point behind R14 and R17.
 ### 4.7 Health and observation
 
 - **R22.** Supervision MUST be a reconciler that observes the truth (the
-  terminal pane, the credential source, production evidence) and not only a
-  process check, and MUST classify a pane as working, idle, login required or
-  failed (`watchdog`, `paneclass`).
+  agent session, the credential source, production evidence) and not only a
+  process check, and MUST classify the agent's state as working, idle, login
+  required or failed. In Crux the session is a terminal pane (`watchdog`,
+  `paneclass`).
 - **R23.** A second-model trajectory review MUST be possible: read a running
   agent's recent transcript and judge whether its actions still serve its
   assignment (`trajectory`).
@@ -178,7 +190,8 @@ enforcement point behind R14 and R17.
   (`egressmark`, `upstreamproxy`).
 - **R29.** The platform MUST check the containment it assumes (no new
   privileges, dropped capabilities, seccomp, read-only root) and report gaps,
-  and MUST lint generated pod specs (`posture`, `podlint`).
+  and MUST lint generated workload specs (in Crux, pod specs: `posture`,
+  `podlint`).
 - **R30.** Secrets collected at runtime MUST be encrypted at rest behind one
   provider interface, and shared credential files MUST be replaced safely in
   directories other users can write (`keystore`, `sharedfile`).
@@ -202,9 +215,9 @@ enforcement point behind R14 and R17.
 ### 4.11 Surfaces
 
 - **R37.** The runtime MUST be reachable three ways with the same semantics: a
-  Go interface (`crux.Runtime`), the `crux` command (run, ps, logs, kick,
-  stop, serve) and an HTTP+JSON API with a live event stream (`api`, `serve`,
-  `cli`).
+  programmatic interface, a CLI and an HTTP+JSON API with a live event stream.
+  In Crux these are `crux.Runtime`, the `crux` command (run, ps, logs, kick,
+  stop, serve) and the HTTP API (`api`, `serve`, `cli`).
 - **R38.** Durable, forge-neutral events and work lanes MUST survive restarts
   with claimable delivery and fenced receipts (`lanes`).
 - **R39.** Operators without a shell on the host MUST be able to read the
@@ -213,8 +226,12 @@ enforcement point behind R14 and R17.
 
 ### 4.12 Completeness
 
-- **R41.** A candidate MUST supply, before review, an inventory of every Crux
-  package (`agent`, `agentlimits`, `agentmode`, `agentparse`, `agentsmd`,
+- **R41.** A candidate MUST supply, before review, a mapping from each
+  requirement (R1 to R52) to the candidate mechanism that meets it, marked
+  provided, replaced, or not needed, with a reason a Hive maintainer accepts.
+  A requirement left unmapped is unmet. The Crux package inventory is an
+  example of the expected level of coverage, and a candidate may also mark
+  each Crux package (`agent`, `agentlimits`, `agentmode`, `agentparse`, `agentsmd`,
   `agentstep`, `api`, `audit`, `authz`, `checkout`, `cli`, `cmdlog`, `config`,
   `defs`, `effectledger`, `egressmark`, `gate`, `gates`, `gitidentity`,
   `hivecap`, `inference`, `inferencehealth`, `issueshape`, `jev`,
@@ -223,8 +240,7 @@ enforcement point behind R14 and R17.
   `runstate`, `runtime`, `sandbox`, `serve`, `sessiontaint`, `sharedfile`,
   `signals`, `skillreg`, `taskmcp`, `telemetry`, `toolapprove`,
   `trajectory`, `upstreamproxy`, `watchdog`, and the backends `claude`,
-  `cline`, `openrouter`, `watsonx`) marked provided, replaced, or not needed,
-  with a reason a Hive maintainer accepts. A package left unmarked is unmet.
+  `cline`, `openrouter`, `watsonx`) the same way.
 - **R42.** Anything Hive relies on that is missing from this list is still
   bound by this contract once found. Finding it later does not release the
   candidate, and the list is amended by section 8.
@@ -258,8 +274,8 @@ Run one quality kick end to end on the candidate, in a real repository, and
 attach the logs. It passes only when:
 
 1. the run starts with no history from the previous run (R1, R2);
-2. a real CLI agent does the work, driven through its terminal and not only an
-   inference endpoint (R10);
+2. a real CLI agent does the work, driven through any supported control
+   channel and not only an inference endpoint (R10);
 3. the agent holds no credentials at any point (R17);
 4. the output is schema-validated (R19);
 5. the run record can be replayed after a disconnect (R21).
@@ -268,6 +284,8 @@ attach the logs. It passes only when:
 ## 7. Evidence and review
 
 - The candidate's author fills in a table of R1 to R52 with a link per row.
+  The numbers are not in document order: R43 to R52 sit in section 4.6A,
+  before R22.
 - A Hive maintainer reviews each link and marks it met or unmet in the
   proposal. Unmet rows are listed in the decision.
 - The evidence and the decision are kept with the proposal.
