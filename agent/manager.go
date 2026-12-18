@@ -401,6 +401,7 @@ type AgentProcess struct {
 	LastPaneChange          time.Time
 	consentSeenAt           time.Time // watcher: when a consent screen was first seen in the pane
 	lastConsentDismiss      time.Time // watcher: cooldown for re-running dismissInferencePrompts
+	consentStuckWarned      bool      // watcher: the stuck-consent WARN already fired for this wedge
 	claudeHeadlessTurnCmd   string    // headless_turns per-kick claude line, rebuilt on every launch pass (claude_headless.go)
 	lastInferKickAt         time.Time // stall watchdog: when the last kick was delivered to an inference agent
 	lastInferKickPane       string    // stall watchdog: hash of the visible pane just after kick delivery
@@ -872,6 +873,8 @@ type Manager struct {
 	sandboxMutation      effects.Boundary
 	sandboxAuditCallback atomic.Pointer[func(agent, action, detail string)]
 	sandboxReadRelay     sandboxReadRelayState
+
+	caveman cavemanLaunchState // installer exec seam (#24347)
 
 	// terminal is the nil-safe pane/tmux boundary. Nil means use the real tmux
 	// implementation, preserving zero-value Manager behavior in tests.
