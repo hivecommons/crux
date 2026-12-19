@@ -72,3 +72,16 @@ agents), k8s exec/attach (isolation, still needs a VT model).
    signatures, cache the ~8.5 min native build in CI.
 4. Switch default only after pilot criteria pass; tmux stays as
    fallback backend.
+
+## Backend seam (crux#209)
+
+`agent/sessionbackend` is the spawn/capture/send/wait-idle/kill seam:
+tmux default, libghostty-vt opt-in via `CRUX_SESSION_BACKEND=libghostty`
+and `-tags libghostty` (default builds refuse cleanly, so the native
+dependency never enters the default binary). Shared conformance tests
+cover capture, send with bracketed-paste gating, wait-idle and kill.
+Restart survival: PTY master dies with the supervisor; mitigation is
+shared-supervisor + task retry, dtach shim as fallback. The Manager
+still drives tmux directly — rewiring it onto the seam is the next
+step, after A/B on real harnesses. A/B so far: ~0.16 vs 0.21
+MB/session marginal, 65 µs vs ~5 ms capture (table above).
