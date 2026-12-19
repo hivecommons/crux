@@ -591,14 +591,23 @@ func TestUserSessionCaptureCapsLines(t *testing.T) {
 	if err != nil || out != "hello\n" {
 		t.Fatalf("capture = %q, %v", out, err)
 	}
-	if !strings.Contains(strings.Join(f.calls[0].args, " "), "-S -50000") {
+	capArg := "-S -" + strconv.Itoa(fullLogCaptureLines)
+	if !strings.Contains(strings.Join(f.calls[0].args, " "), capArg) {
 		t.Errorf("uncapped capture args: %v", f.calls[0].args)
 	}
 	f.calls = nil
 	_, _ = r.Capture(testSessionID, 10_000_000)
-	if !strings.Contains(strings.Join(f.calls[0].args, " "), "-S -50000") {
+	if !strings.Contains(strings.Join(f.calls[0].args, " "), capArg) {
 		t.Errorf("oversized capture not capped: %v", f.calls[0].args)
 	}
+	// A raised HIVE_TMUX_HISTORY_LIMIT deepens the cap to the retained history.
+	t.Setenv(tmuxHistoryLimitEnv, "70000")
+	f.calls = nil
+	_, _ = r.Capture(testSessionID, 10_000_000)
+	if !strings.Contains(strings.Join(f.calls[0].args, " "), "-S -70000") {
+		t.Errorf("oversized capture not capped at raised history-limit: %v", f.calls[0].args)
+	}
+	t.Setenv(tmuxHistoryLimitEnv, "")
 	f.calls = nil
 	_, _ = r.Capture(testSessionID, 25)
 	if !strings.Contains(strings.Join(f.calls[0].args, " "), "-S -25 ") {

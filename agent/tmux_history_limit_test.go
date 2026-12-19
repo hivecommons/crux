@@ -190,3 +190,29 @@ func TestDefaultTmuxHistoryLimitCoversFullLogCapture(t *testing.T) {
 			defaultTmuxHistoryLimit, fullLogCaptureLines)
 	}
 }
+
+// TestFullLogCaptureDepthFollowsRaisedHistoryLimit covers fullLogCaptureDepth
+// (#203): with the default or a lowered HIVE_TMUX_HISTORY_LIMIT the full-log
+// capture reaches fullLogCaptureLines, and raising the limit above the
+// default deepens the capture to the whole retained history, so an operator
+// restoring 50000-row retention still gets 50000-row full logs.
+func TestFullLogCaptureDepthFollowsRaisedHistoryLimit(t *testing.T) {
+	cases := []struct {
+		name string
+		env  string
+		want int
+	}{
+		{"unset", "", fullLogCaptureLines},
+		{"lowered", "5000", fullLogCaptureLines},
+		{"raised", "50000", 50000},
+		{"garbage", "deep", fullLogCaptureLines},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(tmuxHistoryLimitEnv, tc.env)
+			if got := fullLogCaptureDepth(); got != tc.want {
+				t.Fatalf("fullLogCaptureDepth() with %q = %d, want %d", tc.env, got, tc.want)
+			}
+		})
+	}
+}

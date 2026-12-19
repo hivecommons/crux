@@ -49,25 +49,34 @@ const (
 	// without amplifying load during a rolling update.
 	uidIsolationPollInterval = time.Second
 
-	// fullLogCaptureLines bounds the "download/view full log" capture (see
-	// CaptureFullLog). tmux's -S - captures the entire scrollback, but a wedged
-	// agent that has spammed for hours can hold a very large buffer; this caps the
-	// number of lines pulled back from the tail so the endpoint stays bounded.
-	// It matches defaultTmuxHistoryLimit — the history-limit agent sessions are
-	// created with — so in practice it returns the WHOLE retained session.
-	fullLogCaptureLines = 50000
-
-	// tmuxHistoryLimitEnv overrides the scrollback depth (in lines) that agent
-	// tmux sessions are created with (see newSessionCommands).
+	// tmuxHistoryLimitEnv overrides the scrollback depth (in rows) that agent
+	// tmux sessions are created with (see newSessionCommands). Raising it also
+	// deepens the full-log capture (fullLogCaptureDepth).
 	tmuxHistoryLimitEnv = "HIVE_TMUX_HISTORY_LIMIT"
 
 	// defaultTmuxHistoryLimit is the history-limit applied when creating an
 	// agent's tmux session. tmux's own default is only 2000 lines, which capped
 	// both browser copy-mode scrollback (#3694) and the "full log" capture
-	// (#3693) at ~2000 lines no matter how deep CaptureFullLog reached. Matches
-	// fullLogCaptureLines so the full-log endpoint can return the entire
-	// retained buffer.
-	defaultTmuxHistoryLimit = fullLogCaptureLines
+	// (#3693) at ~2000 lines no matter how deep CaptureFullLog reached.
+	//
+	// 20000 rows, down from 50000, per the N=50 measurements in
+	// docs/tmux-history-retention.md (#203): a fully populated 500-column
+	// history costs tmux about 0.8 MiB per 1000 rows per session, so 50000
+	// rows held 40 MiB per agent (2 GiB at 50 agents) against 18 MiB at
+	// 20000, while the watchdog reads only tmuxCaptureLines and the Pluk
+	// pipe-pane transcript keeps the complete stream regardless of history.
+	// tmux counts rows, not logical lines, and frees 10% of the history each
+	// time the limit is reached, so a session retains 90-100% of this many
+	// rows; a 1200-column line occupies three of them.
+	defaultTmuxHistoryLimit = 20000
+
+	// fullLogCaptureLines is the floor of the "download/view full log" capture
+	// depth (see CaptureFullLog and fullLogCaptureDepth). tmux's -S - captures
+	// the entire scrollback, but a wedged agent that has spammed for hours can
+	// hold a very large buffer; the capture is bounded to the retained history
+	// so the endpoint stays bounded. It matches defaultTmuxHistoryLimit so in
+	// practice it returns the WHOLE retained session.
+	fullLogCaptureLines = defaultTmuxHistoryLimit
 
 	// tmuxPaneWidthEnv overrides the column count agent tmux sessions are
 	// created with (see newSessionCommands).

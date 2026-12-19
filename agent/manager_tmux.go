@@ -102,6 +102,19 @@ func tmuxHistoryLimit() int {
 	return defaultTmuxHistoryLimit
 }
 
+// fullLogCaptureDepth returns how many rows CaptureFullLog (and a user
+// session's scrollback read) pulls back: the whole retained history when an
+// operator raised HIVE_TMUX_HISTORY_LIMIT above the default, never less than
+// fullLogCaptureLines. Without this, restoring the pre-#203 50000-row
+// retention would still truncate full-log downloads and kick-log archives at
+// the default depth.
+func fullLogCaptureDepth() int {
+	if limit := tmuxHistoryLimit(); limit > fullLogCaptureLines {
+		return limit
+	}
+	return fullLogCaptureLines
+}
+
 // tmuxPaneWidth returns the column count agent tmux panes are created with:
 // HIVE_TMUX_PANE_WIDTH when set to a positive integer, defaultTmuxPaneWidth
 // otherwise. Operators who need even wider panes (or who want to reproduce the
@@ -552,7 +565,7 @@ func (m *Manager) captureTmuxPaneForAgent(agent *AgentProcess) string {
 // current (latest) session, as plain text. It backs the dashboard's
 // "download / view full log" controls (issue #3693): the browser Terminal only
 // shows the last screenful, so this pulls the whole retained buffer — from the
-// tail up to fullLogCaptureLines — using the SAME per-agent socket + su-exec
+// tail up to fullLogCaptureDepth() rows — using the SAME per-agent socket + su-exec
 // path as every other capture, so it works under per-UID isolation.
 //
 // The capture is bounded to the current tmux session, so it is scoped to the

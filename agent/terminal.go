@@ -124,7 +124,7 @@ func (t tmuxTerminal) SendKeys(agent *AgentProcess, keys ...string) error {
 
 func (t tmuxTerminal) CaptureFullLog(agent *AgentProcess) (string, error) {
 	cmd := t.manager.tmuxCmd(agent, "capture-pane", "-t", agent.tmuxSession, "-p", "-J",
-		"-S", fmt.Sprintf("-%d", fullLogCaptureLines), "-E", "-")
+		"-S", fmt.Sprintf("-%d", fullLogCaptureDepth()), "-E", "-")
 	out, err := cmd.Output()
 	if err != nil {
 		return "", fmt.Errorf("capturing pane for %s: %w", agent.Name, err)
