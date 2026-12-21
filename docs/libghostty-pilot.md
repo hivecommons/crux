@@ -84,4 +84,31 @@ Restart survival: PTY master dies with the supervisor; mitigation is
 shared-supervisor + task retry, dtach shim as fallback. The Manager
 still drives tmux directly — rewiring it onto the seam is the next
 step, after A/B on real harnesses. A/B so far: ~0.16 vs 0.21
-MB/session marginal, 65 µs vs ~5 ms capture (table above).
+MB/session marginal, 65 µs vs ~5 ms capture (table above); the A/B
+itself is filed in [tmux-vs-libghostty-ab.md](tmux-vs-libghostty-ab.md).
+
+### Adopting the seam (hive-lite, crux#216)
+
+hive-lite vendors Crux as the nested module under `src/crux/` in
+hivecommons/hive. Adopting the backend seam is a port, not a fork:
+
+1. Copy `agent/sessionbackend/` into the vendored copy with the
+   module-path rewrite (`github.com/hivecommons/crux` →
+   `github.com/hivecommons/hive/crux`, the same rewrite the port
+   commits apply), and add the two dependencies the tagged build pulls
+   in (`creack/pty`, `go.mitchellh.com/libghostty`) to the vendored
+   `go.mod`. Default builds are unchanged: the cgo dependency sits
+   behind `-tags libghostty` and the stub refuses cleanly without it.
+2. The backend is then selectable with no further vendored-file
+   changes: `CRUX_SESSION_BACKEND=libghostty` in a `-tags libghostty`
+   build, tmux otherwise. `SpawnOptions.Env` is the escape hatch for
+   values outside the scrubbed env allowlist.
+3. The conformance suite (`agent/sessionbackend/sessionbackend_test.go`)
+   is the contract the port must pass unchanged — it is backend-agnostic
+   and runs against both backends.
+
+The Manager is not rewired onto the seam yet (a separate change, ruled a
+separate PR in the #214 deliberation), so until that lands a vendoring
+host that wants the libghostty backend drives `sessionbackend` directly,
+the way the pilot lane's supervisor does. The A/B that gates any default
+switch is filed in [tmux-vs-libghostty-ab.md](tmux-vs-libghostty-ab.md).
