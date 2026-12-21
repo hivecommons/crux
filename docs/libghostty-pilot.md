@@ -85,3 +85,10 @@ shared-supervisor + task retry, dtach shim as fallback. The Manager
 still drives tmux directly — rewiring it onto the seam is the next
 step, after A/B on real harnesses. A/B so far: ~0.16 vs 0.21
 MB/session marginal, 65 µs vs ~5 ms capture (table above).
+
+CI compiles the tagged backend on every change (crux#215): a dedicated
+job builds libghostty-vt 1.1.0 with zig 0.17.1 from the SHA256-verified
+release tarballs (cacheing the ~8.5 min native build, per packaging
+step 3 above), then runs `go build`/`go vet` with `-tags libghostty`
+and the shared conformance suite against the real backend, so the
+opt-in path cannot rot silently.

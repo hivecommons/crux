@@ -103,6 +103,89 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  libghostty:
+    # crux#215: nothing else in CI compiles agent/sessionbackend with
+    # -tags libghostty, so libghostty.go could stop compiling or drift
+    # from the Session interface and every check would stay green (the
+    # dead-code risk the #214 deliberation called out when it asked for
+    # this job). Build libghostty-vt 1.1.0 natively with zig 0.17.1 —
+    # both from the official SHA256-verified source tarballs, per
+    # docs/libghostty-pilot.md — then build, vet and run the shared
+    # conformance tests against the tagged backend. The ~8.5 min native
+    # build is cached, keyed on the pinned versions below.
+    name: libghostty backend (-tags libghostty)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      LGVT_PREFIX: ${{ github.workspace }}/.libghostty-vt
+      ZIG_VERSION: "0.17.1"
+      ZIG_SHA256: 3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
+      LGVT_SHA256: e6bc7f1299b57c74c61fbf8d8a05cc102974d0a848731dae568bb7a362eee570
+      LGVT_DEPS_SHA256: a4165a3ad16193a0740eb77d1b1379d43cfd90f42d42a89bf74ce21794eb5ac8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Install tmux
+        run: sudo apt-get update -q && sudo apt-get install -y -q tmux
+      - name: Restore the cached libghostty-vt install tree
+        # The install prefix is inside the workspace so the .pc files'
+        # absolute paths are identical on a cache hit and a fresh build
+        # (GitHub workspaces live at a fixed path per runner).
+        id: lgvt
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ github.workspace }}/.libghostty-vt
+          key: libghostty-vt-1.1.0-zig-0.17.1-x86_64-linux
+      - name: Build libghostty-vt 1.1.0 (zig 0.17.1)
+        # zig 0.17.1 from ziglang.org and libghostty-vt 1.1.0 source +
+        # dependency tarballs from release.files.ghostty.org, every
+        # SHA256 pinned (the values above are the ones next to the
+        # signed SHA256SUMS of the vt-1.1.0 release). The build itself
+        # needs no network: --system supplies every Zig package
+        # (PACKAGING-LIBGHOSTTY.md in the vt-1.1.0 source).
+        if: steps.lgvt.outputs.cache-hit != 'true'
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          curl -sSLO "https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz"
+          echo "${ZIG_SHA256}  zig-x86_64-linux-${ZIG_VERSION}.tar.xz" | sha256sum -c -
+          tar -xJf "zig-x86_64-linux-${ZIG_VERSION}.tar.xz"
+          curl -sSLO https://release.files.ghostty.org/libghostty-vt/1.1.0/libghostty-vt-1.1.0.tar.gz
+          curl -sSLO https://release.files.ghostty.org/libghostty-vt/1.1.0/libghostty-vt-1.1.0-deps.tar.gz
+          echo "${LGVT_SHA256}  libghostty-vt-1.1.0.tar.gz" | sha256sum -c -
+          echo "${LGVT_DEPS_SHA256}  libghostty-vt-1.1.0-deps.tar.gz" | sha256sum -c -
+          tar -xzf libghostty-vt-1.1.0.tar.gz
+          tar -xzf libghostty-vt-1.1.0-deps.tar.gz
+          cd libghostty-vt-1.1.0
+          # ZIG_GLOBAL_CACHE_DIR must be a fresh empty dir: with Zig
+          # 0.17, --system crashes on a global cache that holds
+          # archives of packages the library does not use.
+          ZIG_GLOBAL_CACHE_DIR="$(mktemp -d)" \
+            "${RUNNER_TEMP}/zig-x86_64-linux-${ZIG_VERSION}/zig" build \
+            --prefix "${LGVT_PREFIX}" \
+            --system ../libghostty-vt-1.1.0-deps \
+            -Doptimize=ReleaseFast -Dcpu=baseline
+      - name: pkg-config resolves the built library
+        # Runs on cache hits too, so a stale or partial cache fails here
+        # rather than as a cgo error below.
+        run: |
+          set -euo pipefail
+          version="$(PKG_CONFIG_PATH="${LGVT_PREFIX}/lib/pkgconfig" pkg-config --modversion libghostty-vt-static)"
+          test "${version}" = "1.1.0"
+      - name: go build -tags libghostty ./...
+        run: PKG_CONFIG_PATH="${LGVT_PREFIX}/lib/pkgconfig" go build -tags libghostty ./...
+      - name: go vet -tags libghostty ./agent/sessionbackend/...
+        run: PKG_CONFIG_PATH="${LGVT_PREFIX}/lib/pkgconfig" go vet -tags libghostty ./agent/sessionbackend/...
+      - name: go test -race -tags libghostty ./agent/sessionbackend/...
+        # The shared conformance suite is the contract both backends
+        # must pass; with the tag, TestLibghosttySelection runs it
+        # against the real libghostty backend instead of skipping.
+        run: PKG_CONFIG_PATH="${LGVT_PREFIX}/lib/pkgconfig" go test -race -count=1 -timeout 10m -tags libghostty ./agent/sessionbackend/...
+
   lanes-integration:
     # Mirrors hive's v2-ci.yml "Durable Crux lane and Hive participant
     # integration" step. The jobs above run ./lanes ./api ./serve only with
