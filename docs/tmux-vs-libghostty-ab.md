@@ -54,26 +54,27 @@ they are not results.
 
 ## Failure modes
 
-The tmux column is asserted by `TestABSmoke`. The libghostty column is what
-the merged adapter's source implies; no run has confirmed it.
+The tmux column is asserted by `TestABSmoke`. The libghostty column was what
+the merged adapter's source implied; the query, wrap and scrollback rows are
+now implemented and asserted for both backends by the shared conformance
+suite (`conformAnswersQueries`, `conformWrapsJoined`,
+`conformScrollbackRetained`), which the `-tags libghostty` CI job runs
+against the real backend.
 
-| Probe | tmux | libghostty (expected, from source) |
+| Probe | tmux | libghostty |
 |---|---|---|
 | Session survives `kill -9` of the supervisor | yes | no: the PTY master dies with it |
 | Restarted supervisor can reach that session | **no** | no |
-| Cursor-position query (`ESC[6n`) is answered | yes | no: no `WithWritePty` handler is registered |
-| Wrapped lines are captured as one line | yes (`-J`) | no: `WithFormatterUnwrap` is not set |
-| 2000 rows of scrollback retained | yes | unknown: left at the library's default limit |
+| Cursor-position query (`ESC[6n`) is answered | yes | yes: the write-pty effect writes replies to the PTY |
+| Wrapped lines are captured as one line | yes (`-J`) | yes: `WithFormatterUnwrap` |
+| 2000 rows of scrollback retained | yes | yes: 50000-line retention (byte cap lifted), capture selects history like tmux's `-S -5000` |
 
-Two of these matter before any switch:
+The restart gap is the one that matters before any switch:
 
 - **tmux's restart survival is not usable through the seam today.** The tmux
   backend's socket name contains the supervisor's pid, and the seam has no
   attach or list call. After a restart the agent keeps running, but the new
   supervisor cannot find it. It is a leaked process, not a recovered session.
-- **Unanswered terminal queries can break real CLIs.** A TUI that waits for a
-  reply may stall or exit at startup. The conformance suite does not cover
-  this, so passing it does not show that a real CLI works on the backend.
 
 ## Results
 

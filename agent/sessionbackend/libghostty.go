@@ -6,7 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
+	"math"
 	"os"
 	"os/exec"
 	"sync"
@@ -39,6 +39,7 @@ type ghosttySession struct {
 	ptmx   *os.File
 	term   *libghostty.Terminal
 	mu     sync.Mutex
+	ptyMu  sync.Mutex
 	lastAt time.Time
 	exited bool
 	closed bool
@@ -48,7 +49,16 @@ func (b *LibghosttyBackend) Spawn(opts SpawnOptions) (Session, error) {
 	if err := opts.defaults(); err != nil {
 		return nil, err
 	}
-	term, err := libghostty.NewTerminal(libghostty.WithSize(uint16(opts.Cols), uint16(opts.Rows)))
+	// Retention matches the tmux backend's history-limit (scrollbackRows
+	// lines), and the byte cap is lifted because tmux's limit is
+	// lines-only: the library default (10 KB of scrollback) would prune
+	// long before the line limit and Capture would lose history tmux
+	// keeps.
+	term, err := libghostty.NewTerminal(
+		libghostty.WithSize(uint16(opts.Cols), uint16(opts.Rows)),
+		libghostty.WithMaxScrollbackLines(scrollbackRows),
+		libghostty.WithMaxScrollbackBytes(math.MaxUint),
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -65,6 +75,15 @@ func (b *LibghosttyBackend) Spawn(opts SpawnOptions) (Session, error) {
 		id = fmt.Sprintf("s%d", b.seq.Add(1))
 	}
 	s := &ghosttySession{id: id, cmd: cmd, ptmx: ptmx, term: term, lastAt: time.Now()}
+	// Answer terminal queries (DSR cursor-position, DA, mode reports):
+	// a real TUI that waits for a reply stalls or exits without one.
+	// Registered before the read loop starts, so no query is processed
+	// before the handler exists.
+	term.SetEffectWritePty(func(_ *libghostty.Terminal, data []byte) {
+		// Runs inside term.Write on the read loop while s.mu is held:
+		// must not take s.mu. writePty only touches the PTY.
+		_ = s.writePty(data)
+	})
 	go func() {
 		buf := make([]byte, 32768)
 		for {
@@ -99,9 +118,30 @@ func (s *ghosttySession) Capture() (string, error) {
 	if s.closed {
 		return "", errors.New("session closed")
 	}
-	f, err := libghostty.NewFormatter(s.term,
+	opts := []libghostty.FormatterOption{
 		libghostty.WithFormatterFormat(libghostty.FormatterFormatPlain),
-		libghostty.WithFormatterTrim(true))
+		// Unwrap soft-wrapped lines and trim trailing whitespace, the
+		// same text tmux's capture-pane -p -J returns.
+		libghostty.WithFormatterUnwrap(true),
+		libghostty.WithFormatterTrim(true),
+	}
+	// On the primary screen, select the visible rows plus the newest
+	// captureHistoryRows of scrollback (tmux's -S -5000) instead of the
+	// default active screen only, or Capture loses history tmux keeps.
+	// The alternate screen a TUI draws on keeps no scrollback; format it
+	// whole, as capture-pane does.
+	screen, err := s.term.ActiveScreen()
+	if err != nil {
+		return "", err
+	}
+	if screen == libghostty.ScreenPrimary {
+		sel, err := s.screenSelection()
+		if err != nil {
+			return "", err
+		}
+		opts = append(opts, libghostty.WithFormatterSelection(sel))
+	}
+	f, err := libghostty.NewFormatter(s.term, opts...)
 	if err != nil {
 		return "", err
 	}
@@ -109,22 +149,70 @@ func (s *ghosttySession) Capture() (string, error) {
 	return f.FormatString()
 }
 
+// screenSelection spans the newest captureHistoryRows rows of history
+// plus the visible screen, in screen coordinates (PointTagScreen counts
+// scrollback and active area as one grid). Caller holds s.mu, so the
+// borrowed grid references stay valid through formatting.
+func (s *ghosttySession) screenSelection() (*libghostty.Selection, error) {
+	cols, err := s.term.Cols()
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.term.Rows()
+	if err != nil {
+		return nil, err
+	}
+	total, err := s.term.TotalRows()
+	if err != nil {
+		return nil, err
+	}
+	startY := uint32(0)
+	if hist := total - uint(rows); hist > captureHistoryRows {
+		startY = uint32(hist - captureHistoryRows)
+	}
+	start, err := s.term.GridRef(libghostty.Point{Tag: libghostty.PointTagScreen, X: 0, Y: startY})
+	if err != nil {
+		return nil, err
+	}
+	end, err := s.term.GridRef(libghostty.Point{
+		Tag: libghostty.PointTagScreen, X: cols - 1, Y: uint32(total) - 1})
+	if err != nil {
+		return nil, err
+	}
+	return &libghostty.Selection{Start: *start, End: *end}, nil
+}
+
+// writePty writes to the PTY master, serialized against the write-pty
+// effect callback. It takes no lock the callback could re-enter: the
+// callback runs inside term.Write on the read loop, which holds s.mu.
+// The deadline keeps a child that never reads its input from wedging
+// the writer for good; a closed PTY returns ErrFileClosed.
+func (s *ghosttySession) writePty(b []byte) error {
+	s.ptyMu.Lock()
+	defer s.ptyMu.Unlock()
+	_ = s.ptmx.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	_, err := s.ptmx.Write(b)
+	_ = s.ptmx.SetWriteDeadline(time.Time{})
+	return err
+}
+
 func (s *ghosttySession) writeInput(text string) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.closed || s.exited {
+		s.mu.Unlock()
 		return errors.New("session exited or closed")
 	}
-	_ = s.ptmx.SetWriteDeadline(time.Now().Add(5 * time.Second))
-	_, err := io.WriteString(s.ptmx, text)
-	_ = s.ptmx.SetWriteDeadline(time.Time{})
-	if err == nil {
-		// Input is activity: WaitIdle must measure quiet from the write,
-		// not from the last output, or it returns before the reply (echo,
-		// the agent's answer) has been read back from the PTY.
-		s.lastAt = time.Now()
+	s.mu.Unlock()
+	if err := s.writePty([]byte(text)); err != nil {
+		return err
 	}
-	return err
+	// Input is activity: WaitIdle must measure quiet from the write,
+	// not from the last output, or it returns before the reply (echo,
+	// the agent's answer) has been read back from the PTY.
+	s.mu.Lock()
+	s.lastAt = time.Now()
+	s.mu.Unlock()
+	return nil
 }
 
 func (s *ghosttySession) Send(text string) error {

@@ -77,7 +77,7 @@ func (b *TmuxBackend) Spawn(opts SpawnOptions) (Session, error) {
 	// the session environment.
 	args := []string{
 		"set-option", "-g", "remain-on-exit", "on", ";",
-		"set-option", "-g", "history-limit", "50000", ";",
+		"set-option", "-g", "history-limit", fmt.Sprint(scrollbackRows), ";",
 		"set-option", "-g", "update-environment", "", ";",
 		"new-session", "-d", "-s", id,
 		"-x", fmt.Sprint(opts.Cols), "-y", fmt.Sprint(opts.Rows)}
@@ -100,7 +100,7 @@ func (b *TmuxBackend) Spawn(opts SpawnOptions) (Session, error) {
 func (s *tmuxSession) ID() string { return s.id }
 
 func (s *tmuxSession) Capture() (string, error) {
-	out, err := s.backend.cmd("capture-pane", "-t", s.id, "-p", "-J", "-S", "-5000").Output()
+	out, err := s.backend.cmd("capture-pane", "-t", s.id, "-p", "-J", "-S", fmt.Sprintf("-%d", captureHistoryRows)).Output()
 	if err != nil {
 		return "", fmt.Errorf("tmux capture-pane: %w", err)
 	}

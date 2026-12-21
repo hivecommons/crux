@@ -93,3 +93,13 @@ release tarballs (cacheing the ~8.5 min native build, per packaging
 step 3 above), then runs `go build`/`go vet` with `-tags libghostty`
 and the shared conformance suite against the real backend, so the
 opt-in path cannot rot silently.
+
+Capture parity with tmux is part of that contract, not just a probe:
+the backend answers terminal queries (the write-pty effect writes DSR
+and mode replies to the PTY, so a TUI that waits for a cursor-position
+reply does not stall), rejoins soft-wrapped lines (`-J`), retains
+50000 lines like the tmux arm's `history-limit` (the library's default
+10 KB byte cap is lifted to match tmux's lines-only limit), and Capture
+selects the visible screen plus the newest 5000 history rows, like
+tmux's `-S -5000`. The conformance suite asserts all three on both
+backends.

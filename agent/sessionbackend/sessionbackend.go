@@ -22,6 +22,17 @@ import (
 // EnvVar selects the backend: "tmux" (default) or "libghostty".
 const EnvVar = "CRUX_SESSION_BACKEND"
 
+// Retention and capture depth both backends configure the same way, so
+// the A/B arms (crux#216) and Capture see the same window whatever
+// backend a host selects (crux#209): tmux's history-limit and
+// libghostty's scrollback line limit are one number, and Capture reads
+// the newest captureHistoryRows rows of history plus the visible screen
+// (tmux's capture-pane -S -5000).
+const (
+	scrollbackRows     = 50000
+	captureHistoryRows = 5000
+)
+
 // Kind identifies a backend implementation.
 type Kind string
 
