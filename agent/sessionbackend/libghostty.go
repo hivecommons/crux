@@ -118,6 +118,12 @@ func (s *ghosttySession) writeInput(text string) error {
 	_ = s.ptmx.SetWriteDeadline(time.Now().Add(5 * time.Second))
 	_, err := io.WriteString(s.ptmx, text)
 	_ = s.ptmx.SetWriteDeadline(time.Time{})
+	if err == nil {
+		// Input is activity: WaitIdle must measure quiet from the write,
+		// not from the last output, or it returns before the reply (echo,
+		// the agent's answer) has been read back from the PTY.
+		s.lastAt = time.Now()
+	}
 	return err
 }
 
