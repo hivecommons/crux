@@ -99,6 +99,9 @@ func (q *kickQueue) initLocked() {
 		q.pumping = make(map[string]bool)
 		q.inflight = make(map[string]*queuedKick)
 		q.statuses = make(map[string]*crux.KickStatus)
+		// Join the gauge registry once, on first use: an unused manager's
+		// queue reports nothing (kick_queue_metrics.go).
+		registerKickQueueForMetrics(q)
 	}
 }
 
@@ -127,24 +130,25 @@ func (q *kickQueue) recordLocked(st *crux.KickStatus) {
 
 // settleLocked moves a status to a terminal phase and, when it did, fans the
 // matching kick-completed / kick-failed event out to the observers (#18286).
-// emit may be nil (bare queue in tests).
-func (q *kickQueue) settleLocked(id, phase, errMsg, outcome string, now time.Time) {
+// It reports whether the status settled; a missing or already-terminal status
+// is a no-op. emit may be nil (bare queue in tests).
+func (q *kickQueue) settleLocked(id, phase, errMsg, outcome string, now time.Time) bool {
 	st, ok := q.statuses[id]
 	if !ok || st.Terminal() {
-		return
+		return false
 	}
 	st.Phase = phase
 	st.Error = errMsg
 	st.Outcome = outcome
 	st.SettledAt = now
-	if q.emit == nil {
-		return
+	if q.emit != nil {
+		ev := crux.KickEvent{Agent: st.Agent, Event: crux.KickEventCompleted, Detail: outcome, KickID: id, At: now}
+		if phase == crux.KickPhaseFailed {
+			ev.Event, ev.Detail = crux.KickEventFailed, errMsg
+		}
+		q.emit(ev)
 	}
-	ev := crux.KickEvent{Agent: st.Agent, Event: crux.KickEventCompleted, Detail: outcome, KickID: id, At: now}
-	if phase == crux.KickPhaseFailed {
-		ev.Event, ev.Detail = crux.KickEventFailed, errMsg
-	}
-	q.emit(ev)
+	return true
 }
 
 // turnEnded completes the agent's in-flight queued kick when the outcome
@@ -157,7 +161,9 @@ func (q *kickQueue) turnEnded(agent string, outcome KickOutcome, now time.Time) 
 		return
 	}
 	delete(q.inflight, agent)
-	q.settleLocked(item.id, crux.KickPhaseCompleted, "", outcome.Kind, now)
+	if q.settleLocked(item.id, crux.KickPhaseCompleted, "", outcome.Kind, now) {
+		recordKickQueueOutcome(agent, kickQueueReasonCompleted)
+	}
 }
 
 // EnqueueKick appends a kick to the agent's bounded FIFO and returns its kick
@@ -219,6 +225,9 @@ func (m *Manager) enqueueKickLocked(name, kickID, message string) (string, error
 	}
 	if size := kickQueueSize(); len(q.pending[name]) >= size {
 		q.mu.Unlock()
+		recordKickQueueOutcome(name, kickQueueReasonQueueFull)
+		m.logger.Warn("queued kick rejected: agent's kick queue is full",
+			"name", name, "waiting", size)
 		return "", fmt.Errorf("%w: agent %s has %d kicks waiting", crux.ErrKickQueueFull, name, size)
 	}
 	q.pending[name] = append(q.pending[name], &queuedKick{id: kickID, agent: name, message: message})
@@ -285,8 +294,13 @@ func (m *Manager) pumpKickQueue(name string) {
 		st := q.statuses[head.id]
 		if st != nil && now.Sub(st.QueuedAt) > kickQueueWaitTimeout() {
 			q.pending[name] = items[1:]
-			q.settleLocked(head.id, crux.KickPhaseFailed, fmt.Sprintf(kickQueueErrWaitTimeout, kickQueueWaitTimeout()), "", now)
+			settled := q.settleLocked(head.id, crux.KickPhaseFailed, fmt.Sprintf(kickQueueErrWaitTimeout, kickQueueWaitTimeout()), "", now)
 			q.mu.Unlock()
+			if settled {
+				recordKickQueueOutcome(name, kickQueueReasonWaitTimeout)
+				m.logger.Warn("queued kick failed: agent did not become idle before the wait timeout",
+					"name", name, "kick", head.id, "wait_timeout", kickQueueWaitTimeout())
+			}
 			continue
 		}
 		q.mu.Unlock()
@@ -329,9 +343,10 @@ func (m *Manager) pumpKickQueue(name string) {
 			m.mu.RUnlock()
 		}
 		q.mu.Lock()
+		settled := false
 		if err != nil {
 			delete(q.inflight, name)
-			q.settleLocked(head.id, crux.KickPhaseFailed, err.Error(), "", delivered)
+			settled = q.settleLocked(head.id, crux.KickPhaseFailed, err.Error(), "", delivered)
 		} else {
 			head.kickAt = kickAt
 			if st := q.statuses[head.id]; st != nil && !st.Terminal() {
@@ -340,6 +355,16 @@ func (m *Manager) pumpKickQueue(name string) {
 			}
 		}
 		q.mu.Unlock()
+		if settled {
+			recordKickQueueOutcome(name, kickQueueReasonDeliverError)
+			m.logger.Warn("queued kick failed: delivery error",
+				"name", name, "kick", head.id, "error", err)
+		} else if err == nil {
+			recordKickQueueOutcome(name, kickQueueReasonDelivered)
+			if st != nil && !st.QueuedAt.IsZero() {
+				recordKickQueueWait(name, delivered.Sub(st.QueuedAt))
+			}
+		}
 	}
 }
 
@@ -380,7 +405,11 @@ func (m *Manager) kickQueueAgentIdle(name string, now time.Time) bool {
 			return false
 		}
 		delete(q.inflight, name)
-		q.settleLocked(item.id, crux.KickPhaseFailed, fmt.Sprintf(kickQueueErrTurnTimeout, turnTimeout), "", now)
+		if q.settleLocked(item.id, crux.KickPhaseFailed, fmt.Sprintf(kickQueueErrTurnTimeout, turnTimeout), "", now) {
+			recordKickQueueOutcome(name, kickQueueReasonTurnTimeout)
+			m.logger.Warn("queued kick failed: turn did not end before the turn timeout",
+				"name", name, "kick", item.id, "turn_timeout", turnTimeout)
+		}
 	}
 	q.mu.Unlock()
 
