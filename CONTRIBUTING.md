@@ -64,8 +64,8 @@ the contract is enforced in review, not by CI.
 A release is the consumer vehicle for the install paths the README front
 door serves — Homebrew, `go install`, the container image and the release
 archives — not the channel Hive develops against: Hive pins crux by
-pseudo-version on `main` and moves when it chooses (#256, decision taken
-by hive: option A). The policy:
+pseudo-version on `main` and moves when it chooses ([#256](https://github.com/hivecommons/crux/issues/256), decision
+taken by Hive: option A, a release is a consumer checkpoint). The policy:
 
 - **Cadence.** Cut a release every two weeks whenever anything merged
   since the last tag is reachable from the `crux` CLI, the `crux serve`

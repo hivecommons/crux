@@ -537,8 +537,8 @@ file-size ratchet, a `crux serve` smoke and a goreleaser snapshot.
 
 Commits must be signed off (`git commit -s`, the DCO), and PR titles start
 with an emoji: ✨ feature, 🐛 fix, 📖 docs, 🌱 chore, ⚠️ breaking. Releases
-are cut by pushing a `vX.Y.Z` tag here; Hive picks a release up with
-`go get github.com/hivecommons/crux@vX.Y.Z`.
+are cut by pushing a `vX.Y.Z` tag here; when Hive wants a specific tag
+instead of `main`, it runs `go get github.com/hivecommons/crux@vX.Y.Z`.
 
 Questions? Join the [Hive Commons Discord](https://hivecommons.dev/discord).
 Want to see the hive at work? [Watch the hive live on Twitch](https://www.twitch.tv/hivecommons).
