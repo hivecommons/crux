@@ -5,14 +5,21 @@ Gemini and other CLIs) in managed tmux sessions, feeds them work ("kicks"),
 watches their output, restarts or stops them, and exposes all of that as a
 Go interface, a command line and a local HTTP+JSON API. It is the runtime
 inside [Hive](https://github.com/hivecommons/hive) and is built to run on
-its own: this directory is the Go module `github.com/hivecommons/crux`
-and depends on nothing else in the Hive repository.
+its own: this repository is the Go module
+`github.com/hivecommons/crux` and imports nothing else in the Hive
+repository. (Until 2026-12-14 it was published from Hive's `src/crux` by a
+sync workflow; that mirror was retired in
+[hivecommons/hive#23890](https://github.com/hivecommons/hive/pull/23890)
+and PR #192 here, and this tree is now the source of truth.)
 
-The design, the boundary rules and the roadmap are in
-[`src/docs/design/crux.md`](https://github.com/hivecommons/hive/blob/2606c0892a7750ca6f424859abee0cb44ffd184b/src/docs/design/crux.md); the operator pages are
-[`crux-cli.md`](https://github.com/hivecommons/hive/blob/2606c0892a7750ca6f424859abee0cb44ffd184b/src/docs/crux-cli.md) and [`crux-serve.md`](https://github.com/hivecommons/hive/blob/2606c0892a7750ca6f424859abee0cb44ffd184b/src/docs/crux-serve.md).
-Forge-neutral durable event/work lanes are described in
-[`crux-lanes.md`](https://github.com/hivecommons/hive/blob/2606c0892a7750ca6f424859abee0cb44ffd184b/src/docs/crux-lanes.md).
+The design record and the boundary rules are in Hive's
+[`src/docs/design/crux.md`](https://github.com/hivecommons/hive/blob/v6/src/docs/design/crux.md);
+the operator pages are Hive's
+[`crux-cli.md`](https://github.com/hivecommons/hive/blob/v6/src/docs/crux-cli.md)
+and this repository's [`crux-serve.md`](crux-serve.md). The wire contract
+of `crux serve` — every route, its auth model, its failure semantics — is
+[`crux-serve.md`](crux-serve.md). Forge-neutral durable event/work lanes
+are described in [`crux-lanes.md`](crux-lanes.md).
 
 ## What is in the module
 
@@ -22,15 +29,28 @@ Forge-neutral durable event/work lanes are described in
 | `crux/agent` | the manager: tmux sessions, backends, restarts, kick delivery, the only place a process is touched |
 | `crux/config` | the configuration leaf: `config.AgentConfig` and the other YAML-shaped types, stdlib only |
 | `crux/cli` | the `crux` command: `run`, `ps`, `logs`, `kick`, `stop`, `serve`, `agy-turn` (the pane-side agy subprocess), and `--server` remote mode |
-| `crux/api`, `crux/serve` | the wire contract of `crux serve` (stdlib-only client and types, `api.RuntimeRoutes`: every `crux.Runtime` method → route) and the server |
+| `crux/api`, `crux/serve` | the wire contract of `crux serve` (stdlib-only client and types, `api.RuntimeRoutes`: every `crux.Runtime` method → route) and the server; [`crux-serve.md`](crux-serve.md) is the contract page |
 | `crux/api/client` | `client.Runtime`: `crux.Runtime` over the API; what `crux/runtime.New` returns for `CRUX_MODE=sidecar` |
+| `crux/effectledger` | the domain-neutral effect ledger: intent is journalled before an external write, the outcome settles as Applied, NotApplied or Unknown, and an Unknown operation is refused until a Reconciler establishes what landed |
+| `crux/audit` | the domain-neutral audit chain: an append-only, hash-chained record of actions; `audit.Verify` checks the whole chain offline |
+| `crux/gate` | the domain-neutral gate pipeline: ordered `gate.Hook`s each answer Allow, Deny or Hold; the pipeline fails closed and owns no policy |
+| `crux/sandbox` (`profile.go`) | the domain-neutral `sandbox.Profile` types: runtime, image, mounts, network policy, secret sources and limits, with `Profile.Run` to launch a command under a profile; the rest of the package is the host runtime the profiles ride on |
+| `crux/lanes` | opt-in JetStream durable lanes: neutral project ACLs, event replay, claimable delivery groups and fenced receipts; Hive is an ordinary participant; [`crux-lanes.md`](crux-lanes.md) is the contract page |
 | `crux/authz` | the authorization decision seam, shadow mode only (RFC #18988 phase 0/1): `authz.Decide` re-derives the push broker's changed-files decision, a `Shadow` compares it with the existing gate and keeps one decision event per call on a bounded stream; default off (`HIVE_AUTHZ_SHADOW`), enforces nothing, a leaf that imports no other crux package but `logscrub` |
-| `crux/lanes` | opt-in JetStream durable lanes: neutral project ACLs, event replay, claimable delivery groups and fenced receipts; Hive is an ordinary participant |
+| `crux/checkout`, `crux/runs`, `crux/gates`, `crux/signals`, `crux/cmdlog` | the `crux serve` work services: pinned checkouts (S1), contained runs (S2), human gates (S3), turn signals (S5) and the run command log (S4) |
 | `crux/api/callback`, `crux/hivecap` | the hive callback contract (capabilities hive serves the runtime: scoped tokens, agent mint, Bob credential, PRs, Linear, scanners, conditions, host policy, inference routes, effects, usage) and the runtime-side adapters `crux serve --hive-callback` installs; `api.HostSetters` is the table that accounts for every `crux.Host` setter (route / callback / config key / in-process-only) |
 | `crux/runtime` | `runtime.New` (mode selection: `CRUX_MODE=inprocess` default, `sidecar`) and `runtime.Supervisor`, the child supervisor hive uses for `crux serve` when `CRUX_SUPERVISE=child` |
 | `crux/defs` | the file-based agent-definition loader the module's binary uses |
 | `crux/cmd/crux` | the binary |
-| the rest | observation and policy: `watchdog`, `trajectory`, `logscrub`, `proxy`, `sandbox`, `inference`, … |
+| the rest | observation and policy: `watchdog`, `trajectory`, `logscrub`, `proxy`, `sandbox` runtimes, `kubejob`, `toolapprove`, `inference`, `openrouter`, `watsonx`, `pushbroker`, `gitidentity`, `agentmode`, `agentparse`, `agentsmd`, `skillreg`, … |
+
+The four mechanism packages — `effectledger`, `audit`, `gate` and the
+`Profile` types in `sandbox/profile.go` — are the supported third-party
+governance surface: ordinary Go packages that import nothing of Hive and
+are held domain-neutral by two CI gates (see "The mechanism contract" in
+[CONTRIBUTING.md](../CONTRIBUTING.md) and
+[runbooks/ROADMAP.md](../runbooks/ROADMAP.md)). `examples/effectdemo/` is
+the in-repo consumer that is deliberately not Hive-shaped.
 
 ## Build
 
@@ -41,7 +61,7 @@ go install github.com/hivecommons/crux/cmd/crux@latest
 ```
 
 The Makefile sets `GOWORK=off`, so every target proves the module builds
-without the `src/go.work` workspace it sits in. `make test` runs the unit
+without a Go workspace. `make test` runs the unit
 tests (the `crux/agent` tests need `tmux`), `make vet` vets, `make smoke`
 builds and exercises `crux serve` end to end on a private unix socket (no
 agents are started; CI runs the same `scripts/smoke.sh`).
@@ -103,8 +123,8 @@ crux serve --listen 127.0.0.1:7777 --token "$T" # TCP too; loopback only, token 
 agents, run from a definition, logs (pane, buffer, full, or followed as
 server-sent events), kick, stop, health, and an event stream of starts,
 stops, kicks and state changes. The contract is `crux/api`, which also has
-a Go client (`api.NewClient`). [`crux-serve.md`](https://github.com/hivecommons/hive/blob/2606c0892a7750ca6f424859abee0cb44ffd184b/src/docs/crux-serve.md)
-has the routes.
+a Go client (`api.NewClient`). [`crux-serve.md`](crux-serve.md) has every
+route, the flag table, the auth model and the failure semantics.
 
 ## Remote mode
 
@@ -130,8 +150,8 @@ only when the standard `OTEL_EXPORTER_OTLP_ENDPOINT` (or a per-signal
 `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` / `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`)
 is set; with none set nothing is installed and nothing is sent. There is no
 `/metrics` endpoint: point crux at an OpenTelemetry Collector and export from
-there. Variables and instruments are listed in
-[`crux-cli.md`](https://github.com/hivecommons/hive/blob/2606c0892a7750ca6f424859abee0cb44ffd184b/src/docs/crux-cli.md#telemetry).
+there. Variables and instruments are listed in Hive's
+[`crux-cli.md`](https://github.com/hivecommons/hive/blob/v6/src/docs/crux-cli.md#telemetry).
 
 ## Using Crux from Go
 
@@ -155,8 +175,12 @@ builds the manager the same way, and its own `crux` build
 
 ## Boundaries
 
-Nothing under this module imports the Hive root module; a test in the root
-repository (`src/internal/testutil/crux_outbound_ratchet_test.go`) keeps it
-that way. `crux/config` and `crux/api` are stdlib-only. The tmux-backed
-tests in `crux/agent` create and kill real sessions: do not run them from
+Nothing under this module imports the Hive root module; the "Module is
+standalone" step of CI's build job greps the whole tree for a
+`github.com/hivecommons/hive` import and fails the build on one, and
+`go.mod` names only `github.com/hivecommons/crux`. `crux/config` and
+`crux/api` are stdlib-only. The mechanism packages `effectledger`, `audit`
+and `gate` depend only on the standard library (and this module), enforced
+by `.github/scripts/check-mechanism-deps.sh`. The tmux-backed tests in
+`crux/agent` create and kill real sessions: do not run them from
 inside an agent's own tmux pane.

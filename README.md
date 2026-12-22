@@ -169,9 +169,9 @@ crux logs -f scout                  # follow its output
 
 `--listen 127.0.0.1:PORT --token T` adds a loopback TCP listener. It
 refuses to start without a token. Set `CRUX_TOKEN` instead of passing
-`--token` each time. The routes are documented in Hive's
-[`crux serve`](https://github.com/hivecommons/hive/blob/v6/src/docs/crux-serve.md)
-page; the Go client lives in `github.com/hivecommons/crux/api`.
+`--token` each time. The routes are documented in the
+[`crux serve`](docs/crux-serve.md) page; the Go client lives in
+`github.com/hivecommons/crux/api`.
 
 `crux serve` starts the pinned-checkout work service **off**: until it is
 given an allowlist, every `crux checkout add` against it is refused. Turn
@@ -449,7 +449,7 @@ project-authenticated auth domain; neither the unix socket nor the legacy
 admin token grants lane access — each request must carry a project
 credential in the Bearer token. The full contract, including delivery group
 semantics, receipt fencing, and replay, is at
-https://github.com/hivecommons/hive/blob/v6/src/docs/crux-lanes.md.
+[`docs/crux-lanes.md`](docs/crux-lanes.md).
 
 | Route | Verb | What it does |
 |---|---|---|
