@@ -17,14 +17,25 @@ When no path is Open, rewrite the README bullet to say the goal is met.
 
 ## What the seam can mint today
 
-`callback.TokenMinter.MintToken` (`POST /v1/tokens`) and
-`AgentMinter` (`POST /v1/tokens/mint`, served by `forgejwt`) return
-**GitHub** tokens only: `MintTokenRequest` carries an agent, repositories,
-a pushbroker tier and a TTL, and nothing else
-([`api/callback/callback.go`](../api/callback/callback.go)). Nothing in the
-seam can mint an Anthropic OAuth access token or a Copilot session token.
-So no Claude or Copilot path below can be converted by a change in this
-repository alone. Converting one needs a new optional host capability
+The seam mints two kinds of credential, and neither is a vendor login:
+
+- `callback.TokenMinter.MintToken` (`POST /v1/tokens`) returns a
+  **GitHub** token. `MintTokenRequest` carries an agent, repositories, a
+  pushbroker tier and a TTL, and nothing else
+  ([`api/callback/callback.go`](../api/callback/callback.go)).
+- The host's `AgentMinter` capability (`POST /v1/tokens/mint`, routed in
+  [`api/callback/server.go`](../api/callback/server.go)) returns a
+  short-lived, scoped WIF/OIDC JWT for an agent. The agent presents it
+  *alongside* its GitHub App token to a WIF broker; it is not a GitHub
+  token itself (`AgentMintIssuer` in [`host_types.go`](../host_types.go)).
+
+The seam also hands out the host's Linear and Bob credentials
+(`GET /v1/linear/credential`, `GET /v1/bob/credential`). Those are not on
+#293's list, so they are not ledger rows here.
+
+Nothing in the seam can mint an Anthropic OAuth access token or a Copilot
+session token. So no Claude or Copilot path below can be converted by a
+change in this repository alone. Converting one needs a new optional host capability
 (for example a `credentials` mint that the host backs with its own vendor
 login), and that capability has to be designed together with Hive.
 
@@ -41,7 +52,7 @@ login), and that capability has to be designed together with Hive.
 ## Row 5 audit: do the watchdog and probes only observe?
 
 #293 asks whether these only observe minted, short-lived state. They do
-not. Verified at `upstream/main` on 2026-12-22.
+not. Verified at commit `c5dcdca7a61c` (`main`, 2026-12-22).
 
 ### The supervisor probes observe long-lived stores
 
@@ -69,8 +80,10 @@ Until then they carry no custody risk of their own.
 
 The file-presence probes (`copilotTokenUsable`, `claudeTokenUsable`) only
 stat, open and parse files, as their contract says. But the same loop,
-`StartCredentialWatchdog`, also drives three keepers, each on its own
-ticker, and they **write** credentials:
+`StartCredentialWatchdog`, also drives three keepers, and they **write**
+credentials. `refreshSharedClaudeCredential` runs on its own
+`refreshTicker`. The other two share `bridgeTicker`, and they also run on
+every tick of the main watchdog ticker:
 
 1. `refreshSharedClaudeCredential` (`agent/claude_shared_refresh.go`,
    hivecommons/hive#18731). The runtime **redeems the shared Claude OAuth
