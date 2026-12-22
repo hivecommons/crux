@@ -24,7 +24,11 @@ here. (Until 2026-12-14 this repository was a published copy of Hive's
    entry), the mechanism genericity gates in
    `.github/scripts/check-neutral-vocabulary.sh` and
    `.github/scripts/check-mechanism-deps.sh` (see "The mechanism contract"
-   below) and a `crux serve` smoke.
+   below), the README reference gate in `readme_reference_test.go` (the
+   Runtime role table, Commands table, `crux serve` flags, backend lists and
+   file paths README.md names are checked against the code — update the
+   README in the same change when you add a method, verb, flag or backend)
+   and a `crux serve` smoke.
 
 The module stays standalone: it must never import
 `github.com/hivecommons/hive`. Host-specific behaviour belongs behind the
