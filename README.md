@@ -251,8 +251,12 @@ Each of `runs`, `gate`, `cmdlog`, `signal` and `step` prints its own flags
 with `crux <command> help`; `crux --help` covers `checkout`.
 
 Global flags: `--workdir`, `--defs` (same as `--config`), `--socket`,
-`--local`, `--server`, `--token`. Environment variables that stand in for
-them: `CRUX_DEFS`, `CRUX_SERVER`, `CRUX_TOKEN`. (`CRUX_SOCKET` is not used for
+`--local`, `--server`, `--token`, `--log-level` (the level the runtime's and
+`serve`'s stderr logs filter at: `debug`, `info`, `warn` or `error`; the
+default `warn` drops Info-level operational records such as watchdog
+restarts, so raise it to `info` when debugging a stalled fleet). Environment
+variables that stand in for them: `CRUX_DEFS`, `CRUX_SERVER`, `CRUX_TOKEN`,
+`CRUX_LOG_LEVEL`. (`CRUX_SOCKET` is not used for
 the global `--socket`; it sets the listening socket for `crux serve --socket`.
 `CRUX_LANES_CONFIG` is the default for `crux serve --lanes-config`.)
 
