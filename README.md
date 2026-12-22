@@ -312,10 +312,10 @@ What is not there yet:
   [`runbooks/ROADMAP.md`](runbooks/ROADMAP.md#non-goals)). The opt-in
   [lane routes](#opt-in-lane-routes) draw the one boundary Crux does keep:
   a per-project credential, separate from the admin socket and token.
-- Standalone `crux run` does not set up the proxy, tool approval or
-  sandbox for you. The governance crux does ship standalone is the four Go
-  packages in [Governance without Hive](#governance-without-hive), not
-  `crux run` features.
+- Standalone `crux run` does not set up the proxy, tool approval, sandbox
+  or model routing for you. The governance crux does ship standalone is the
+  four Go packages in [Governance without Hive](#governance-without-hive),
+  not `crux run` features.
 
 The staged split was tracked in
 [hivecommons/hive#14138](https://github.com/hivecommons/hive/issues/14138),
@@ -537,9 +537,15 @@ a refusal.
   their text.
 - `skillreg`: a local registry of named, versioned agent skills.
 - `inference`: works out where an agent's model calls go and how they log
-  in.
+  in. This layer — with `openrouter` and `watsonx` below — is
+  deliberately Hive-coupled plumbing, not supported surface: Hive wires
+  the routes and owns the provider credentials, and a plain `crux run`
+  turns none of it on (see "The inference layer stays Hive-coupled
+  plumbing" in [`runbooks/ROADMAP.md`](runbooks/ROADMAP.md)).
 - `openrouter`: the OpenRouter scan-to-fund flow that gets a scoped key.
+  Hive-coupled plumbing, same scope as `inference`.
 - `watsonx`: swaps an IBM Cloud API key for a short-lived IAM token.
+  Hive-coupled plumbing, same scope as `inference`.
 - `watchdog`: the per-agent liveness and readiness loop that heals stalls.
 - `trajectory`: a second-model check that an agent is still on task.
 - `logscrub`: a log handler that masks tokens and other secrets.
