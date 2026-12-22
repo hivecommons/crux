@@ -56,7 +56,7 @@ func TestRequestMetricsKeyedByRoutePattern(t *testing.T) {
 			w.WriteHeader(http.StatusNotFound)
 		})
 		return mux
-	}())
+	}(), nil)
 
 	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/v1/agents/secret-agent-xyz", nil))
 	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/nowhere/secret-agent-xyz", nil))
@@ -112,7 +112,7 @@ func TestRequestMetricsBoundTheMethod(t *testing.T) {
 	} {
 		t.Run(tc.method, func(t *testing.T) {
 			reader := useTestMetrics(t)
-			h := instrument(http.NotFoundHandler())
+			h := instrument(http.NotFoundHandler(), nil)
 			h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(tc.method, "/", nil))
 
 			var rm metricdata.ResourceMetrics
@@ -161,7 +161,7 @@ func TestInstrumentPreservesFlusher(t *testing.T) {
 	var sawFlusher bool
 	h := instrument(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, sawFlusher = w.(http.Flusher)
-	}))
+	}), nil)
 	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
 	if !sawFlusher {
 		t.Error("flushable writer lost its Flusher")
@@ -183,7 +183,7 @@ func TestRequestSpansNamedByRoutePatternWithoutThePath(t *testing.T) {
 			w.WriteHeader(http.StatusNotFound)
 		})
 		return mux
-	}())
+	}(), nil)
 
 	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/v1/agents/secret-agent-xyz", nil))
 	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/nowhere/secret-agent-xyz", nil))
@@ -251,7 +251,7 @@ func TestRecordedStatusIsTheOneTheClientSaw(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			reader := useTestMetrics(t)
 			rec := httptest.NewRecorder()
-			instrument(tc.handler).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+			instrument(tc.handler, nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
 
 			var rm metricdata.ResourceMetrics
 			if err := reader.Collect(context.Background(), &rm); err != nil {
@@ -282,7 +282,7 @@ func TestRedirectIsCountedAs3xx(t *testing.T) {
 	reader := useTestMetrics(t)
 	instrument(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/elsewhere", http.StatusFound)
-	})).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+	}), nil).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
 
 	if got := collectStatusClasses(t, reader); len(got) != 1 || got[0] != statusClass3xx {
 		t.Errorf("status classes = %v, want [%s]", got, statusClass3xx)
@@ -295,7 +295,7 @@ func TestRedirectIsCountedAs3xx(t *testing.T) {
 func TestPanickingHandlerIsRecordedAs5xx(t *testing.T) {
 	exp := useTestTracer(t)
 	reader := useTestMetrics(t)
-	h := instrument(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("boom") }))
+	h := instrument(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("boom") }), nil)
 
 	var recovered any
 	func() {
@@ -390,7 +390,7 @@ func TestServerErrorStatusMarksSpanError(t *testing.T) {
 			w.WriteHeader(http.StatusNotFound)
 		})
 		return mux
-	}())
+	}(), nil)
 
 	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/fail", nil))
 	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/missing", nil))
