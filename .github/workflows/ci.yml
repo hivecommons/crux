@@ -2,8 +2,8 @@ name: CI
 
 # Crux is developed here (hivecommons/hive#23890). This CI is the gate for
 # the module: it builds, vets, tests and serves on its own, with per-package
-# coverage floors, govulncheck, gosec, golangci-lint and action-pin
-# resolution.
+# coverage floors, govulncheck, gosec, golangci-lint, action-pin resolution
+# and shellcheck over the bash gate scripts.
 
 on:
   push:
@@ -12,6 +12,15 @@ on:
   # Dispatchable so the sessionbackend A/B rows can be refreshed on main
   # without a PR (the libghostty job runs both arms and files the artifact).
   workflow_dispatch:
+  # crux#276: between pushes nothing re-validated main. govulncheck (the
+  # gomod ecosystem is deliberately off in dependabot.yml), the runner
+  # images the macOS build/smoke lanes ride, and the -race suite's flakes
+  # all only got a chance to surface when a PR happened. Weekly, every
+  # lane below re-runs on main with no human activity. Saturday 05:00 UTC:
+  # clear of nightly.yml's 03:00 UTC daily ./agent lane, and a quiet
+  # weekend window where a red run is easiest to spot.
+  schedule:
+    - cron: '0 5 * * 6'
 
 permissions:
   contents: read
@@ -75,6 +84,37 @@ jobs:
           path: test-rest.log
           if-no-files-found: error
           retention-days: 1
+
+  cross-compile:
+    # crux#275: the build matrix above compiles linux/amd64 (ubuntu-latest)
+    # and darwin/arm64 (macos-latest) natively, but .goreleaser.yaml ships
+    # linux/darwin × amd64/arm64 — a break specific to darwin/amd64 or
+    # linux/arm64 used to surface for the first time inside a release, on
+    # an already-announced tag. Compile every release target on PRs so it
+    # surfaces here instead; release.yml runs the same loop on the tagged
+    # ref before publishing. The module has no cgo and no arch-tagged
+    # files, so each target compiles the same file set as a native lane.
+    # Keep the GOOS/GOARCH list in sync with .goreleaser.yaml.
+    name: cross-compile (linux/darwin × amd64/arm64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Build every release target
+        run: |
+          set -euo pipefail
+          for goos in linux darwin; do
+            for goarch in amd64 arm64; do
+              echo "::group::go build ${goos}/${goarch} (CGO_ENABLED=0)"
+              CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" go build ./...
+              echo "::endgroup::"
+            done
+          done
 
   test-agent:
     name: go test ./agent (${{ matrix.os }})
@@ -190,13 +230,40 @@ jobs:
           test "${version}" = "1.1.0"
       - name: go build -tags libghostty ./...
         run: PKG_CONFIG_PATH="${LGVT_PREFIX}/lib/pkgconfig" go build -tags libghostty ./...
-      - name: go vet -tags libghostty ./agent/sessionbackend/...
-        run: PKG_CONFIG_PATH="${LGVT_PREFIX}/lib/pkgconfig" go vet -tags libghostty ./agent/sessionbackend/...
-      - name: go test -race -tags libghostty ./agent/sessionbackend/...
+      - name: go vet -tags libghostty ./agent/sessionbackend/... ./agent/tmuxcompat ./cmd/crux-tmux
+        run: PKG_CONFIG_PATH="${LGVT_PREFIX}/lib/pkgconfig" go vet -tags libghostty ./agent/sessionbackend/... ./agent/tmuxcompat ./cmd/crux-tmux
+      - name: go test -race -tags libghostty
         # The shared conformance suite is the contract both backends
         # must pass; with the tag, TestLibghosttySelection runs it
         # against the real libghostty backend instead of skipping.
-        run: PKG_CONFIG_PATH="${LGVT_PREFIX}/lib/pkgconfig" go test -race -count=1 -timeout 10m -tags libghostty ./agent/sessionbackend/...
+        #
+        # -cover and the tee feed the coverage job below: the tagged
+        # build is the only one that compiles libghostty.go and
+        # libghostty_pane.go, so without this log their statements
+        # never enter any scored denominator (crux#274). The Manager
+        # step below deliberately does NOT tee into this log: it runs
+        # one test of ./agent, and a partial figure for that package
+        # would drag the worst-of score below its floor for no reason.
+        run: |
+          PKG_CONFIG_PATH="${LGVT_PREFIX}/lib/pkgconfig" go test -race -count=1 -timeout 10m -cover -tags libghostty ./agent/sessionbackend/... ./agent/tmuxcompat ./cmd/crux-tmux 2>&1 | tee test-libghostty.log
+          exit "${PIPESTATUS[0]}"
+      - name: Upload test log for the coverage gate
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-log-libghostty
+          path: test-libghostty.log
+          if-no-files-found: error
+          retention-days: 1
+      - name: agent Manager on libghostty
+        # The Manager itself, launching and kicking an agent through crux-tmux.
+        # -v and the grep: a skipped test must not pass for a run one.
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/bin"
+          PKG_CONFIG_PATH="${LGVT_PREFIX}/lib/pkgconfig" go build -tags libghostty -o "${RUNNER_TEMP}/bin/crux-tmux" ./cmd/crux-tmux
+          PATH="${RUNNER_TEMP}/bin:${PATH}" go test -race -count=1 -v ./agent -run '^TestManagerOnLibghostty$' | tee "${RUNNER_TEMP}/manager.log"
+          grep -q '^--- PASS: TestManagerOnLibghostty' "${RUNNER_TEMP}/manager.log"
       - name: A/B arm 1 of 2 — tmux (TestAB, no -race)
         # docs/tmux-vs-libghostty-ab.md asks for both arms on the same
         # Linux host, back to back. This job is the one host that can
@@ -257,15 +324,44 @@ jobs:
       - name: go test -race ./lanes ./api ./serve
         run: GOWORK=off go test -race -timeout 3m ./lanes ./api ./serve
 
+  forgejo-live:
+    # crux#282: forgejwt's unit tests never talk to a Forgejo, so the only
+    # check that a real one accepts the minted tokens is the forgejo_jwt_live
+    # test — which nothing ran: its setup script assumed the hive tree layout
+    # it was synced from. The script now runs from a checkout of this module,
+    # and this lane runs it: a throwaway Forgejo 17 (pinned image, own docker
+    # network, everything named fjjwt-live-* and removed on exit) plus the
+    # nginx key server, exercising the whole acceptance matrix — auth schemes,
+    # required claims, audience/subject enforcement, scope-gated git push and
+    # the REST endpoints. go comes from setup-go, so the script runs the test
+    # on the host (HOST_GO=1) and pulls no golang image.
+    name: forgejwt live check (Forgejo 17)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: forgejwt/testdata/forgejo-live.sh
+        run: RUNTIME=docker bash forgejwt/testdata/forgejo-live.sh
+
   coverage:
     # Same gate as hive's "Check per-package coverage" step (v2-tests.yml,
     # coverage-hourly.yml): every package scored against a 90% default floor
     # or its documented override, FAIL and "no test files" are hard failures,
     # and a package that produced no result at all fails closed. Runs even
     # when a test job failed so the verdict names the package rather than
-    # being skipped (hive learned that the hard way).
+    # being skipped (hive learned that the hard way). The third log is the
+    # libghostty job's tagged run: the only build that compiles
+    # libghostty.go/libghostty_pane.go, so the only agent/sessionbackend
+    # denominator that includes them (crux#274). A package reported in more
+    # than one log is scored on the worst state and lowest figure, so
+    # sessionbackend is scored conservatively across both denominators.
     name: coverage floors
-    needs: [build, test-agent]
+    needs: [build, test-agent, libghostty]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -284,7 +380,7 @@ jobs:
       - name: Coverage gate self-test
         run: bash .github/scripts/test-coverage-floors.sh
       - name: Check per-package coverage against hive's floors
-        run: bash .github/scripts/coverage-floors.sh logs/test-rest.log logs/test-agent.log
+        run: bash .github/scripts/coverage-floors.sh logs/test-rest.log logs/test-agent.log logs/test-libghostty.log
 
   lint:
     name: golangci-lint
@@ -407,6 +503,44 @@ jobs:
         run: bash .github/scripts/check-neutral-vocabulary.sh
       - name: Mechanism dependency neutrality
         run: bash .github/scripts/check-mechanism-deps.sh
+
+  shellcheck:
+    # crux#267: the enforcement layer this CI depends on is hand-written
+    # bash (coverage floors, action pins, file-size ratchet, genericity
+    # gates and their self-tests, plus scripts/smoke.sh), and nothing
+    # linted it — a future edit introducing word-splitting, an unquoted
+    # expansion or a masked return code could change what a gate checks
+    # (or make it vacuously pass) while every lane stayed green. The
+    # scripts already pass -S warning, so this lane lands with no fix-up
+    # work. shellcheck is pinned by version from the release tarball
+    # with a SHA256 check, like the zig/libghostty-vt installs above.
+    name: shellcheck (gate scripts)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SHELLCHECK_VERSION: "0.9.0"
+      SHELLCHECK_SHA256: 700324c6dd0ebea0117591c6cc9d7350d9c7c5c287acbad7630fa17b1d4d9e2f
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install shellcheck
+        # Not via apt (unpinned) and not via a marketplace action (the
+        # repo pins non-action tools itself): the release tarball's
+        # SHA256 is checked before extraction, matching the libghostty
+        # job's convention.
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          curl -sSLO "https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.xz"
+          echo "${SHELLCHECK_SHA256}  shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.xz" | sha256sum -c -
+          tar -xJf "shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.xz"
+          echo "${RUNNER_TEMP}/shellcheck-v${SHELLCHECK_VERSION}" >> "${GITHUB_PATH}"
+      - name: Lint the gate scripts
+        run: |
+          set -euo pipefail
+          shellcheck --version
+          shellcheck -S warning .github/scripts/*.sh scripts/smoke.sh
 
   smoke:
     name: smoke crux serve (${{ matrix.os }})

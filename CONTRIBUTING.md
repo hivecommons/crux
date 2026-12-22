@@ -24,7 +24,9 @@ here. (Until 2026-12-14 this repository was a published copy of Hive's
    entry), the mechanism genericity gates in
    `.github/scripts/check-neutral-vocabulary.sh` and
    `.github/scripts/check-mechanism-deps.sh` (see "The mechanism contract"
-   below) and a `crux serve` smoke.
+   below), shellcheck over the bash gate scripts (`.github/scripts/*.sh`
+   and `scripts/smoke.sh`; `make lint-scripts` runs it locally) and a
+   `crux serve` smoke.
 
 The module stays standalone: it must never import
 `github.com/hivecommons/hive`. Host-specific behaviour belongs behind the

@@ -64,6 +64,18 @@ func Open(ctx context.Context, cfg Config, options ...nats.Option) (*Broker, err
 func (b *Broker) Close()         { b.nc.Close() }
 func (b *Broker) Config() Config { return b.cfg.clone() }
 
+// Connected reports whether the broker's NATS connection is currently live.
+// Open reconnects forever (MaxReconnects(-1)), so a permanently unreachable
+// NATS server is a steady state the process sits in while every lane
+// operation fails; this is the signal a health check needs. A nil broker
+// reports false, like the rest of the package's nil handling.
+func (b *Broker) Connected() bool {
+	if b == nil || b.nc == nil {
+		return false
+	}
+	return b.nc.Status() == nats.CONNECTED
+}
+
 func backend(err error) error {
 	if err == nil {
 		return nil

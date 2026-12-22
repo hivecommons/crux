@@ -1,6 +1,6 @@
 # Crux platform contract
 
-**Status: normative. Version 1.0.**
+**Status: normative. Version 1.1.**
 
 This is the contract an agent platform must satisfy before Hive, or any part
 of Crux, is moved onto it. It is not a feature wish list and not a comparison
@@ -40,6 +40,26 @@ Crux is the reference implementation. Hive runs on it in production and the
 community's adoption was built on it. Where this contract and Crux differ, that
 is a defect in one of them and is fixed by change request (section 8), not by
 quietly dropping the clause.
+
+**Gate status (recorded 2026-12-22, issue
+[#257](https://github.com/hivecommons/crux/issues/257)):** as tooled today,
+only Crux can demonstrate conformance to this contract. The conformance suite
+covers the priority requirements only and has no live-agent probes
+([`conformance/README.md`](../conformance/README.md), "Not yet covered"), and
+the production-use bar (section 2, rule 6) is one only the incumbent can meet.
+Candidate evaluation is therefore suspended until a named second platform
+commits to running the gate. Until then this page is the record of the bar,
+not an open evaluation path: a candidate may map itself against the clauses
+(R41) in preparation, but no verdict can be earned. This is a status record,
+not a change to the clauses — sections 1 to 8 stand as written. The promotion
+path is to complete the suite (declarations and probes for the full
+requirement set, the live-agent probes, and a defined evidence bar for a
+preview-stage candidate) once a second platform is real. The wake-up event is
+the standing re-score trigger
+[#227](https://github.com/hivecommons/crux/issues/227). This mirrors the
+decision logic recorded in
+[#224](https://github.com/hivecommons/crux/issues/224) for the governance
+preset: no gate-opening work before a named second consumer.
 
 ## 4. Requirements
 

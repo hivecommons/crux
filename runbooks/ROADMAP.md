@@ -21,9 +21,10 @@ enforcement paragraphs below name the as-shipped scope. The rules, admission
 test and sequencing below are otherwise the proposal as written.
 
 This is a planning document, not a runbook. It lives under `runbooks/`
-because that is the only documentation directory this repository maintains;
-`docs/MODULE.md` is generated from Hive and everything else in the tree is
-replaced by the module sync.
+alongside the operational guides. Since the module sync was retired (#192,
+2026-12-14) this repository maintains its own documentation: `docs/` holds
+the module reference (`MODULE.md`), the `crux serve` and lanes contract
+pages, and the research notes. Nothing in the tree is replaced by a sync.
 
 ## Why this roadmap
 
@@ -632,6 +633,16 @@ particular system is run, and they stay in Hive or in another control plane.
   trust tiers, contributor roles, approval rules, ownership files and
   co-maintenance workflow are out of scope, even when they are expressed as
   data.
+- **Tenancy, quotas and multi-user auth.** One runtime has one owner. Crux
+  has no tenants, per-caller identity on the admin socket or token, or
+  per-caller quotas. A single-owner runtime keeps the auth surface small
+  and auditable. Isolating tenants from each other is the job of a control
+  plane such as Hive, which can run one Crux per owner. The one boundary
+  Crux does draw inside a runtime is the `/v1/lanes` project credential:
+  each lane request is authenticated against its project, and neither the
+  unix socket nor the admin token grants lane access. That separates
+  projects that share an owner's runtime. It is not multi-user auth, and it
+  carries no quotas.
 
 Crux may host a caller's policy as a Hook, a Reconciler, a SecretProvider or
 a Launcher. It does not ship those policies as named concepts, and it does
