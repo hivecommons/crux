@@ -52,6 +52,12 @@ crux --server "$CRUX_SERVER" ps
 crux --server "$CRUX_SERVER" logs NAME
 ```
 
+If `crux logs -f` or `crux run` prints `crux: output NAME: log stream skipped
+N lines (CAUSE)` (or `skipped an unknown number of lines`) on stderr, the
+stream lost lines at that point: stdout has a hole there, not a quiet agent.
+The causes and the matching `crux.serve.logs.follow.gaps` counter are
+described in the [log follow gaps signal](signals.md#user-impact-signals).
+
 The watchdog classifies each agent pane. `crux ps` does not print the pane
 class; it shows state, paused, restart count, busy condition and start
 failure class. Read the class from the server log line

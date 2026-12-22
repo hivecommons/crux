@@ -228,9 +228,10 @@ type Logs struct {
 // LogChunk is one `data:` record of a followed log stream: the lines
 // appended to the ring buffer since the previous chunk.
 //
-// Gap is set when lines between the previous chunk and this one were lost
-// (the follower fell behind the server's buffer): Lines is then not a
-// continuation of the previous chunk. It is absent on a contiguous stream.
+// Gap is set when Lines may not continue the previous chunk: lines between
+// them were lost (the follower fell behind the server's buffer), or, for
+// LogGapWindowOverlapLost, the server could not prove they were not. It is
+// absent on a contiguous stream.
 type LogChunk struct {
 	Agent string   `json:"agent"`
 	Lines []string `json:"lines"`
