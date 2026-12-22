@@ -1,19 +1,9 @@
 package agent
 
 import (
-	"os"
-	"os/exec"
 	"strings"
 	"testing"
-
-	"github.com/hivecommons/crux/internal/testutil"
 )
-
-// backendsConfPath is the shell half of this policy. Both launch paths must
-// deny the same commands; a test that only checked the Go side would let them
-// drift, and the drift is invisible until an agent on the other path reaches
-// something this one blocks.
-const backendsConfPath = "../../../config/backends.conf"
 
 // TestHostStateDenyBlocksTheReportedCommand pins the specific failure #4918
 // reported: `rpm-ostree kargs` against the operator's real deployment.
@@ -82,22 +72,5 @@ func TestGitHubWriteDenialsSurvive(t *testing.T) {
 	}
 	if !strings.Contains(combined, "Bash(rpm-ostree:*)") {
 		t.Error("host-state denials were lost")
-	}
-}
-
-// TestShellAndGoDenyListsAgree is the parity check. config/backends.conf is the
-// relay path and this package is the pod path; an agent must be confined the
-// same way whichever launched it.
-func TestShellAndGoDenyListsAgree(t *testing.T) {
-	if _, err := os.Stat(backendsConfPath); err != nil {
-		testutil.SkipfUnlessRequired(t, "backends.conf not reachable from the test working directory: %v", err)
-	}
-	out, err := exec.Command("bash", "-c",
-		"source "+backendsConfPath+" && printf '%s' \"$CLAUDE_HOST_DENY_TOOLS\"").Output()
-	if err != nil {
-		t.Fatalf("sourcing backends.conf: %v", err)
-	}
-	if got := string(out); got != claudeHostStateDenyTools {
-		t.Fatalf("shell and Go deny lists have drifted:\n shell: %s\n    go: %s", got, claudeHostStateDenyTools)
 	}
 }

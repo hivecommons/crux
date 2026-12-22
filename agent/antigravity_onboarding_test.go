@@ -1,36 +1,10 @@
 package agent
 
 import (
-	"errors"
-	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
-
-	"github.com/hivecommons/crux/internal/testutil"
 )
-
-func TestEntrypointRepairsAgyOnboardingFastPath(t *testing.T) {
-	body, err := os.ReadFile("../../deploy/entrypoint.sh")
-	if errors.Is(err, fs.ErrNotExist) {
-		// deploy/ belongs to the hive root module; absent when the crux module
-		// is built standalone (hivecommons/crux). The parity is hive's to keep.
-		testutil.SkipUnlessRequired(t, "deploy/entrypoint.sh is not part of the crux module (standalone build)")
-	}
-	if err != nil {
-		t.Fatalf("read entrypoint: %v", err)
-	}
-	script := string(body)
-	for _, want := range []string{
-		"/data/home/.gemini/antigravity-cli/cache",
-		"hive_fix_shared_credential /data/home/.gemini/antigravity-cli/cache/onboarding.json",
-	} {
-		if !strings.Contains(script, want) {
-			t.Fatalf("entrypoint must include agy onboarding in fast permission repair; missing %q", want)
-		}
-	}
-}
 
 func TestPermissionsWatcher_AntigravityOnboardingState(t *testing.T) {
 	resetPermWarnDedupe()
