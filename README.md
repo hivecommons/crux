@@ -207,9 +207,11 @@ Hive's control plane:
 | `sandbox` profiles ([`sandbox/profile.go`](sandbox/profile.go)) | Can untrusted work launch with a known boundary? A `sandbox.Profile` declares the runtime, image, mounts, network policy, secret sources and limits; `Profile.Run` runs a command under it. |
 
 `examples/effectdemo/` is the runnable consumer that is deliberately not
-Hive-shaped: it pushes one write through the effect ledger, reconciles the
-ambiguous failure against the service's own state, records the outcome in
-the audit chain and verifies the chain. From a checkout:
+Hive-shaped: it admits one write through a `gate` pipeline (a size rule
+that refuses an oversized payload first), launches the writer under a
+`sandbox.Profile`, pushes the write through the effect ledger, reconciles
+the ambiguous failure against the note the writer left behind, records the
+outcome in the audit chain and verifies the chain. From a checkout:
 
 ```sh
 go run ./examples/effectdemo

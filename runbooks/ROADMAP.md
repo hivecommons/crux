@@ -545,22 +545,28 @@ nothing else of this module. The sandbox mechanism is scoped to
 `profile.go`, whose import block must be standard library only; the rest of
 the `sandbox` package is the host runtime (openshell, grpc, substrate
 adapters) the Profile types ride on, and importing any of it from
-`profile.go` fails the gate. The module already imports NATS, CEL, an
-OpenShell SDK and OpenTelemetry in the runtime, serve and proxy packages;
-the mechanisms get a clean scope and do not inherit those dependencies.
-Hive packages are never imported anywhere in this module, and that stays
-true — enforced by the "Module is standalone" step of the build job, which
-greps the whole tree.
+`profile.go` fails the gate. Because the Profile types ride on that host
+runtime package, importing the sandbox mechanism from the example carries
+the baggage of the package it lives in; the gate holds the example's own
+import block to the mechanism list and tolerates in its dependency closure
+only what the allowed mechanisms already bring with them, so the baggage
+is the mechanism's, never a choice the example made. The module already
+imports NATS, CEL, an OpenShell SDK and OpenTelemetry in the runtime,
+serve and proxy packages; the mechanisms get a clean scope and do not
+inherit those dependencies. Hive packages are never imported anywhere in
+this module, and that stays true — enforced by the "Module is standalone"
+step of the build job, which greps the whole tree.
 
 ### In-repo non-Hive example consumer
 
 The leak guard is a small consumer that is deliberately not Hive-shaped:
 as shipped it is `examples/effectdemo/` (the sketch named
-`examples/plainstore/`), a service that runs one external write through the
-effect ledger and records it in the audit chain. It imports only the
-mechanism packages and the standard library and contains none of the banned
-words. CI builds it and runs its tests, the vocabulary gate scans it, and
-the dependency gate confines its imports to the standard library plus the
+`examples/plainstore/`), a service that gates one external write with a
+size rule, launches it in a sandbox profile, runs it through the effect
+ledger and records it in the audit chain. It imports only the mechanism
+packages and the standard library and contains none of the banned words.
+CI builds it and runs its tests, the vocabulary gate scans it, and the
+dependency gate confines its own imports to the standard library plus the
 mechanism packages.
 
 Because the example is not Hive, a mechanism API that leaks a Hive concept

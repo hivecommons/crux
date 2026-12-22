@@ -46,7 +46,10 @@ gates keep them neutral:
 - **Dependencies** (`.github/scripts/check-mechanism-deps.sh`):
   `effectledger`, `audit` and `gate` depend only on the Go standard library
   (and this module); `examples/effectdemo` additionally imports only the
-  mechanism packages; the import block of `sandbox/profile.go` is standard
+  mechanism packages (the sandbox Profile types ride on the host runtime
+  package, so that import carries the package's baggage with it — the gate
+  confines the example's own imports, not what a mechanism transitively
+  brings); the import block of `sandbox/profile.go` is standard
   library only.
 
 Their public contract is additive only within a minor release: new fields,
