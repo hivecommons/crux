@@ -29,7 +29,10 @@ try to do things they were never asked to do. Crux handles that part:
   allow list of what an agent may call) and an opt-in sandbox (a separate
   container or Kubernetes Job for each piece of work). These parts are
   wired up by Hive today; a plain `crux run` on your laptop does not turn
-  them on for you.
+  them on for you. The domain-neutral mechanisms that stack is built
+  from — the effect ledger, the audit chain, the gate pipeline and the
+  sandbox profiles — are plain Go packages you can use without Hive; see
+  [Governance without Hive](#governance-without-hive).
 
 Hive has run this engine in the open on real repositories. In one five-day
 window in October 2026 it made 4,349 agent writes to GitHub, all through
@@ -185,6 +188,43 @@ proven. Nothing in Crux depends on Hive. Hive's
 [security model](https://github.com/hivecommons/hive/blob/v6/src/docs/security-model.md)
 lists the controls, which ones belong to Crux, and what is still missing.
 
+## Governance without Hive
+
+The wiring above — proxy, tool approval enforcement, sandbox launch, push
+broker — is a control plane's worth of work, and Hive is the one control
+plane that ships it today. If you are not Hive, what crux offers you is
+supervision (`crux run`, kicks, the watchdog, restarts) plus the four
+domain-neutral mechanisms that stack is built from. They are ordinary Go
+packages in this module, they import nothing of Hive, and they are the
+supported way for a third party to govern an agent system without adopting
+Hive's control plane:
+
+| Package | The question it answers |
+|---|---|
+| [`effectledger`](effectledger/) | Did the external write happen, and is it safe to try again? Intent is journalled before the call, the outcome settles as Applied, NotApplied or Unknown, and an Unknown effect is refused until a caller-supplied Reconciler establishes what actually landed. |
+| [`audit`](audit/) | Can someone verify afterwards what happened? An append-only, hash-chained record of actions; `audit.Verify` checks the whole chain offline, with no crux runtime running. |
+| [`gate`](gate/) | Can ordered checks sit in front of an action? Each `gate.Hook` answers Allow, Deny or Hold; the pipeline fails closed and owns no policy. |
+| `sandbox` profiles ([`sandbox/profile.go`](sandbox/profile.go)) | Can untrusted work launch with a known boundary? A `sandbox.Profile` declares the runtime, image, mounts, network policy, secret sources and limits; `Profile.Run` runs a command under it. |
+
+`examples/effectdemo/` is the runnable consumer that is deliberately not
+Hive-shaped: it pushes one write through the effect ledger, reconciles the
+ambiguous failure against the service's own state, records the outcome in
+the audit chain and verifies the chain. From a checkout:
+
+```sh
+go run ./examples/effectdemo
+```
+
+Standalone crux being supervision plus these packages is a scope decision,
+not an unfinished wire-up. The roadmap's
+[admission test](runbooks/ROADMAP.md) lets a mechanism grow a runtime-level
+surface — a one-command "governed standalone" preset — only once a named
+second consumer has committed to adopting it, so that preset is
+intentionally not built yet. The decision and its reasoning are recorded in
+[#224](https://github.com/hivecommons/crux/issues/224). If you are building
+a governed agent system on these packages, open an issue and say so: that
+tracked commitment is what turns the preset into a work item.
+
 ## Commands
 
 | Command | What it does |
@@ -235,7 +275,9 @@ What is not there yet:
   container or a Kubernetes Job. Stronger sandboxes are under evaluation.
 - No tenancy, quotas or multi-user auth. One runtime, one owner.
 - Standalone `crux run` does not set up the proxy, tool approval or
-  sandbox for you.
+  sandbox for you. The governance crux does ship standalone is the four Go
+  packages in [Governance without Hive](#governance-without-hive), not
+  `crux run` features.
 
 The staged split was tracked in
 [hivecommons/hive#14138](https://github.com/hivecommons/hive/issues/14138),
