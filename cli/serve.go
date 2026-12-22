@@ -154,7 +154,7 @@ func (e *Env) cmdServe(ctx context.Context, opts globalOptions, args []string) i
 	srv.KickOutcomes = outcomes
 	if hive != nil {
 		hive.install(ctx, rt, srv, e.Stdout)
-		hive.watchPolicy(ctx, rt, e.Stdout, e.Stderr)
+		hive.watchPolicy(ctx, rt, srv.StreamConditions(), e.Stdout, e.Stderr)
 	}
 
 	ls, err := serve.Listen(cfg)
