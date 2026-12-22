@@ -105,14 +105,19 @@ type Health struct {
 	// that restarted the server sees the uptime reset.
 	StartedAt     time.Time `json:"started_at"`
 	UptimeSeconds float64   `json:"uptime_seconds"`
-	// Tmux is where tmux resolves on PATH, "" when it does not. Every agent
-	// runs inside tmux, so the route answers 503 (with this body) when empty.
+	// Tmux is where the program that hosts agent sessions resolves on PATH,
+	// "" when it does not: tmux, or crux-tmux when the server runs with
+	// CRUX_SESSION_BACKEND=libghostty (the field name is fixed wire
+	// compatibility). Every agent runs inside that program, so the route
+	// answers 503 (with this body) when empty.
 	Tmux string `json:"tmux"`
 	// Error and Code are set only on a non-2xx answer and share their wire
 	// keys with api.Error, so the 503 body also decodes as the Error that
 	// Client surfaces in a *StatusError: a caller polling health (the
-	// supervisor's WaitReady) sees "tmux not found on PATH", not a bare 503:
-	// WaitReady returns that 503 at once instead of polling to its deadline.
+	// supervisor's WaitReady) sees the cause ("tmux not found on PATH", the
+	// crux-tmux equivalent, or an unknown CRUX_SESSION_BACKEND value), not a
+	// bare 503: WaitReady returns that 503 at once instead of polling to its
+	// deadline.
 	Error string `json:"error,omitempty"`
 	Code  string `json:"code,omitempty"`
 }

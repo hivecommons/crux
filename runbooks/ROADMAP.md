@@ -10,14 +10,21 @@ types in `sandbox` (`sandbox/profile.go`) and `gate`. The "Shipped as" column
 of the table below names each one. Their APIs differ from the sketches in
 places, so read the package documentation (`go doc ./effectledger` from a
 checkout, and so on) for the shipped contract. The in-repo example consumer is `examples/effectdemo/`, not
-`examples/plainstore/`. The tree has no `core/` directory and CI has no
-`go list -deps ./core/...` check yet. The rules, admission test and
-sequencing below are the proposal as written.
+`examples/plainstore/`. The genericity checks this document promised now
+exist, adapted to that shipped layout rather than to `core/` (crux#225,
+decision taken by hive: option A of that issue — adopt the checks for the
+root packages): CI's `genericity` job runs
+`.github/scripts/check-neutral-vocabulary.sh` and
+`.github/scripts/check-mechanism-deps.sh`, and the additive-only versioning
+rule is written policy in CONTRIBUTING.md ("The mechanism contract"). The
+enforcement paragraphs below name the as-shipped scope. The rules, admission
+test and sequencing below are otherwise the proposal as written.
 
 This is a planning document, not a runbook. It lives under `runbooks/`
-because that is the only documentation directory this repository maintains;
-`docs/MODULE.md` is generated from Hive and everything else in the tree is
-replaced by the module sync.
+alongside the operational guides. Since the module sync was retired (#192,
+2026-12-14) this repository maintains its own documentation: `docs/` holds
+the module reference (`MODULE.md`), the `crux serve` and lanes contract
+pages, and the research notes. Nothing in the tree is replaced by a sync.
 
 ## Why this roadmap
 
@@ -493,53 +500,74 @@ func AllowAll() Pipeline
 
 ## Genericity rules as enforceable policy
 
-The rules below are not aspirations. Each has a check that fails a pull
-request, so a boundary violation cannot merge quietly.
+The rules below are not aspirations. The vocabulary and dependency rules
+each have a CI check that fails a pull request (the `genericity` job), and
+the versioning rule is written policy in CONTRIBUTING.md that review
+enforces, so a boundary violation cannot merge quietly.
 
 ### Vocabulary rule
 
 Crux's public API contains no Hive vocabulary. The banned tokens are `kick`,
 `clank`, `acmm`, `lane`, `stage`, `spoke` and `hive`, matched
 case-insensitively in exported identifiers, exported struct field names and
-string constants of `core/...`.
+string constants of the mechanism packages.
 
 The module path `github.com/hivecommons/crux` and import paths are excluded;
 the check looks at the API surface, not at the repository name.
 
-Enforcement: a CI check (`scripts/check-neutral-vocabulary.sh`) runs
-`go doc -all` over each `core` package and scans the result. Existing debt in
-the current tree (`hivecap`, `kick.go`, `lanes/`, `AuditAgentKicked` and
-similar) is frozen in a baseline file. The baseline only shrinks: a new
-occurrence fails the check, and a package that moves into `core/` starts with
-an empty allowance.
+Enforcement (as shipped, crux#225): a CI check
+(`.github/scripts/check-neutral-vocabulary.sh`) scans the non-test source
+of `effectledger/`, `audit/`, `gate/`, `sandbox/profile.go` and
+`examples/effectdemo/` — the shipped mechanism surface, since there is no
+`core/` directory. Tokens are matched as substrings, so compounds cannot
+evade the gate (`HiveConfig`, `Kickoff` and `AuditAgentKicked` all fail);
+comment lines and lines naming the module's own import path are the only
+exemptions. The scan covers the whole non-test source, not just exported
+names, which is stricter than the original sketch. The scoped surface is
+clean today, so there is no baseline file: the allowance is zero, and words
+elsewhere in the tree (`hivecap`, `kick.go`, `lanes/`, the rest of
+`sandbox`) stay out of scope until their package is brought under the gate.
 
 ### Dependency rule
 
-`core/...` imports only the Go standard library. It imports no Hive package,
-no forge SDK, no cloud SDK, no Kubernetes client, no message broker client
-and no model provider SDK. Adapters are separate optional packages, for
-example `adapters/github`, `adapters/podman`, `adapters/kubernetes`, and
-they may import whatever their system requires. The core never imports an
-adapter.
+The mechanism packages import only the Go standard library. They import no
+Hive package, no forge SDK, no cloud SDK, no Kubernetes client, no message
+broker client and no model provider SDK. Adapters are separate optional
+packages, for example `adapters/github`, `adapters/podman`,
+`adapters/kubernetes`, and they may import whatever their system requires.
+The mechanisms never import an adapter.
 
-Enforcement: CI runs `go list -deps ./core/...` and fails on any dependency
-outside the standard library. The module already imports NATS, CEL, an
+Enforcement (as shipped, crux#225): CI
+(`.github/scripts/check-mechanism-deps.sh`) runs `go list -deps` over
+`effectledger`, `audit` and `gate` and fails on any dependency outside the
+standard library and this module. The example consumer
+`examples/effectdemo` may additionally import the mechanism packages and
+nothing else of this module. The sandbox mechanism is scoped to
+`profile.go`, whose import block must be standard library only; the rest of
+the `sandbox` package is the host runtime (openshell, grpc, substrate
+adapters) the Profile types ride on, and importing any of it from
+`profile.go` fails the gate. The module already imports NATS, CEL, an
 OpenShell SDK and OpenTelemetry in the runtime, serve and proxy packages;
-the mechanisms get a clean core and do not inherit those dependencies. Hive
-packages are never imported anywhere in this module, and that stays true.
+the mechanisms get a clean scope and do not inherit those dependencies.
+Hive packages are never imported anywhere in this module, and that stays
+true — enforced by the "Module is standalone" step of the build job, which
+greps the whole tree.
 
 ### In-repo non-Hive example consumer
 
 The leak guard is a small consumer that is deliberately not Hive-shaped:
-`examples/plainstore/`, a notes service that writes a note file, records an
-audit entry, runs the write in a sandbox and gates it with a size rule. It
-imports only `core/...` and the standard library and contains none of the
-banned words. CI builds it and runs its tests.
+as shipped it is `examples/effectdemo/` (the sketch named
+`examples/plainstore/`), a service that runs one external write through the
+effect ledger and records it in the audit chain. It imports only the
+mechanism packages and the standard library and contains none of the banned
+words. CI builds it and runs its tests, the vocabulary gate scans it, and
+the dependency gate confines its imports to the standard library plus the
+mechanism packages.
 
-Because the example is not Hive, a core API that leaks a Hive concept makes
-the example awkward or impossible to write. A change that requires editing
-the example to accommodate Hive vocabulary is a boundary violation, not a
-documentation update.
+Because the example is not Hive, a mechanism API that leaks a Hive concept
+makes the example awkward or impossible to write. A change that requires
+editing the example to accommodate Hive vocabulary is a boundary violation,
+not a documentation update.
 
 ### Additive-only versioning
 
@@ -556,6 +584,10 @@ Deprecation window: a deprecated symbol stays for at least two minor
 releases and 90 days, whichever is longer. It carries a `// Deprecated:`
 comment naming its replacement. Removal happens only in a major release, and
 the release notes list every removal.
+
+Enforcement (as shipped, crux#225): this rule is written policy in
+CONTRIBUTING.md ("The mechanism contract"), applied in review; there is no
+automated check.
 
 ## Admission test for future extractions
 
@@ -595,10 +627,50 @@ particular system is run, and they stay in Hive or in another control plane.
   trust tiers, contributor roles, approval rules, ownership files and
   co-maintenance workflow are out of scope, even when they are expressed as
   data.
+- **Tenancy, quotas and multi-user auth.** One runtime has one owner. Crux
+  has no tenants, per-caller identity on the admin socket or token, or
+  per-caller quotas. A single-owner runtime keeps the auth surface small
+  and auditable. Isolating tenants from each other is the job of a control
+  plane such as Hive, which can run one Crux per owner. The one boundary
+  Crux does draw inside a runtime is the `/v1/lanes` project credential:
+  each lane request is authenticated against its project, and neither the
+  unix socket nor the admin token grants lane access. That separates
+  projects that share an owner's runtime. It is not multi-user auth, and it
+  carries no quotas.
 
 Crux may host a caller's policy as a Hook, a Reconciler, a SecretProvider or
 a Launcher. It does not ship those policies as named concepts, and it does
 not grow a configuration surface for them.
+
+## The MITM proxy stays forge-specific
+
+The `proxy` package is runtime-level wiring, not a mechanism. It mediates
+GitHub, Linear and model inference as Hive wires it: `proxy/rules.go` maps
+a GitHub API (method, path-pattern) to the minimum `AgentMode` on the
+GitHub permission ladder, and `linear_rules.go` and
+`tunnel_egress_policy.go` carry their own per-system rule sets. That shape
+is a decision, not an omission, and this section is its record.
+
+The staged split carried "generic tool policy for the MITM proxy (rules
+are GitHub-shaped today)" as remaining work
+([hivecommons/hive#14138](https://github.com/hivecommons/hive/issues/14138)),
+and the spec issue spun out for it
+([hivecommons/hive#14228](https://github.com/hivecommons/hive/issues/14228))
+closed as completed during the October 2026 cutover cleanup with no spec
+posted, so the thread was dropped without a decision. The decision is: the
+proxy stays forge-specific, and a generic operation/principal policy seam
+is not a crux work item. Third-party governance does not plug into the
+proxy's rule engine; it composes the four mechanisms above, per the
+decision on [#224](https://github.com/hivecommons/crux/issues/224) — a
+forge that wants ordered checks in front of its writes implements them as
+`gate.Hook`s, journals them through `effectledger` and records them in
+`audit`.
+
+The bar for revisiting this is the admission test's "Second consumer"
+row: a named consumer with a tracked commitment to adopt proxy mediation
+for a forge that is not GitHub or Linear. Until one exists, the seam stays
+undefined
+([#236](https://github.com/hivecommons/crux/issues/236)).
 
 ## Sequencing
 

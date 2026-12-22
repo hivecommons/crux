@@ -1,15 +1,8 @@
 package logscrub
 
 import (
-	"errors"
-	"io/fs"
-	"os"
-	"regexp"
-	"sort"
 	"strings"
 	"testing"
-
-	"github.com/hivecommons/crux/internal/testutil"
 )
 
 // Fixture values are assembled at runtime so the literal strings never
@@ -241,75 +234,5 @@ func TestScrubStringLeavesOrdinaryHyphenatedWords(t *testing.T) {
 				t.Fatalf("ScrubString default altered prose: got %q", got)
 			}
 		})
-	}
-}
-
-func TestRelayAndGoSecretPatternCategoriesAgree(t *testing.T) {
-	// The relay lives in the hive root module, outside src/crux. When this
-	// package is built standalone (the published hivecommons/crux copy,
-	// #14138) the file is absent and the parity it asserts is hive's to keep,
-	// so skip rather than fail there; inside hive the behavioural flag turns
-	// a missing file back into a failure.
-	const relayPath = "../../../bin/contributor-relay.js"
-	body, err := os.ReadFile(relayPath)
-	if errors.Is(err, fs.ErrNotExist) {
-		testutil.SkipUnlessRequired(t, "relay script "+relayPath+" is not part of the crux module (standalone build)")
-	}
-	if err != nil {
-		t.Fatalf("read relay secret patterns from %s: %v", relayPath, err)
-	}
-
-	blockRE := regexp.MustCompile(`(?s)const RELAY_SECRET_PATTERNS = \[(.*?)\n\];`)
-	block := blockRE.FindSubmatch(body)
-	if block == nil {
-		t.Fatalf("RELAY_SECRET_PATTERNS declaration not found in %s", relayPath)
-	}
-	categoryRE := regexp.MustCompile(`category:\s*'([^']+)'`)
-	relayMatches := categoryRE.FindAllSubmatch(block[1], -1)
-	if len(relayMatches) == 0 {
-		t.Fatalf("RELAY_SECRET_PATTERNS in %s contains no named categories", relayPath)
-	}
-
-	goSet := make(map[string]bool, len(secretPatterns))
-	var problems []string
-	for _, pattern := range secretPatterns {
-		if goSet[pattern.category] {
-			problems = append(problems, "duplicate pkg/logscrub category "+pattern.category)
-		}
-		goSet[pattern.category] = true
-	}
-	relaySet := make(map[string]bool, len(relayMatches))
-	for _, match := range relayMatches {
-		category := string(match[1])
-		if relaySet[category] {
-			problems = append(problems, "duplicate relay category "+category)
-		}
-		relaySet[category] = true
-	}
-
-	logscrubRelayParityExempt := map[string]bool{
-		"slack-webhook-url":   true,
-		"discord-webhook-url": true,
-		"slack-token":         true,
-		"slack-app-token":     true,
-	}
-
-	for category := range goSet {
-		if logscrubRelayParityExempt[category] {
-			continue
-		}
-		if !relaySet[category] {
-			problems = append(problems, "pkg/logscrub has category "+category+" but the relay does not")
-		}
-	}
-	for category := range relaySet {
-		if !goSet[category] {
-			problems = append(problems, "relay has category "+category+" but pkg/logscrub does not")
-		}
-	}
-
-	if len(problems) > 0 {
-		sort.Strings(problems)
-		t.Fatalf("relay and Go secret-pattern categories have drifted:\n  %s", strings.Join(problems, "\n  "))
 	}
 }

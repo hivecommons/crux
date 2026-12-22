@@ -1,8 +1,6 @@
 package agent
 
 import (
-	"errors"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/hivecommons/crux/config"
-	"github.com/hivecommons/crux/internal/testutil"
 )
 
 // rfCoverageRow returns backend's row of the coverage table.
@@ -101,16 +98,14 @@ func TestRepeatFailureCoverageRowsAreHonest(t *testing.T) {
 
 // TestRepeatFailureCoverageDocsMatchCode is C13/C-AC11: the repeated-failure
 // table in docs/backend-support-tiers.md is exactly the rendered code table,
-// so a row changed only in the docs fails here.
+// so a row changed only in the docs fails here. The doc is part of the module
+// (moved home from the hive tree, #271), so a missing file is a failure, not
+// a skip — the version of this test that read the hive-tree copy skipped on
+// every standalone checkout and guarded nothing (#232).
 func TestRepeatFailureCoverageDocsMatchCode(t *testing.T) {
-	raw, err := os.ReadFile("../../docs/backend-support-tiers.md")
-	if errors.Is(err, fs.ErrNotExist) {
-		// src/docs belongs to the hive tree; absent when the crux module is
-		// built standalone (hivecommons/crux). The parity is hive's to keep.
-		testutil.SkipUnlessRequired(t, "src/docs/backend-support-tiers.md is not part of the crux module (standalone build)")
-	}
+	raw, err := os.ReadFile(filepath.Join("..", "docs", "backend-support-tiers.md"))
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("docs/backend-support-tiers.md is part of this module and must exist: %v", err)
 	}
 	doc := string(raw)
 	const heading = "## Repeated-failure check"
@@ -130,7 +125,7 @@ func TestRepeatFailureCoverageDocsMatchCode(t *testing.T) {
 	}
 	want := RepeatFailureCoverageMarkdownRows()
 	if !slices.Equal(got, want) {
-		t.Errorf("docs repeated-failure table differs from the code table (crux/agent/repeat_failure_coverage.go).\nwant rows:\n%s\n\ngot rows:\n%s",
+		t.Errorf("docs repeated-failure table differs from the code table (agent/repeat_failure_coverage.go).\nwant rows:\n%s\n\ngot rows:\n%s",
 			strings.Join(want, "\n"), strings.Join(got, "\n"))
 	}
 }

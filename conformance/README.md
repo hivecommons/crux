@@ -3,7 +3,7 @@
 Phase 2 of the rossoctl backends RFC ([#24095](https://github.com/hivecommons/hive/issues/24095),
 issue [#24097](https://github.com/hivecommons/hive/issues/24097)). It turns the
 [Crux platform contract](https://github.com/hivecommons/crux/blob/main/docs/platform-primitives.md)
-(version 1.0, R1 to R52) into a check any `crux.Runtime` backend can run. The result is a table:
+(version 1.1, R1 to R52) into a check any `crux.Runtime` backend can run. The result is a table:
 requirement ID, `pass`, `gap` or `n/a`, and the evidence.
 
 ## How a verdict is reached
@@ -37,3 +37,8 @@ baseline fails when the cited code moves.
 
 Not yet covered: declarations and probes for the non-priority requirements (they report as gaps of the
 suite), and probes that need a live agent (clear on every run, exclusive delivery under a real kick).
+
+Gate status: as tooled today only Crux can earn a conforming verdict from this suite, and candidate
+evaluation is suspended until a named second platform commits — see "Gate status" in section 3 of the
+[platform contract](https://github.com/hivecommons/crux/blob/main/docs/platform-primitives.md)
+([#257](https://github.com/hivecommons/crux/issues/257)).

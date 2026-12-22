@@ -1,0 +1,39 @@
+name: nightly
+
+# crux#233: every PR lane runs the suite with -short, so two -short-gated
+# guards never ran anywhere — the panesignal full-size differential oracle
+# (capped at 128 lines under -short; ~166s under -race at the real
+# 500-line capacity) and TestRepeatFailureBashEnv_Overhead (the C-AC15
+# bash-env overhead budget). This lane runs ./agent/... unshortened on a
+# nightly cadence so those checks stay checked without stretching PR wall
+# clocks; the PR-time lanes stay as they are. ./sandbox's -short skip is a
+# deliberate local-only decision (it needs a configured rootless podman
+# host) and stays out. HIVE_TEST_REQUIRE_BEHAVIOURAL is deliberately NOT
+# set: under it SkipUnlessRequired turns the standalone-module skips
+# (deploy/ and src/ files that exist only in the hive root module) into
+# failures, which would keep this lane permanently red.
+
+on:
+  schedule:
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unshortened-agent:
+    name: go test ./agent/... (unshortened, -race)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Install tmux
+        run: sudo apt-get update -q && sudo apt-get install -y -q tmux
+      - name: go test -race ./agent/... (no -short)
+        run: go test -race -count=1 -timeout 50m ./agent/...
