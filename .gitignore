@@ -7,3 +7,7 @@
 .hive-agent-stubs-*/
 /bin/
 /.smoke/
+# Embedded-NATS store dirs the lanes and serve tests create and clean up;
+# an interrupted run can leave one behind.
+lanes/.lane-fixture-*/
+serve/.lane-fixture-*/

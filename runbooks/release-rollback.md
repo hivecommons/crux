@@ -17,9 +17,9 @@ test and then goreleaser. One tag produces:
 - Nothing in Homebrew by itself: `Formula/crux.rb` in
   `hivecommons/homebrew-hive` is bumped by a separate PR there.
 
-The Go code here is a synced copy of `hivecommons/hive` `src/crux`, so the
-code fix is a PR in `hivecommons/hive`; only the release scaffolding is
-changed here.
+This repository is the source of truth for the Go code (the `hivecommons/hive`
+`src/crux` mirror was retired), so both the code fix and the release
+scaffolding change here.
 
 ## 1. Confirm the release is the cause
 
@@ -73,14 +73,14 @@ Do these in order; each is independent and reversible.
 
 Release tags are never moved or deleted: the Go module proxy and checksum
 database cache them permanently, and a rewritten tag breaks everyone who
-already fetched it. Retract instead, by landing in `hivecommons/hive`
-`src/crux/go.mod`:
+already fetched it. Retract instead, by landing in this repository's
+`go.mod`:
 
 ```
 retract vX.Y.Z // crashes on start; use vPREVIOUS
 ```
 
-and publishing a new patch release (`crux/vX.Y.Z+1` tag in hive). Users on
+and publishing a new patch release (push the `vX.Y.Z+1` tag here). Users on
 `@latest` then skip the retracted version.
 
 ## 4. Ship the fix forward

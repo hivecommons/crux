@@ -70,7 +70,9 @@ func (r *RingBuffer) Total() uint64 {
 }
 
 // Since returns the lines written at positions seq and later, and the
-// position to pass next time. Lines already overwritten are skipped.
+// position to pass next time. Lines already overwritten are skipped: the
+// caller detects that as next-seq exceeding the lines returned (see
+// internal/streamtail.SeqGap).
 func (r *RingBuffer) Since(seq uint64) ([]string, uint64) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()

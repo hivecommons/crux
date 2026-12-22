@@ -759,7 +759,7 @@ func TestFollowLogsStreamsNewLines(t *testing.T) {
 	s := startServer(t, "", false)
 	s.rt.add("fixer", "f1", crux.StateRunning)
 	// Successive buffer windows: the initial tail, then overlap, then an
-	// unchanged window (no record), then a reset.
+	// unchanged window (no record), then a reset (marked as a gap).
 	s.rt.buffer["fixer"] = [][]string{{"a", "b"}, {"b", "c"}, {"b", "c"}, {"z"}}
 
 	req, _ := http.NewRequest(http.MethodGet, "http://crux"+api.LogsPath("fixer")+"?follow=true", nil)
@@ -774,7 +774,7 @@ func TestFollowLogsStreamsNewLines(t *testing.T) {
 	want := []string{
 		api.EventLog + `|{"agent":"fixer","lines":["a","b"]}`,
 		api.EventLog + `|{"agent":"fixer","lines":["c"]}`,
-		api.EventLog + `|{"agent":"fixer","lines":["z"]}`,
+		api.EventLog + `|{"agent":"fixer","lines":["z"],"gap":{"cause":"window_overlap_lost"}}`,
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("follow records:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
