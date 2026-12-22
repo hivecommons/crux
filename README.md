@@ -18,7 +18,12 @@ try to do things they were never asked to do. Crux handles that part:
   session alive in the background, so the agent keeps running after you
   close your window.
 - It supports many agent CLIs behind one interface: Claude, Copilot,
-  Gemini, Google Antigravity (`agy`), Goose, Codex, Aider, Bob and Cline.
+  Gemini, Google Antigravity (`agy`), Goose, Codex, Aider, Bob, Cline,
+  `pi`, `opencode`, `kilo`, `muse`, `omp`, `openhands`, `omnigent`,
+  `qwen`, `crush`, `droid`, `codewhale`, `kiro`, `grok`, `hermes` and
+  `openclaw`. The canonical list is `config.CLIBackends` in
+  `config/agent_runtime.go`; when this sentence and that list disagree,
+  the list is right.
 - It sends work to a running agent. Crux calls this a "kick". A small
   reminder to a stuck agent is a "nudge".
 - It notices when an agent stalls or crashes over and over, and restarts
@@ -473,11 +478,15 @@ a refusal.
 
 ### Packages shipped with it
 
-- `agent`: the manager. tmux sessions, launch, restarts, kicks. It knows
-  eleven engines by name in `agent/manager_launch.go`: claude, copilot,
-  gemini, agy, pi, goose, bob, codex, omp, opencode and cline.
-  `config.CLIBackends` lists sixteen; the other five (aider, kilo, muse,
-  openhands, omnigent) launch as a bare binary.
+- `agent`: the manager. tmux sessions, launch, restarts, kicks. The
+  launch dispatch in `agent/backend_launch_cmd.go` builds a
+  backend-specific command for the engines it knows by name (claude,
+  copilot, gemini, agy, pi, goose, bob, codex, omp, opencode, cline);
+  the remaining `config.CLIBackends` entries (aider, kilo, muse,
+  openhands, omnigent, qwen, crush, droid, codewhale, kiro, grok,
+  hermes, openclaw) launch as a bare binary. `CLIBackends` in
+  `config/agent_runtime.go` is the canonical backend list — treat it,
+  not this sentence, as the source of truth.
 - `proxy`: the GitHub and inference proxy. Policy enforcement at the tool
   boundary: every agent write to GitHub and every model call goes through
   it, with budgets and deny rules.
