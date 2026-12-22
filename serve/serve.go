@@ -403,6 +403,20 @@ func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	} else {
 		h.Tmux = path
 	}
+	if s.Lanes != nil {
+		connected := s.Lanes.Connected()
+		h.Lanes = &api.LaneHealth{Connected: connected}
+		if !connected {
+			// Same contract as the tmux check: every lane route is a 503
+			// "lane broker unavailable" while the broker is disconnected,
+			// so health must not answer 200 for half the API surface.
+			status = http.StatusServiceUnavailable
+			if h.Code == "" {
+				h.Error = "lane broker unavailable"
+				h.Code = api.CodeUnavailable
+			}
+		}
+	}
 	s.writeJSON(w, status, h)
 }
 
