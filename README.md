@@ -23,7 +23,10 @@ try to do things they were never asked to do. Crux handles that part:
   `qwen`, `crush`, `droid`, `codewhale`, `kiro`, `grok`, `hermes` and
   `openclaw`. The canonical list is `config.CLIBackends` in
   `config/agent_runtime.go`; when this sentence and that list disagree,
-  the list is right.
+  the list is right. What each backend gets — dedicated launch
+  integration, bare-binary passthrough or model-gateway routing, and
+  whether the repeated-failure check covers it — is recorded in
+  [`docs/backend-support-tiers.md`](docs/backend-support-tiers.md).
 - It sends work to a running agent. Crux calls this a "kick". A small
   reminder to a stuck agent is a "nudge".
 - It notices when an agent stalls or crashes over and over, and restarts
