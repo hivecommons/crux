@@ -215,6 +215,14 @@ the audit chain and verifies the chain. From a checkout:
 go run ./examples/effectdemo
 ```
 
+The packages carry a stability promise ahead of their version number: CI
+diffs their exported surface against the last tagged release, nothing
+ships a removal or an in-place change outside a major-version decision,
+and every change is recorded in the
+[API changelog](runbooks/API-CHANGELOG.md). The roadmap's
+[stability bar](runbooks/ROADMAP.md) defines what has to be true before
+they are called 1.0.
+
 Standalone crux being supervision plus these packages is a scope decision,
 not an unfinished wire-up. The roadmap's
 [admission test](runbooks/ROADMAP.md) lets a mechanism grow a runtime-level

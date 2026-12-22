@@ -23,7 +23,8 @@ here. (Until 2026-12-14 this repository was a published copy of Hive's
    `.github/go-file-size-ratchet.txt` (split a file rather than raising its
    entry), the mechanism genericity gates in
    `.github/scripts/check-neutral-vocabulary.sh` and
-   `.github/scripts/check-mechanism-deps.sh` (see "The mechanism contract"
+   `.github/scripts/check-mechanism-deps.sh`, the mechanism API ratchet in
+   `.github/scripts/check-mechanism-api.sh` (see "The mechanism contract"
    below) and a `crux serve` smoke.
 
 The module stays standalone: it must never import
@@ -56,10 +57,25 @@ is added to an existing exported interface — ship new capabilities as a
 separate optional interface callers type-assert. A deprecated symbol keeps
 its `// Deprecated:` comment (naming its replacement) for at least two
 minor releases and 90 days, whichever is longer, and is removed only in a
-major release with every removal listed in the release notes. This part of
-the contract is enforced in review, not by CI.
+major release with every removal listed in the release notes.
+
+The compatibility half of this contract is CI-enforced (crux#251):
+`.github/scripts/check-mechanism-api.sh` renders the exported surface of
+`effectledger`, `audit`, `gate` and `sandbox/profile.go` with `go doc`,
+compares it with the last tagged release, and fails the pull request when
+a released line is removed or changed, or when an addition is not recorded
+under "Unreleased" in `runbooks/API-CHANGELOG.md`. A breaking change
+before a major release additionally needs a maintainer decision on an
+issue. What v1.0 requires of these packages is defined in
+`runbooks/ROADMAP.md` ("The stability bar"). The deprecation window
+remains review-enforced.
 
 ## Releases
+
+Before tagging, rename the "Unreleased" section of
+`runbooks/API-CHANGELOG.md` to the coming tag and start a fresh, empty
+"Unreleased" section; the release notes embed that file, so the mechanism
+API record ships with the release.
 
 Push a signed `vX.Y.Z` tag on `main`. `release.yml` builds the archives,
 the cosign-signed checksums and the `ghcr.io/hivecommons/crux` image. Then

@@ -16,7 +16,8 @@ decision taken by hive: option A of that issue — adopt the checks for the
 root packages): CI's `genericity` job runs
 `.github/scripts/check-neutral-vocabulary.sh` and
 `.github/scripts/check-mechanism-deps.sh`, and the additive-only versioning
-rule is written policy in CONTRIBUTING.md ("The mechanism contract"). The
+rule is written policy in CONTRIBUTING.md ("The mechanism contract") — and,
+since crux#251, CI-enforced as well (see "The stability bar" below). The
 enforcement paragraphs below name the as-shipped scope. The rules, admission
 test and sequencing below are otherwise the proposal as written.
 
@@ -584,9 +585,83 @@ releases and 90 days, whichever is longer. It carries a `// Deprecated:`
 comment naming its replacement. Removal happens only in a major release, and
 the release notes list every removal.
 
-Enforcement (as shipped, crux#225): this rule is written policy in
-CONTRIBUTING.md ("The mechanism contract"), applied in review; there is no
-automated check.
+Enforcement (as shipped, crux#225; extended by crux#251): this rule is
+written policy in CONTRIBUTING.md ("The mechanism contract") and, since
+crux#251, a CI check: `.github/scripts/check-mechanism-api.sh` renders the
+exported surface of the four mechanisms with `go doc`, compares it with the
+last tagged release, and fails a pull request that removes or changes a
+released line, or adds an unrecorded one. The deprecation window (how long
+a `// Deprecated:` symbol must survive) stays review-enforced.
+
+## The stability bar: the v0 promise and v1.0
+
+The four mechanisms are marketed as the supported third-party governance
+API ([#224](https://github.com/hivecommons/crux/issues/224) recorded the
+decision, PR #229 delivered the README pointer), which at v0.x
+is a promise semver does not carry: a v0 module may break its consumers in
+any release. Until a major version is justified, this bar stands in for it
+(crux#251).
+
+### The v0 stability promise (in force now)
+
+Within the v0 line, the mechanism packages are held to the additive-only
+contract above exactly as a 1.x line would be:
+
+- No released exported symbol of `effectledger`, `audit`, `gate` or the
+  `Profile` types in `sandbox/profile.go` is removed or changed in place,
+  and no method is added to an existing exported interface, outside a
+  major-version decision.
+- The promise is enforced by CI, not by review alone: the `mechanism-api`
+  job (`.github/scripts/check-mechanism-api.sh`) renders the exported
+  surface of the four mechanisms with `go doc`, compares it with the last
+  tagged release, and fails a pull request that loses or changes a
+  released line or adds an unrecorded one.
+  `runbooks/API-CHANGELOG.md` is the record: every addition and every
+  removal has an entry there, and every release's notes embed it.
+- A breaking change before v1.0 is a maintainer decision, recorded on an
+  issue, with every lost line listed in the changelog entry that ships it.
+  The gate makes such a change impossible to miss, not impossible to make.
+
+What v0 still honestly means: new mechanism packages may appear, and the
+module as a whole (the runtime, the CLI, `crux serve`) follows ordinary
+v0 semver and may break freely. The stability promise covers only the
+four mechanism surfaces.
+
+### The v1.0 bar
+
+v1.0 is tagged for the mechanism packages when all of the following hold.
+Until they do, the v0 promise above is the contract, and v1.0 is not owed
+to a date:
+
+1. **Second consumer.** The admission test's strictest row: a named
+   consumer other than Hive and `examples/effectdemo` — a project, not a
+   sketch — with a tracked commitment to adopt the mechanisms, recorded
+   as an issue in this repository.
+2. **A clean soak.** Two consecutive minor releases and 90 days,
+   whichever is longer, in which the changelog records no breaking change
+   to the mechanism surface — the same window a deprecation must outlive.
+3. **Gates green throughout.** The genericity gates (vocabulary and
+   dependencies), the API ratchet and the per-package coverage floors
+   pass on every release in the soak, with no mechanism-package exception
+   open.
+4. **The record sustained.** Every minor release since the changelog
+   started (v0.5.0) lists its mechanism API additions, and that practice
+   has held for the whole soak.
+
+The bar is evaluated at every minor release, and the outcome recorded in
+that release's changelog section. The working target for the first
+evaluation is v0.8.0, three minors of runway from v0.5.0, and earlier if a
+second consumer commits first. If a release arrives without the criteria
+met, the v0 promise stays and the evaluation moves to the next minor.
+
+### What v1.0 changes
+
+Only the version number's meaning. The additive-only rule, the deprecation
+window and the CI enforcement stay as they are; the difference is that
+semver then carries what the v0 promise already enforces, and a consumer
+can depend on the mechanism packages without reading this roadmap first.
+Removals still happen only in a major release, still listed in the release
+notes.
 
 ## Admission test for future extractions
 

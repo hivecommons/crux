@@ -408,6 +408,30 @@ jobs:
       - name: Mechanism dependency neutrality
         run: bash .github/scripts/check-mechanism-deps.sh
 
+  mechanism-api:
+    # crux#251: the additive-only versioning promise for the four
+    # mechanism packages, enforced. Renders the exported surface of
+    # effectledger, audit, gate and sandbox/profile.go with go doc,
+    # compares it with the last tagged release, and fails when a released
+    # line is lost or a new one is unrecorded in
+    # runbooks/API-CHANGELOG.md. fetch-depth: 0 so the tag is reachable;
+    # self-test first, as with the other gates.
+    name: mechanism API ratchet
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: API ratchet self-test
+        run: bash .github/scripts/test-check-mechanism-api.sh
+      - name: Check the mechanism API against the last release
+        run: bash .github/scripts/check-mechanism-api.sh
+
   smoke:
     name: smoke crux serve (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
