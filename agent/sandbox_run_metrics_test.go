@@ -76,7 +76,7 @@ func TestSandboxRunPublish(t *testing.T) {
 		{"nothing to publish", SandboxKickResult{}, nil, ""},
 		{"pr opened", SandboxKickResult{PR: &crux.PRResult{Number: 42}}, nil, sandboxPublishPushed},
 		{"branch pushed without a pr", SandboxKickResult{Broker: &pushbroker.Result{Pushed: true}}, nil, sandboxPublishPushed},
-		{"pr withheld", SandboxKickResult{PRWithheld: "agent reported failure"}, errors.New("sandbox run reported failure"), sandboxPublishWithheld},
+		{"pr withheld", SandboxKickResult{PRWithheld: "agent reported failure"}, errors.New("sandbox run reported failure"), sandboxPublishWithheldLabel},
 		{"target pr refused", refused, fmt.Errorf("%w: pr 7 is closed", ErrSandboxTargetPRRefused), sandboxPublishRefused},
 	}
 	for _, tc := range cases {
@@ -143,19 +143,24 @@ func TestSandboxRunMetricsRecordBoundedAttributes(t *testing.T) {
 		errors.New("sandbox kick timed out"), false)
 	sm.record(SandboxKickResult{}, context.Canceled, true)
 
+	// Set.Equivalent has a pointer receiver, so the sets need named locals
+	// before the map literal can key off their equivalents.
+	pushed := attribute.NewSet(
+		attrKickOutcome.String(sandboxRunSucceeded),
+		attrSandboxPublish.String(sandboxPublishPushed),
+	)
+	withheld := attribute.NewSet(
+		attrKickOutcome.String(sandboxRunTimedOut),
+		attrSandboxTimeoutPhase.String("scheduling"),
+		attrSandboxPublish.String(sandboxPublishWithheldLabel),
+	)
+	cancelled := attribute.NewSet(
+		attrKickOutcome.String(sandboxRunCancelled),
+	)
 	want := map[attribute.Distinct]int64{
-		attribute.NewSet(
-			attrKickOutcome.String(sandboxRunSucceeded),
-			attrSandboxPublish.String(sandboxPublishPushed),
-		).Equivalent(): 1,
-		attribute.NewSet(
-			attrKickOutcome.String(sandboxRunTimedOut),
-			attrSandboxTimeoutPhase.String("scheduling"),
-			attrSandboxPublish.String(sandboxPublishWithheld),
-		).Equivalent(): 1,
-		attribute.NewSet(
-			attrKickOutcome.String(sandboxRunCancelled),
-		).Equivalent(): 1,
+		pushed.Equivalent():    1,
+		withheld.Equivalent():  1,
+		cancelled.Equivalent(): 1,
 	}
 	got := collectSandboxRunOutcomes(t, reader)
 	if len(got) != len(want) {
@@ -189,7 +194,8 @@ func TestSandboxRunOutcomeMetricRecordedOnFailure(t *testing.T) {
 		return status, status != nil && status.State == StateFailed
 	}, "sandbox run did not fail")
 
-	want := attribute.NewSet(attrKickOutcome.String(sandboxRunFailed)).Equivalent()
+	wantSet := attribute.NewSet(attrKickOutcome.String(sandboxRunFailed))
+	want := wantSet.Equivalent()
 	got := collectSandboxRunOutcomes(t, reader)
 	if got[want] != 1 {
 		t.Errorf("failed run count = %d (points %v), want 1 at %v", got[want], got, want)
@@ -210,7 +216,8 @@ func TestSandboxRunOutcomeMetricRecordedOnSuccess(t *testing.T) {
 	}
 	waitIdle(t, m, "deps")
 
-	want := attribute.NewSet(attrKickOutcome.String(sandboxRunSucceeded)).Equivalent()
+	wantSet := attribute.NewSet(attrKickOutcome.String(sandboxRunSucceeded))
+	want := wantSet.Equivalent()
 	got := collectSandboxRunOutcomes(t, reader)
 	if got[want] != 1 {
 		t.Errorf("succeeded run count = %d (points %v), want 1 at %v", got[want], got, want)

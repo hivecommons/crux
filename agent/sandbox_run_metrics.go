@@ -34,9 +34,12 @@ const (
 	sandboxRunFailed    = "failed"
 	sandboxRunCancelled = "cancelled"
 
-	sandboxPublishPushed   = "pushed"
-	sandboxPublishWithheld = "pr_withheld"
-	sandboxPublishRefused  = "pr_refused"
+	// sandboxPublishWithheldLabel is suffixed Label because the package
+	// already has a sandboxPublishWithheld func (the human-readable reason
+	// a run's commits were withheld) in sandbox_executor_publish.go.
+	sandboxPublishPushed        = "pushed"
+	sandboxPublishWithheldLabel = "pr_withheld"
+	sandboxPublishRefused       = "pr_refused"
 
 	// sandboxTimeoutPhaseOther collapses any TimeoutPhase the label projection
 	// below does not know, so the timeout_phase attribute stays a bounded enum
@@ -119,7 +122,7 @@ func sandboxRunPublish(res SandboxKickResult, err error) string {
 	case errors.Is(err, ErrSandboxTargetPRRefused):
 		return sandboxPublishRefused
 	case res.PRWithheld != "":
-		return sandboxPublishWithheld
+		return sandboxPublishWithheldLabel
 	case res.PR != nil && res.PR.Number > 0, res.Broker != nil && res.Broker.Pushed:
 		return sandboxPublishPushed
 	default:
