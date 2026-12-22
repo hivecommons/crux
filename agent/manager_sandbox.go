@@ -555,6 +555,11 @@ func (m *Manager) runSandboxKick(ctx context.Context, agent *AgentProcess, gen i
 			persist = persistSandboxRun
 		}
 	}
+	// The outcome counter (#259): one count per completed run, on every
+	// outcome including the operator cancel that skips the run record, so
+	// fleet-wide failure, timeout and publish-withheld rates exist as
+	// telemetry. The kick counters measure SendKick delivery only.
+	recordSandboxRunOutcome(res, err, err != nil && agent.sandboxResumeAfterCancel)
 	if err != nil {
 		if agent.sandboxResumeAfterCancel {
 			agent.sandboxResumeAfterCancel = false
@@ -576,6 +581,15 @@ func (m *Manager) runSandboxKick(ctx context.Context, agent *AgentProcess, gen i
 			agent.State = StateFailed
 		}
 		agent.LastError = err.Error()
+		// One error line per failed run (#259): in standalone `crux serve`
+		// the failure otherwise lives only in runs.jsonl and the live SSE
+		// fan-out, neither of which a fleet dashboard or log-based alert
+		// reads. Bounded fields only; the run record carries the detail.
+		m.logger.Error("sandbox run failed",
+			"name", name,
+			"repo", spec.Org+"/"+spec.Repo,
+			"error", err.Error(),
+			"timed_out", res.TimedOut)
 		if agent.OutputBuffer != nil {
 			agent.OutputBuffer.Write("sandbox kick failed: " + err.Error())
 		}
