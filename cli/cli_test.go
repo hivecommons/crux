@@ -620,7 +620,9 @@ func TestStop(t *testing.T) {
 
 func TestNewManagerRuntimeBuildsAManager(t *testing.T) {
 	t.Setenv(envWorkDir, t.TempDir())
-	rt := newManagerRuntime(map[string]config.AgentConfig{"scout": {Backend: "claude", ID: "scout"}}, crux.ProjectContext{})
+	e := &Env{}
+	e.defaults()
+	rt := e.newManagerRuntime(map[string]config.AgentConfig{"scout": {Backend: "claude", ID: "scout"}}, crux.ProjectContext{})
 	if rt == nil {
 		t.Fatal("nil runtime")
 	}
