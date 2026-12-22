@@ -2,8 +2,8 @@ name: CI
 
 # Crux is developed here (hivecommons/hive#23890). This CI is the gate for
 # the module: it builds, vets, tests and serves on its own, with per-package
-# coverage floors, govulncheck, gosec, golangci-lint and action-pin
-# resolution.
+# coverage floors, govulncheck, gosec, golangci-lint, action-pin resolution
+# and shellcheck over the bash gate scripts.
 
 on:
   push:
@@ -407,6 +407,44 @@ jobs:
         run: bash .github/scripts/check-neutral-vocabulary.sh
       - name: Mechanism dependency neutrality
         run: bash .github/scripts/check-mechanism-deps.sh
+
+  shellcheck:
+    # crux#267: the enforcement layer this CI depends on is hand-written
+    # bash (coverage floors, action pins, file-size ratchet, genericity
+    # gates and their self-tests, plus scripts/smoke.sh), and nothing
+    # linted it — a future edit introducing word-splitting, an unquoted
+    # expansion or a masked return code could change what a gate checks
+    # (or make it vacuously pass) while every lane stayed green. The
+    # scripts already pass -S warning, so this lane lands with no fix-up
+    # work. shellcheck is pinned by version from the release tarball
+    # with a SHA256 check, like the zig/libghostty-vt installs above.
+    name: shellcheck (gate scripts)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SHELLCHECK_VERSION: "0.9.0"
+      SHELLCHECK_SHA256: 700324c6dd0ebea0117591c6cc9d7350d9c7c5c287acbad7630fa17b1d4d9e2f
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install shellcheck
+        # Not via apt (unpinned) and not via a marketplace action (the
+        # repo pins non-action tools itself): the release tarball's
+        # SHA256 is checked before extraction, matching the libghostty
+        # job's convention.
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          curl -sSLO "https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.xz"
+          echo "${SHELLCHECK_SHA256}  shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.xz" | sha256sum -c -
+          tar -xJf "shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.xz"
+          echo "${RUNNER_TEMP}/shellcheck-v${SHELLCHECK_VERSION}" >> "${GITHUB_PATH}"
+      - name: Lint the gate scripts
+        run: |
+          set -euo pipefail
+          shellcheck --version
+          shellcheck -S warning .github/scripts/*.sh scripts/smoke.sh
 
   smoke:
     name: smoke crux serve (${{ matrix.os }})
