@@ -378,8 +378,10 @@ func TestOpenRunsReconcilesAndLoadsTheBackend(t *testing.T) {
 	if run, err := svc.Get(stale.ID); err != nil || run.Status != api.RunUnfinished {
 		t.Fatalf("stale record = %+v, %v", run, err)
 	}
-	if !strings.Contains(h.stderr.String(), stale.ID+" was in flight") {
-		t.Fatalf("reconcile not reported: %s", h.stderr)
+	// The service's Warn logger now reports the reconcile, one line per
+	// orphaned run, naming the run and the reason it was marked unfinished.
+	if out := h.stderr.String(); !strings.Contains(out, "run was in flight at the last shutdown") || !strings.Contains(out, "run="+stale.ID) {
+		t.Fatalf("reconcile not reported: %s", out)
 	}
 
 	cfgPath := writeFile(t, filepath.Join(t.TempDir(), "runs.json"), `{"image":"img","workspace_roots":["/srv"]}`)

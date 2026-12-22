@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -159,6 +160,9 @@ type Service struct {
 	// done through it, AppendSignal everything else. Nil keeps no signals;
 	// ReadSignals still reads what an earlier process wrote.
 	Signals *signals.Book
+	// Logger receives the run lifecycle's Warn lines — a run that failed,
+	// timed out or was left unfinished by a restart; nil discards.
+	Logger *slog.Logger
 
 	mu     sync.Mutex
 	active map[string]*active
@@ -194,6 +198,7 @@ func (s *Service) Reconcile() ([]runstate.Record, error) {
 			_, _ = s.CmdLog(s.Store.Path(rec.ID))
 		}
 		s.signalDone(rec.ID, api.SignalDoneData{Status: rec.Status}, rec.Reason)
+		s.reconciled(rec)
 	}
 	return recs, err
 }
@@ -562,7 +567,7 @@ func (s *Service) execute(ctx context.Context, id string, p plan, a *active) {
 		close(a.done)
 	}()
 	finish := func(status, reason string, fill func(*detail)) {
-		_, _ = s.Store.Update(id, func(rec *runstate.Record) error {
+		rec, uerr := s.Store.Update(id, func(rec *runstate.Record) error {
 			var d detail
 			_ = json.Unmarshal(rec.Detail, &d)
 			if fill != nil {
@@ -582,6 +587,7 @@ func (s *Service) execute(ctx context.Context, id string, p plan, a *active) {
 			fill(&out)
 		}
 		s.signalDone(id, api.SignalDoneData{Status: status, ExitCode: out.ExitCode, TimedOut: out.TimedOut}, reason)
+		s.finished(rec, uerr, id, status, reason)
 	}
 	workspace := p.workspace
 	if p.worktree != nil {

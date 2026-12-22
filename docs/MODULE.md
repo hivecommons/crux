@@ -124,11 +124,13 @@ crux logs -f scout                       # follows over SSE
 
 ## Telemetry
 
-The runtime records OpenTelemetry spans (`agent.send_kick`, …) and two kick
-metrics through the OTel API. The `crux` binary exports them over OTLP/HTTP
-only when the standard `OTEL_EXPORTER_OTLP_ENDPOINT` (or a per-signal
-`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` / `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`)
-is set; with none set nothing is installed and nothing is sent. There is no
+The runtime records OpenTelemetry spans (`agent.send_kick`, …), the kick
+metrics and the contained-run lifecycle metrics (`crux.runs.outcomes`,
+`crux.runs.duration`) through the OTel API. The `crux` binary exports them
+over OTLP/HTTP only when the standard `OTEL_EXPORTER_OTLP_ENDPOINT` (or a
+per-signal `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` /
+`OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`) is set; with none set nothing is
+installed and nothing is sent. There is no
 `/metrics` endpoint: point crux at an OpenTelemetry Collector and export from
 there. Variables and instruments are listed in
 [`crux-cli.md`](https://github.com/hivecommons/hive/blob/2606c0892a7750ca6f424859abee0cb44ffd184b/src/docs/crux-cli.md#telemetry).
