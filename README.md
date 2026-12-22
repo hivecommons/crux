@@ -28,9 +28,8 @@ try to do things they were never asked to do. Crux handles that part:
   it can log the request or refuse it. Crux also has tool approval (an
   allow list of what an agent may call) and an opt-in sandbox (a separate
   container, Kubernetes Job or isolated runtime for each piece of work).
-  These parts are
-  wired up by Hive today; a plain `crux run` on your laptop does not turn
-  them on for you.
+  These parts are wired up by Hive today; a plain `crux run` on your
+  laptop does not turn them on for you.
 
 Hive has run this engine in the open on real repositories. In one five-day
 window in October 2026 it made 4,349 agent writes to GitHub, all through
@@ -236,11 +235,12 @@ What is not there yet:
   rootless Podman container (the default), a Kubernetes Job, and the
   stronger OpenShell and Agent Substrate runtimes from
   [ADR-0026](https://github.com/hivecommons/hive/blob/v6/src/docs/adr/0026-sandbox-runtime-selection.md).
-  That evaluation is done: OpenShell and Substrate enforce egress but
-  measured slower than the Job runtime (cold 1.67×, warm 2.4×), so they
-  stay opt-in and Podman and the Job remain the recommended runtimes for
-  isolation. Pick a stronger runtime only when your egress-enforcement
-  needs justify the latency cost.
+  OpenShell and Substrate enforce egress, but ADR-0026 measured
+  OpenShell slower than the Job runtime (cold 1.67×, warm 2.4×);
+  Substrate's latency is not yet measured. They stay opt-in, and Podman
+  and the Job remain the recommended runtimes for isolation. Pick a
+  stronger runtime only when your egress-enforcement needs justify the
+  latency cost.
 - No tenancy, quotas or multi-user auth. One runtime, one owner.
 - Standalone `crux run` does not set up the proxy, tool approval or
   sandbox for you.
