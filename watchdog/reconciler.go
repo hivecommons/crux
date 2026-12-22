@@ -770,6 +770,14 @@ func (r *Reconciler) restartDetached(name string, timeout time.Duration) {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 		err := r.fleet.Restart(ctx, name)
+		// Record the outcome before clearing restartInFlight: the latch is the
+		// signal that this restart has settled, so anything observing it (tests
+		// included) must also see the metric.
+		if err != nil {
+			recordRestartOutcome(restartOutcomeFailed)
+		} else {
+			recordRestartOutcome(restartOutcomeCompleted)
+		}
 		r.mu.Lock()
 		rec := r.recordLocked(name)
 		rec.restartInFlight = false
@@ -781,11 +789,9 @@ func (r *Reconciler) restartDetached(name string, timeout time.Duration) {
 			r.alerter.ClearSystemAlert(wedgeAlertID(name))
 		}
 		if err != nil {
-			recordRestartOutcome(restartOutcomeFailed)
 			r.logger.Error("watchdog: restart failed", "agent", name, "error", err)
 			return
 		}
-		recordRestartOutcome(restartOutcomeCompleted)
 		r.logger.Info("watchdog: restart completed", "agent", name)
 	}()
 }

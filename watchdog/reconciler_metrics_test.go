@@ -255,6 +255,9 @@ func TestLivenessTransitionMetricRecorded(t *testing.T) {
 	fleet.setObs("a1", deadObs())
 	clock.Advance(time.Minute)
 	r.Tick(context.Background())
+	// The dead pane also triggers a detached restart; let it settle so it
+	// cannot record into the global after this test restores it.
+	fleet.waitRestart(t, r)
 
 	want := attribute.NewSet(
 		attrTransitionFrom.String(string(ClassReady)),
