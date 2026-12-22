@@ -8,7 +8,7 @@ serve`) or stay in-process with the API for other consumers?* Until that
 decision is taken, in-process stays the default of `runtime.New`
 (`config.DefaultMode`) and of Hive.
 
-**Status: criteria defined; G1 and G2 met, G3 to G7 open.** "Proven" meant
+**Status: criteria defined; G1 to G3 met, G4 to G7 open.** "Proven" meant
 nothing while this table did not exist. From here, the sidecar mode
 graduates when every box below is checked, and only then is the flip
 decided — and the decision may still come out "don't flip": option B
@@ -51,13 +51,22 @@ way.
 
 ### G3. Behavioural parity — the conformance suite passes over the API
 
-- [ ] Run `conformance.Run` (`conformance/`) with `Backend: "crux-api"` and
-  `Runtime` a `client.Runtime` over a live `crux serve`, against the same
-  fixtures and declarations as the in-process Crux baseline
-  (`TestCruxBaseline`, `conformance/crux_baseline.go`). Every priority
-  requirement that passes in-process passes on the sidecar arm too, or the
-  gap is named in this file and accepted. Today the suite runs only against
-  the in-process runtime; there is no sidecar arm.
+- [x] `TestCruxSidecarParity` (`conformance/sidecar_test.go`) runs
+  `conformance.Run` with `Backend: "crux-api"` and `Runtime` a
+  `client.Runtime` over a real `serve.Server` on HTTP, wrapping the same
+  runtime, fixtures and declarations as the in-process Crux baseline
+  (`TestCruxBaseline`, `conformance/crux_baseline.go`), and runs the
+  baseline beside it. It requires the two reports to agree row for row:
+  the same verdict for every requirement, every priority requirement
+  passing, and every requirement the baseline passes on probe evidence
+  (R11 to R14) passing on probe evidence over the wire too, so a probe
+  that silently skipped on the sidecar cannot fall back to its
+  declaration and hide a wire gap. No gap needed accepting. It runs on
+  every CI run. The suite's scope bounds what this proves: the probes
+  exercise kick refusal, the kick-log archive, definition read-back and
+  the authorization gates; the remaining priority rows rest on source
+  declarations, which do not depend on the transport. Behaviour outside
+  the suite is G4 to G6.
 
 ### G4. Host dispositions — every in-process-only setter has an outcome
 
