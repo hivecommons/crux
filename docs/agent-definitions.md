@@ -18,8 +18,10 @@ Two quick orientations before the tables:
   schedules and governs it. Some keys (continuous mode, cadences, channels)
   are read by Hive's governor, not by a standalone `crux run` — they parse
   and round-trip in a bare file, but nothing drives them without a host.
-  Rows below say `runtime`, `Hive host`, or `recorded` (parsed, kept, and
-  shown back by the API, but no consumer in this module).
+  In the Honored-by columns, each row names its consumer: the runtime itself
+  (the launcher, the CLI, kick delivery), the Hive host (its governor), or
+  "Recorded" (parsed, kept, and shown back by the API, but no consumer in
+  this module).
 
 ## The two file shapes
 
@@ -120,7 +122,7 @@ nested types. Durations are Go `time.Duration` strings (`30m`, `1h`).
 |---|---|---|---|
 | `backend` | string | none — required in practice | The launcher. Agentic CLIs: `claude`, `copilot`, `goose`, `codex`, `pi`, `bob`, `aider`, `gemini`, `agy`, `opencode`, `kilo`, `muse`, `omp`, `openhands`, `omnigent`, `cline`, `qwen`, `crush`, `droid`, `codewhale`, `kiro`, `grok`, `hermes`, `openclaw`. Model gateways: `vllm`, `llm-d`, `litellm`, `watsonx`. A Hive may also define named gateways whose names are valid backends there. |
 | `model` | string | backend's own default | The backend CLI. |
-| `reasoning_effort` | string | backend default | Backends with an effort control: `cline` (`none\|low\|medium\|high\|xhigh`), `codex` (`minimal\|low\|medium\|high\|xhigh`), `agy` (`low\|medium\|high\|xhigh\|max`), `claude` (`low\|medium\|high\|xhigh\|max`). On `litellm` the accepted values are the ones the gateway advertises for the selected model (fallback set `low\|medium\|high`). Backends with no effort control ignore it. |
+| `reasoning_effort` | string | backend default | Backends with an effort control: `cline` (`none\|low\|medium\|high\|xhigh`), `codex` (`minimal\|low\|medium\|high\|xhigh`), `agy` (`low\|medium\|high\|xhigh\|max`), `claude` (`low\|medium\|high\|xhigh\|max`), `copilot` (per-model levels from the model catalog, within `none\|minimal\|low\|medium\|high\|xhigh\|max`; Auto never carries one), `omp` (passed as `--thinking`: `off\|minimal\|low\|medium\|high\|xhigh\|max\|auto`). On `litellm` the accepted values are the ones the gateway advertises for the selected model (fallback set `low\|medium\|high`). Backends with no effort control ignore it. |
 | `max_context_tokens` | int | 0 = discover | The Claude CLI on inference-routed models (`CLAUDE_CODE_MAX_CONTEXT_TOKENS`). |
 | `auto_comp_window_tokens` | int | 0 = unset | The Claude CLI's auto-compaction window; values below 100000 are ignored. |
 | `cli_pinned` | bool | false | Recorded for Hive's CLI version pinning (the runtime's `PinCLI`/`UnpinCLI` paths). |
@@ -166,7 +168,7 @@ you send work yourself with `crux kick`.
 | `engine` | string | nous (experimenter role) | Hive: the experimentation engine for a `role: experimenter` agent; rejected on other roles. |
 | `headless_turns` | *bool | false | The runtime: one `claude -p` per kick on inference-translator routes (see `crux claude-turn`). |
 | `reentrant_turn` | *bool | false | The RFC #4002 envelope runner, when the host's global `turn.reentrant.enabled` gate is also on. |
-| `sandbox` | block | off | Per-agent opt-in to sandbox execution under the host's global `agent_sandbox.enabled` gate. Fields mirror the global block: `enabled`, `image`, `env_allowlist`, `network_mode`, `timeout_s`, `runtime`, `job`, `openshell`, `substrate`, `publish`, `preflight`, `setup`, `venv_cache`. |
+| `sandbox` | block | off | Per-agent opt-in to sandbox execution under the host's global `agent_sandbox.enabled` gate. A subset of the global block's fields (fleet-level `workspace_dir`, `pids_limit`, `max_concurrent` and `failed_workspace_retention_s` are not accepted per agent): `enabled`, `image`, `env_allowlist`, `network_mode`, `timeout_s`, `runtime`, `job`, `openshell`, `substrate`, `publish`, `preflight`, `setup`, `venv_cache`. |
 | `caveman_mode` | string | "" | Exposed to the agent as `HIVE_CAVEMAN_MODE`. |
 | `jev_mode` | string | "" | `""`/`off` = no Jev tool; `assist` installs the typed-decision skill (Hive). Exposed as the Jev mode env var. |
 | `explain_mode` | string | inherit `HIVE_EXPLAIN_MODE` | Kick prompts: `""` (inherit), `off` (explicit opt-out), `brief` or `full` EXPLAIN-prefixed reasoning lines. |
