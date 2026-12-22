@@ -321,8 +321,13 @@ This is a pilot. It changes nothing in sections 1 to 8.
   has run, so it can add checks but never relax crux's.
 
 Links: the hive RFC `src/docs/design/rossoctl-backends.md` in
-[hivecommons/hive](https://github.com/hivecommons/hive), and the tracking
-issue [#198](https://github.com/hivecommons/crux/issues/198).
+[hivecommons/hive](https://github.com/hivecommons/hive), the closed
+evaluation tracker [#198](https://github.com/hivecommons/crux/issues/198),
+and the standing re-score trigger
+[#227](https://github.com/hivecommons/crux/issues/227): re-score R1 to R52
+for all three shapes once any 3 of the 12 upstream issues filed by #198
+close, or by 2027-06-15 (two quarters after the 2026-12-15 verdict),
+whichever comes first, and then keep or drop the pilot on that evidence.
 
 ## 10. Sources
 
