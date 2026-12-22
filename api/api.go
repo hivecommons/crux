@@ -249,7 +249,10 @@ const (
 	LogGapRingWrapped = "ring_wrapped"
 	// LogGapWindowOverlapLost: the runtime cannot read by position and more
 	// output arrived between polls than one polled window holds, so the new
-	// window shares no line with the last. Lines is unknown.
+	// window shares no line with the last. Lines is unknown. It also fires,
+	// with nothing lost, when the buffer was replaced (an agent restart, or a
+	// pane-to-buffer source switch) or when exactly one window's worth of new
+	// lines arrived, since the windows then share no line either.
 	LogGapWindowOverlapLost = "window_overlap_lost"
 )
 

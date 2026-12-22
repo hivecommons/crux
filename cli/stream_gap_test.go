@@ -10,8 +10,8 @@ import (
 	"github.com/hivecommons/crux"
 )
 
-// streamStderr runs stream over rt like streamOutput, and returns stdout and
-// stderr.
+// streamStderr runs stream over rt, ticking once per step (each step runs
+// before its tick), and returns stdout and stderr.
 func streamStderr(t *testing.T, rt crux.Runtime, steps ...func()) (stdout, stderr string) {
 	t.Helper()
 	h := newHarness(t)
@@ -25,6 +25,7 @@ func streamStderr(t *testing.T, rt crux.Runtime, steps ...func()) (stdout, stder
 		step()
 		h.ticks <- time.Time{}
 	}
+	// The unbuffered tick proves the previous poll finished.
 	h.ticks <- time.Time{}
 	cancel()
 	<-done
