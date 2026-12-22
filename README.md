@@ -172,6 +172,19 @@ refuses to start without a token. Set `CRUX_TOKEN` instead of passing
 [`crux serve`](https://github.com/hivecommons/hive/blob/v6/src/docs/crux-serve.md)
 page; the Go client lives in `github.com/hivecommons/crux/api`.
 
+`crux serve` starts the pinned-checkout work service **off**: until it is
+given an allowlist, every `crux checkout add` against it is refused. Turn
+it on with `--checkout-allow`, a comma-separated list of repository URL
+prefixes the service may clone (`$CRUX_CHECKOUT_ALLOWLIST` stands in for
+the flag). `--checkout-dir` says where the checkouts live (default
+`$CRUX_CHECKOUT_DIR`, then `<workdir>/checkouts`) and
+`--checkout-max-bytes` caps a checkout's clone plus worktree (default
+`$CRUX_CHECKOUT_MAX_BYTES`, then 5 GiB). Two more flags configure the
+serving side: `--operator-name` names the principal behind the control
+token on the work-services routes (default `$CRUX_OPERATOR_NAME`, then
+`operator`), and `--runs-config` points at an opt-in contained-run backend
+configuration file (default `$CRUX_RUNS_CONFIG`).
+
 When a running service misbehaves (`/v1/health` fails, an agent is stuck,
 a release has to be withdrawn), start from the
 [runbooks index](runbooks/README.md).
@@ -234,9 +247,9 @@ tracked commitment is what turns the preset into a work item.
 | `crux logs <agent>` | Show recent output. `-n N`, `--buffer`, `--full`, `--json`; `-f` follows when using `--server`. |
 | `crux kick <agent> <message \| ->` | Send work to an agent. `-` reads the message from stdin. |
 | `crux stop <agent>` | Stop an agent. |
-| `crux serve` | Serve the runtime over HTTP+JSON. `--socket`, `--listen`, `--token`, `--hive-callback`, `--lanes-config`. |
+| `crux serve` | Serve the runtime over HTTP+JSON. `--socket`, `--listen`, `--token`, `--hive-callback`, `--lanes-config`, `--operator-name`, `--checkout-allow`, `--checkout-dir`, `--checkout-max-bytes`, `--runs-config`. |
 | `crux runs start\|status\|cancel\|list\|restart\|history` | Contained command runs on a `crux serve` and their saved results. Needs `--server`. |
-| `crux checkout add\|rm\|list` | Pinned checkouts under `<workdir>/checkouts`. `-allow` or `$CRUX_CHECKOUT_ALLOWLIST` limits which repos may be added. |
+| `crux checkout add\|rm\|list` | Pinned checkouts under `<workdir>/checkouts`. `-allow` or `$CRUX_CHECKOUT_ALLOWLIST` limits which repos may be added. The serving `crux serve` needs `--checkout-allow` (or `$CRUX_CHECKOUT_ALLOWLIST`); without it the checkout service is off. |
 | `crux gate open\|list\|answer\|wait` | Human gates on a `crux serve`: a run waits until a person answers. Needs `--server`. |
 | `crux cmdlog list\|show <run>` | The commands a contained run dispatched. Needs `--server`. |
 | `crux signal emit\|list <run>` | A contained run's turn signals: where the turn is and how it ended. Needs `--server`. |
