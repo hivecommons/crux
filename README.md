@@ -280,18 +280,19 @@ Each of `runs`, `gate`, `cmdlog`, `signal` and `step` prints its own flags
 with `crux <command> help`; `crux --help` covers `checkout`.
 
 Those commands plus `checkout` are the work services: the execution and
-evidence layer [#114](https://github.com/hivecommons/crux/issues/114)
+evidence layer of the work-services RFC
+([#114](https://github.com/hivecommons/crux/issues/114)),
 built so a program other than Hive can run work through crux — pin a
 checkout, run it contained, hold it at a human gate, read the command log
 and turn signals, run schema-checked steps — and get saved records of
 what happened. The finish line the RFC set for them, a first end-to-end
 driver, is a tracked commitment: the Nous v2 session backend
 ([#289](https://github.com/hivecommons/crux/issues/289)), sequenced after
-the release decision ([#256](https://github.com/hivecommons/crux/issues/256))
-and the integration guide moving into this repository
-([#262](https://github.com/hivecommons/crux/issues/262)). The work-card
-contracts companion spec stays parked behind that first
-product-to-product handoff, as the RFC already says.
+the release decision ([#256](https://github.com/hivecommons/crux/issues/256)).
+The [integration guide](docs/work-services-integration-guide.md) it wires up
+from is already in this repository. The work-card contracts companion spec
+stays parked behind that first product-to-product handoff, as the RFC
+already says.
 
 Global flags: `--workdir`, `--defs` (same as `--config`), `--socket`,
 `--local`, `--server`, `--token`, `--log-level` (the level the runtime's and
@@ -342,10 +343,8 @@ What is not there yet:
   `crux run` features.
 - No consumer outside Hive drives the work services yet. The first
   end-to-end driver — the Nous v2 session backend — is the tracked
-  commitment in [#289](https://github.com/hivecommons/crux/issues/289),
-  sequenced behind the release decision
-  ([#256](https://github.com/hivecommons/crux/issues/256)) and the
-  integration guide ([#262](https://github.com/hivecommons/crux/issues/262)).
+  commitment in [#289](https://github.com/hivecommons/crux/issues/289);
+  see [Commands](#commands) for its sequencing.
 
 The staged split was tracked in
 [hivecommons/hive#14138](https://github.com/hivecommons/hive/issues/14138),
