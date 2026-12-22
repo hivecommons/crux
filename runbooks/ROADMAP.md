@@ -21,9 +21,10 @@ enforcement paragraphs below name the as-shipped scope. The rules, admission
 test and sequencing below are otherwise the proposal as written.
 
 This is a planning document, not a runbook. It lives under `runbooks/`
-because that is the only documentation directory this repository maintains;
-`docs/MODULE.md` is generated from Hive and everything else in the tree is
-replaced by the module sync.
+alongside the operational guides. Since the module sync was retired (#192,
+2026-12-14) this repository maintains its own documentation: `docs/` holds
+the module reference (`MODULE.md`), the `crux serve` and lanes contract
+pages, and the research notes. Nothing in the tree is replaced by a sync.
 
 ## Why this roadmap
 

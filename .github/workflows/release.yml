@@ -1,10 +1,13 @@
 name: Release
 
-# Runs on tags vX.Y.Z pushed to this repository. goreleaser
-# builds darwin/linux × amd64/arm64 archives + checksums (cosign keyless
-# signed), the multi-arch ghcr.io/hivecommons/crux image, and the GitHub
-# release with generated notes. The Homebrew formula lives in
-# hivecommons/homebrew-hive (Formula/crux.rb) and is bumped by PR.
+# Runs on tags vX.Y.Z pushed to this repository. The validate job runs the
+# test suite and cross-compiles every release target on the tagged ref
+# first (crux#275: a tag used to publish with only a smoke script between
+# it and the world). goreleaser then builds darwin/linux × amd64/arm64
+# archives + checksums (cosign keyless signed), the multi-arch
+# ghcr.io/hivecommons/crux image, and the GitHub release with generated
+# notes. The Homebrew formula lives in hivecommons/homebrew-hive
+# (Formula/crux.rb) and is bumped by PR.
 
 on:
   push:
@@ -20,7 +23,52 @@ permissions:
   contents: read
 
 jobs:
+  validate:
+    # crux#275: a tag push (or a workflow_dispatch re-release) is the only
+    # event this workflow sees, and until now its whole pre-publish check
+    # was the smoke script in the release job below. Run the test suite on
+    # the tagged ref first — under contents:read only, unlike the
+    # publishing job — so a tag on a commit that never went through CI
+    # cannot publish.
+    name: pre-release tests + cross-compile
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: go test -short -race (all but agent)
+        # Same invocation as ci.yml's build job; tmux ships on ubuntu-latest.
+        # ./agent is not repeated here: the Tag sanity check in the release
+        # job pins the release to a commit on main, and main commits have
+        # already passed ci.yml's test-agent job.
+        run: |
+          # shellcheck disable=SC2046
+          go test -short -race -count=1 -timeout 20m $(go list ./... | grep -v '/agent$')
+      - name: Cross-compile the four release targets
+        # .goreleaser.yaml ships linux/darwin × amd64/arm64, but ci.yml's
+        # build matrix compiles only linux/amd64 and darwin/arm64 natively,
+        # so a darwin/amd64- or linux/arm64-only break used to surface for
+        # the first time inside goreleaser, mid-release (crux#275). Build
+        # every target here — and on PRs, in ci.yml's cross-compile job —
+        # so it fails before anything is published. Keep the GOOS/GOARCH
+        # list in sync with .goreleaser.yaml.
+        run: |
+          set -euo pipefail
+          for goos in linux darwin; do
+            for goarch in amd64 arm64; do
+              echo "::group::go build ${goos}/${goarch} (CGO_ENABLED=0)"
+              CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" go build ./...
+              echo "::endgroup::"
+            done
+          done
+
   release:
+    needs: validate
     runs-on: ubuntu-latest
     timeout-minutes: 40
     permissions:
@@ -40,6 +88,13 @@ jobs:
           [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-+].+)?$ ]] || { echo "::error::HEAD tag '$tag' is not vX.Y.Z" >&2; exit 1; }
           echo "RELEASE_TAG=$tag" >> "$GITHUB_ENV"
           test -f cmd/crux/main.go || { echo "::error::cmd/crux is not in this tree; nothing to release" >&2; exit 1; }
+          # crux#275: CONTRIBUTING.md cuts releases from main. The checkout
+          # above fetched every branch (fetch-depth: 0), so refuse a tag on a
+          # commit that never landed there — one that never ran CI at all.
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::$(git rev-parse HEAD) is not reachable from origin/main; land the commit on main before tagging it" >&2
+            exit 1
+          fi
           echo "Releasing $tag from $(git rev-parse HEAD)"
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
