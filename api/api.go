@@ -27,6 +27,11 @@
 //
 // {name} is a name or ID; the server resolves it with Observer.ResolveAgent.
 //
+// The events stream is bounded, not durable: a subscriber that falls more
+// than 64 events behind is dropped and its stream ends like a clean end of
+// stream, with no error record on the wire. A consumer whose stream ended
+// and must not miss events re-derives state from GET /v1/agents.
+//
 // The rest of crux.Runtime (hivecommons/hive#14138, stage 3) is in
 // runtime.go: one route per family or read, and RuntimeRoutes, the table that
 // maps every Runtime method to its route.

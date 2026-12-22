@@ -51,7 +51,8 @@ const (
 	// maxRequestBody bounds a JSON request body; a definition is a few KB.
 	maxRequestBody = 1 << 20
 	// subscriberBuffer is how many events a slow subscriber can lag before
-	// it is dropped rather than block the publisher.
+	// it is dropped rather than block the publisher. The drop is logged and
+	// counted (crux.serve.events.subscribers.dropped) so it is not silent.
 	subscriberBuffer = 64
 	// shutdownGrace is how long Serve waits for in-flight requests.
 	shutdownGrace = 5 * time.Second
@@ -550,7 +551,11 @@ func (s *Server) handleStop(w http.ResponseWriter, r *http.Request) {
 	s.writeJSON(w, http.StatusOK, s.agentResponse(name))
 }
 
-// handleEvents streams runtime events until the client goes away.
+// handleEvents streams runtime events until the client goes away. A
+// subscriber that lags subscriberBuffer events behind is dropped by publish,
+// which closes its channel and ends this loop like a clean end of stream;
+// a consumer that must not miss events re-syncs via GET /v1/agents when its
+// stream ends.
 func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
@@ -605,7 +610,9 @@ func (s *Server) unsubscribe(ch chan api.Event) {
 
 // publish stamps ev and fans it out. A subscriber whose buffer is full is
 // dropped (its channel closed, which ends its stream) rather than allowed to
-// stall the runtime's callbacks.
+// stall the runtime's callbacks. The drop happens mid-stream, after a 200
+// was already sent, so request metrics record a successful request: the one
+// Warn line and the dropped-subscriber counter are the only trace.
 func (s *Server) publish(ev api.Event) {
 	if ev.Time.IsZero() {
 		ev.Time = s.now()
@@ -618,6 +625,11 @@ func (s *Server) publish(ev api.Event) {
 		default:
 			delete(s.subscribers, ch)
 			close(ch)
+			// No client identity or address exists to log — only how far the
+			// subscriber could lag and how many remain.
+			s.Logger.Warn("crux serve: dropping slow events subscriber",
+				"buffer", subscriberBuffer, "remaining", len(s.subscribers))
+			recordDroppedSubscriber()
 		}
 	}
 }
