@@ -372,7 +372,7 @@ Routes that mirror a CLI verb:
 | `/v1/agents` | POST | Add a definition and start it (`crux run`). |
 | `/v1/agents/{name}` | GET | One agent's status. |
 | `/v1/agents/{name}` | DELETE | Forget an agent's definition. |
-| `/v1/agents/{name}/logs` | GET | Recent output. `?source=pane\|buffer\|full`, `?n=`, `?follow=1` streams. |
+| `/v1/agents/{name}/logs` | GET | Recent output. `?source=pane\|buffer\|full`, `?n=`, `?follow=1` streams; a chunk that follows lost lines carries `gap` (`cause`, `lines`). |
 | `/v1/agents/{name}/kick` | POST | Send work (`crux kick`). |
 | `/v1/agents/{name}/kick` | GET | State of the last async kick. |
 | `/v1/agents/{name}/stop` | POST | Stop it (`crux stop`). |
