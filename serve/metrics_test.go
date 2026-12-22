@@ -438,7 +438,7 @@ func remoteParent(t *testing.T, req *http.Request) trace.SpanContext {
 func TestServerSpanContinuesCallerTrace(t *testing.T) {
 	exp := useTestTracer(t)
 	useTestPropagator(t)
-	h := instrument(http.NotFoundHandler())
+	h := instrument(http.NotFoundHandler(), nil)
 
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	remote := remoteParent(t, req)
