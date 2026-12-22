@@ -388,6 +388,12 @@ func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	s.mu.Unlock()
 	now := s.now()
 	h := api.Health{Version: api.Version, Agents: len(s.Runtime.AllStatuses()), Background: background, StartedAt: s.started, UptimeSeconds: now.Sub(s.started).Seconds()}
+	// Loop liveness comes from the runtime when it reports heartbeats, so a
+	// loop wedged mid-tick reads as stale here rather than staying a name on
+	// the boot-time Background list (#260).
+	if rep, ok := s.Runtime.(crux.BackgroundLoopReporter); ok {
+		h.BackgroundLoops = loopLiveness(rep.BackgroundLoopStatuses(), now)
+	}
 	if s.HiveCallback != nil {
 		hc := s.HiveCallback()
 		h.HiveCallback = &hc

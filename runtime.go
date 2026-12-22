@@ -337,6 +337,28 @@ type Background interface {
 	StartRepeatFailureMonitor(ctx context.Context)
 }
 
+// BackgroundLoopStatus is one Background loop's liveness: when it last
+// recorded progress and the interval it is expected to tick at.
+type BackgroundLoopStatus struct {
+	// Name is the loop's Background method name, as Health lists it.
+	Name string
+	// LastTick is when the loop last recorded progress: its start, then the
+	// completion of each tick. A loop whose body has wedged stops advancing
+	// it while Health keeps listing the loop as a running service (#260).
+	LastTick time.Time
+	// Interval is how often the loop is expected to tick; zero when unknown,
+	// in which case freshness cannot be judged from the status alone.
+	Interval time.Duration
+}
+
+// BackgroundLoopReporter is the optional interface a runtime implements to
+// report its Background loops' liveness. The host type-asserts it after
+// starting the loops; a runtime that does not implement it keeps the
+// boot-time loop list Health has always reported.
+type BackgroundLoopReporter interface {
+	BackgroundLoopStatuses() []BackgroundLoopStatus
+}
+
 // Authorizer is the per-request gate the host's relay watchers consult
 // before acting on an agent's request (open a PR, open an issue, request a
 // review, merge, push a branch): is the request from the agent it claims

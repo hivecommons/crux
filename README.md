@@ -355,7 +355,9 @@ and screen. `Kicker` sends them work. `Definitions` edits what they are.
 `Resumer` picks a past session back up. `Supervisor` is the crash, OOM and
 token-refresh loop, plus the telemetry and audit the host reads.
 `Restorer` reloads saved state after a restart. `Background` starts the
-long-running refresh loops. `Authorizer` says yes or no before an agent
+long-running refresh loops; a runtime may also implement the optional
+`BackgroundLoopReporter`, which `GET /v1/health` uses to report each loop's
+last tick and whether it has gone stale. `Authorizer` says yes or no before an agent
 opens a PR, pushes, opens an issue, merges, or asks for review.
 
 You get one from `agent.AsRuntime(agent.NewManager(...))`. See
