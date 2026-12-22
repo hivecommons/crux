@@ -23,7 +23,10 @@ try to do things they were never asked to do. Crux handles that part:
   `qwen`, `crush`, `droid`, `codewhale`, `kiro`, `grok`, `hermes` and
   `openclaw`. The canonical list is `config.CLIBackends` in
   `config/agent_runtime.go`; when this sentence and that list disagree,
-  the list is right.
+  the list is right. What each backend gets — dedicated launch
+  integration, bare-binary passthrough or model-gateway routing, and
+  whether the repeated-failure check covers it — is recorded in
+  [`docs/backend-support-tiers.md`](docs/backend-support-tiers.md).
 - It sends work to a running agent. Crux calls this a "kick". A small
   reminder to a stuck agent is a "nudge".
 - It notices when an agent stalls or crashes over and over, and restarts
@@ -174,9 +177,9 @@ crux logs -f scout                  # follow its output
 
 `--listen 127.0.0.1:PORT --token T` adds a loopback TCP listener. It
 refuses to start without a token. Set `CRUX_TOKEN` instead of passing
-`--token` each time. The routes are documented in Hive's
-[`crux serve`](https://github.com/hivecommons/hive/blob/v6/src/docs/crux-serve.md)
-page; the Go client lives in `github.com/hivecommons/crux/api`.
+`--token` each time. The routes are documented in the
+[`crux serve`](docs/crux-serve.md) page; the Go client lives in
+`github.com/hivecommons/crux/api`.
 
 `crux serve` starts the pinned-checkout work service **off**: until it is
 given an allowlist, every `crux checkout add` against it is refused. Turn
@@ -191,6 +194,16 @@ token on the work-services routes (default `$CRUX_OPERATOR_NAME`, then
 `operator`), and `--runs-config` points at an opt-in contained-run backend
 configuration file (default `$CRUX_RUNS_CONFIG`).
 
+Programs other than you can drive a serve too. The work services
+([#114](https://github.com/hivecommons/crux/issues/114)) — pinned
+checkouts, contained runs, human gates, the command log, turn signals,
+schema-checked agent steps and saved run results — let a driver run work
+through crux and get proof of what happened. If you are writing one,
+[`docs/work-services-integration-guide.md`](docs/work-services-integration-guide.md)
+is the document to wire up from: the verbs with copy-pasteable requests,
+auth in both flavors, and the failure drills to run before trusting your
+wiring.
+
 When a running service misbehaves (`/v1/health` fails, an agent is stuck,
 a release has to be withdrawn), start from the
 [runbooks index](runbooks/README.md).
@@ -202,8 +215,10 @@ repositories, with a governor that decides what runs, a dashboard, review
 and evidence. Crux is the part of Hive that touches the agent processes.
 Hive is its first user and can run Crux as a sidecar: a second process
 that sits next to Hive and is reached over the unix socket from
-`crux serve`. In-process is still Hive's default while the sidecar mode is
-proven. Nothing in Crux depends on Hive. Hive's
+`crux serve`. In-process is still Hive's default; what would graduate the
+sidecar mode is defined and tracked in the
+[graduation checklist](docs/sidecar-graduation.md). Nothing in Crux
+depends on Hive. Hive's
 [security model](https://github.com/hivecommons/hive/blob/v6/src/docs/security-model.md)
 lists the controls, which ones belong to Crux, and what is still missing.
 
@@ -244,6 +259,32 @@ intentionally not built yet. The decision and its reasoning are recorded in
 a governed agent system on these packages, open an issue and say so: that
 tracked commitment is what turns the preset into a work item.
 
+## The config surface keeps Hive's names
+
+Crux's code imports nothing of Hive, but its configuration surface
+speaks Hive's vocabulary, and that is a decision, not a leftover. The
+definition files are `apiVersion: hive.kubestellar.io/v1`; the work dir
+default chain is `--workdir`, then `$HIVE_WORK_DIR`, then `$HOME/.crux`;
+the host callback flag is `crux serve --hive-callback`; and the sandbox
+pods crux creates in a cluster carry reserved labels under the
+`hive.kubestellar.io/` prefix. A third party embedding crux today writes
+Hive-grouped YAML and sets `HIVE_*` variables.
+
+The names stay because the definition format is deliberately kept
+field-for-field with Hive's `pkg/defsrc.AgentDefinition`
+([`defs/definition.go`](defs/definition.go)) — a document written for one
+loads in the other — and because no consumer other than Hive exists yet:
+renaming would spend effort nobody has asked for and fork a format Hive
+depends on. This vocabulary is the permanent public contract. The bar for
+revisiting it is the same one the governance scope decision above
+recorded — a named second consumer committing to the roadmap's
+[admission test](runbooks/ROADMAP.md), at which point Hive-branded config
+becomes their adoption friction too — and any crux-owned names adopted
+then (a `crux.*` API group, `CRUX_WORK_DIR`, a neutral callback flag)
+would ship as backwards-compatible aliases, never as renames. The
+decision and its reasoning are recorded in
+[#277](https://github.com/hivecommons/crux/issues/277).
+
 ## Commands
 
 | Command | What it does |
@@ -283,6 +324,12 @@ the global `--socket`; it sets the listening socket for `crux serve --socket`.
 
 Current release: v0.5.0. This is early software.
 
+Releases are the consumer surface for the install paths above: one is cut
+from `main` every two weeks whenever anything user-visible has merged —
+the policy, including what tags do and do not promise, is in
+[CONTRIBUTING.md](CONTRIBUTING.md#releases). Hive itself consumes crux on
+`main` by pseudo-version pin, not through releases.
+
 What works today: the `crux` CLI (`run`, `ps`, `logs`, `kick`, `stop`),
 `crux serve` with its HTTP+JSON API and Go client, remote mode with
 `--server`, and the release train (archives, container image, cosign
@@ -290,11 +337,14 @@ signatures).
 
 What is not there yet:
 
-- Hive does not use the sidecar by default. In-process is still the
-  default until the remaining stages prove parity.
+- Hive does not use the sidecar by default. In-process stays the default
+  until the [graduation checklist](docs/sidecar-graduation.md) is met and
+  the flip decision is taken.
 - Credential callbacks are partial. The goal is that Crux never holds a
   long-lived GitHub key and asks Hive for short, scoped tokens instead.
-  The remaining paths are enumerated and tracked in #293; the goal is met
+  The remaining paths are enumerated and tracked in #293, with the
+  per-path audit in [`docs/credential-custody.md`](docs/credential-custody.md);
+  the goal is met
   when every path there is converted or explicitly accepted with a
   recorded reason, and this bullet is then rewritten to say so.
 - The per-task sandbox is opt-in. Four runtimes ship, all opt-in: a
@@ -319,7 +369,9 @@ What is not there yet:
 
 The staged split was tracked in
 [hivecommons/hive#14138](https://github.com/hivecommons/hive/issues/14138),
-which closed on 2026-10-26. The design record is
+which closed on 2026-10-26. Its one unchecked decision item — whether Hive
+consumes the serve API — is carried by the
+[sidecar graduation checklist](docs/sidecar-graduation.md). The design record is
 [`src/docs/design/crux.md`](https://github.com/hivecommons/hive/blob/v6/src/docs/design/crux.md).
 
 ## What crux exposes
@@ -338,9 +390,10 @@ over HTTP. The third is what crux asks the host for in return.
 
 ### 1. `crux.Runtime`, the Go interface
 
-`crux.Runtime` lives in [`runtime.go`](runtime.go). Today it runs in the
-same process as the host. After stage 5 of the sidecar work it can also be
-backed by the API in layer 2, with no change to the caller. It is made of
+`crux.Runtime` lives in [`runtime.go`](runtime.go). It runs in the same
+process as the host by default, and can also be backed by the API in
+layer 2 (`CRUX_MODE=sidecar`, where `runtime.New` returns a
+`client.Runtime`), with no change to the caller. It is made of
 eleven smaller interfaces, one per job:
 
 | Role | Methods |
@@ -466,7 +519,7 @@ project-authenticated auth domain; neither the unix socket nor the legacy
 admin token grants lane access — each request must carry a project
 credential in the Bearer token. The full contract, including delivery group
 semantics, receipt fencing, and replay, is at
-https://github.com/hivecommons/hive/blob/v6/src/docs/crux-lanes.md.
+[`docs/crux-lanes.md`](docs/crux-lanes.md).
 
 | Route | Verb | What it does |
 |---|---|---|
@@ -581,8 +634,8 @@ file-size ratchet, a `crux serve` smoke and a goreleaser snapshot.
 
 Commits must be signed off (`git commit -s`, the DCO), and PR titles start
 with an emoji: ✨ feature, 🐛 fix, 📖 docs, 🌱 chore, ⚠️ breaking. Releases
-are cut by pushing a `vX.Y.Z` tag here; Hive picks a release up with
-`go get github.com/hivecommons/crux@vX.Y.Z`.
+are cut by pushing a `vX.Y.Z` tag here; when Hive wants a specific tag
+instead of `main`, it runs `go get github.com/hivecommons/crux@vX.Y.Z`.
 
 Questions? Join the [Hive Commons Discord](https://hivecommons.dev/discord).
 Want to see the hive at work? [Watch the hive live on Twitch](https://www.twitch.tv/hivecommons).

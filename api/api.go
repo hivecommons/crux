@@ -111,6 +111,10 @@ type Health struct {
 	// compatibility). Every agent runs inside that program, so the route
 	// answers 503 (with this body) when empty.
 	Tmux string `json:"tmux"`
+	// Lanes is the lane broker's connectivity when the server serves the
+	// lane routes; absent when it does not. Like tmux, the route answers
+	// 503 (with this body) when the broker is disconnected.
+	Lanes *LaneHealth `json:"lanes,omitempty"`
 	// Error and Code are set only on a non-2xx answer and share their wire
 	// keys with api.Error, so the 503 body also decodes as the Error that
 	// Client surfaces in a *StatusError: a caller polling health (the
@@ -120,6 +124,14 @@ type Health struct {
 	// deadline.
 	Error string `json:"error,omitempty"`
 	Code  string `json:"code,omitempty"`
+}
+
+// LaneHealth is the wire form of the lane broker's connectivity.
+type LaneHealth struct {
+	// Connected is whether the broker's NATS connection is currently live.
+	// Every lane route answers 503 "lane broker unavailable" while it is
+	// not, so a health poller can see the lane surface failing.
+	Connected bool `json:"connected"`
 }
 
 // HiveCallback is the wire form of the callback client's status.

@@ -63,11 +63,36 @@ the contract is enforced in review, not by CI.
 
 ## Releases
 
-Push a signed `vX.Y.Z` tag on `main`. `release.yml` builds the archives,
-the cosign-signed checksums and the `ghcr.io/hivecommons/crux` image. Then
-bump `Formula/crux.rb` in hivecommons/homebrew-hive, and open a PR in Hive
-that runs `go get github.com/hivecommons/crux@vX.Y.Z && go mod tidy` in
-`src/`.
+A release is the consumer vehicle for the install paths the README front
+door serves — Homebrew, `go install`, the container image and the release
+archives — not the channel Hive develops against: Hive pins crux by
+pseudo-version on `main` and moves when it chooses ([#256](https://github.com/hivecommons/crux/issues/256), decision
+taken by Hive: option A, a release is a consumer checkpoint). The policy:
+
+- **Cadence.** Cut a release every two weeks whenever anything merged
+  since the last tag is reachable from the `crux` CLI, the `crux serve`
+  HTTP API or the Go API. If nothing user-visible has merged, skip that
+  cycle. Cut sooner when a fix users are hitting has merged; do not hold
+  it for the cadence.
+- **Contents.** A release is a plain checkpoint of `main`: no release
+  branches, no cherry-picks — whatever merged ships. Merged work that is
+  not yet the default path (for example the libghostty-vt session backend
+  behind its build tag) may ride along; say so in the release body when
+  it does.
+- **Compatibility.** Tags carry the mechanism contract above for
+  `effectledger`, `audit`, `gate` and the sandbox profiles: additive
+  within a minor, removals only in a major. The rest of the module is
+  pre-1.0 and carries no compatibility promise: a v0.x minor may change
+  exported Go APIs, CLI flags or `crux serve` responses. Breaking PRs are
+  titled ⚠️; anyone who needs stability should pin an exact tag rather
+  than ride `@latest`.
+
+To cut one: push a signed `vX.Y.Z` tag on `main`. `release.yml` builds the
+archives, the cosign-signed checksums and the `ghcr.io/hivecommons/crux`
+image, with release notes generated from the commits. Then bump
+`Formula/crux.rb` in hivecommons/homebrew-hive, and — when Hive wants to
+consume a specific tag instead of `main` — open a PR in Hive that runs
+`go get github.com/hivecommons/crux@vX.Y.Z && go mod tidy` in `src/`.
 
 ## Security
 
