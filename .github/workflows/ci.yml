@@ -77,13 +77,20 @@ jobs:
           retention-days: 1
 
   test-agent:
+    # ./agent is the package with the unix-specific code (Stat_t UID checks,
+    # Statfs, /proc reads, O_NOFOLLOW, SIGKILL reaping) and the tests that
+    # reason about darwin divergences, yet it was the one package never run
+    # on macOS: the build job's matrix covers every other package on
+    # macos-latest, this lane was Linux-only, and darwin binaries ship via
+    # goreleaser and Homebrew (crux#261). The Linux leg stays pinned to
+    # ubuntu-24.04 per #7.
     name: go test ./agent (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04]
+        os: [ubuntu-24.04, macos-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -91,8 +98,17 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - name: Install tmux
+      - name: Install tmux (Linux)
+        # Explicit rather than relying on the runner image, like the macOS
+        # step: the fail-closed switch below turns a missing tmux into a
+        # hard failure, so the install step failing is the honest signal.
+        if: runner.os == 'Linux'
         run: sudo apt-get update -q && sudo apt-get install -y -q tmux
+      - name: Install tmux (macOS)
+        # Same step as the build job: macos-latest does not ship tmux, and
+        # the tmux-bound behavioural tests need it.
+        if: runner.os == 'macOS'
+        run: brew install tmux
       - name: go test -short -race ./agent/...
         # Arm the behavioural fail-closed switch (#231): tmux is installed
         # above and TestMain builds the fixtures, so a skip at a
@@ -107,7 +123,11 @@ jobs:
           go test -short -race -count=1 -timeout 35m -cover ./agent/... 2>&1 | tee test-agent.log
           exit "${PIPESTATUS[0]}"
       - name: Upload test log for the coverage gate
-        if: ${{ always() }}
+        # Linux-only, like the build job's test-rest.log upload: two matrix
+        # legs cannot upload the same artifact name, and the gate wants
+        # exactly one log per package so its worst-state-per-package score
+        # is unchanged (a macOS log would add darwin-skipped coverage).
+        if: ${{ always() && runner.os == 'Linux' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-log-agent
