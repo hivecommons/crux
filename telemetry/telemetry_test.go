@@ -1,6 +1,7 @@
 package telemetry
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -8,6 +9,8 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"io"
+	"log/slog"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -28,24 +31,26 @@ func envOf(m map[string]string) func(string) string {
 
 func TestSignalsEnabled(t *testing.T) {
 	cases := []struct {
-		name            string
-		env             map[string]string
-		traces, metrics bool
+		name                  string
+		env                   map[string]string
+		traces, metrics, logs bool
 	}{
-		{"unset", nil, false, false},
-		{"shared endpoint", map[string]string{envEndpoint: "http://collector:4318"}, true, true},
-		{"traces only", map[string]string{envTracesEndpoint: "http://c/v1/traces"}, true, false},
-		{"metrics only", map[string]string{envMetricsEndpoint: "http://c/v1/metrics"}, false, true},
-		{"blank endpoint", map[string]string{envEndpoint: "  "}, false, false},
-		{"sdk disabled", map[string]string{envEndpoint: "http://c", envSDKDisabled: "TRUE"}, false, false},
-		{"traces exporter none", map[string]string{envEndpoint: "http://c", envTracesExporter: "none"}, false, true},
-		{"metrics exporter none", map[string]string{envEndpoint: "http://c", envMetricsExporter: "None"}, true, false},
+		{"unset", nil, false, false, false},
+		{"shared endpoint", map[string]string{envEndpoint: "http://collector:4318"}, true, true, true},
+		{"traces only", map[string]string{envTracesEndpoint: "http://c/v1/traces"}, true, false, false},
+		{"metrics only", map[string]string{envMetricsEndpoint: "http://c/v1/metrics"}, false, true, false},
+		{"logs only", map[string]string{envLogsEndpoint: "http://c/v1/logs"}, false, false, true},
+		{"blank endpoint", map[string]string{envEndpoint: "  "}, false, false, false},
+		{"sdk disabled", map[string]string{envEndpoint: "http://c", envSDKDisabled: "TRUE"}, false, false, false},
+		{"traces exporter none", map[string]string{envEndpoint: "http://c", envTracesExporter: "none"}, false, true, true},
+		{"metrics exporter none", map[string]string{envEndpoint: "http://c", envMetricsExporter: "None"}, true, false, true},
+		{"logs exporter none", map[string]string{envEndpoint: "http://c", envLogsExporter: "none"}, true, true, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			traces, metrics := signalsEnabled(envOf(tc.env))
-			if traces != tc.traces || metrics != tc.metrics {
-				t.Fatalf("signalsEnabled = (%v, %v), want (%v, %v)", traces, metrics, tc.traces, tc.metrics)
+			traces, metrics, logs := signalsEnabled(envOf(tc.env))
+			if traces != tc.traces || metrics != tc.metrics || logs != tc.logs {
+				t.Fatalf("signalsEnabled = (%v, %v, %v), want (%v, %v, %v)", traces, metrics, logs, tc.traces, tc.metrics, tc.logs)
 			}
 		})
 	}
@@ -64,6 +69,10 @@ func TestInitWithoutEndpointKeepsNoopProviders(t *testing.T) {
 	if otel.GetTracerProvider() != tp || otel.GetMeterProvider() != mp {
 		t.Fatal("initFromEnv replaced a global provider without an endpoint")
 	}
+	base := slog.NewTextHandler(io.Discard, nil)
+	if got := SlogHandler(base); got != base {
+		t.Fatal("SlogHandler must stay the identity without an endpoint")
+	}
 }
 
 func TestInitRejectsGRPCProtocol(t *testing.T) {
@@ -77,6 +86,16 @@ func TestInitRejectsGRPCProtocol(t *testing.T) {
 	}
 	if otel.GetTracerProvider() != tp {
 		t.Fatal("a rejected configuration must not install a provider")
+	}
+}
+
+func TestInitRejectsGRPCLogsProtocol(t *testing.T) {
+	_, err := initFromEnv(context.Background(), "v1", envOf(map[string]string{
+		envLogsEndpoint: "http://collector:4318/v1/logs",
+		envLogsProtocol: "grpc",
+	}))
+	if err == nil || !strings.Contains(err.Error(), envLogsProtocol) {
+		t.Fatalf("err = %v, want an unsupported-protocol error naming %s", err, envLogsProtocol)
 	}
 }
 
@@ -108,14 +127,16 @@ func TestNewResourceDefaultsAndEnvOverride(t *testing.T) {
 }
 
 // With an endpoint set, Init must actually export: one span and one counter
-// recorded through the OTel API reach the collector as /v1/traces and
-// /v1/metrics POSTs when Shutdown flushes.
+// recorded through the OTel API, and one slog record through the bridge,
+// reach the collector as /v1/traces, /v1/metrics and /v1/logs POSTs when
+// Shutdown flushes.
 func TestInitExportsToCollectorOnShutdown(t *testing.T) {
 	prevTP, prevMP, prevProp := otel.GetTracerProvider(), otel.GetMeterProvider(), otel.GetTextMapPropagator()
 	t.Cleanup(func() {
 		otel.SetTracerProvider(prevTP)
 		otel.SetMeterProvider(prevMP)
 		otel.SetTextMapPropagator(prevProp)
+		clearSlogBridge()
 	})
 
 	var (
@@ -145,12 +166,16 @@ func TestInitExportsToCollectorOnShutdown(t *testing.T) {
 		t.Fatalf("Int64Counter: %v", err)
 	}
 	counter.Add(context.Background(), 1)
+	// The CLI builds its loggers through SlogHandler; a record the base
+	// handler accepts must reach the collector as an OTLP log record.
+	logger := slog.New(SlogHandler(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	logger.Warn("test.record")
 	flush()
 
 	mu.Lock()
 	defer mu.Unlock()
-	if posts["/v1/traces"] == 0 || posts["/v1/metrics"] == 0 {
-		t.Fatalf("collector POSTs = %v, want /v1/traces and /v1/metrics", posts)
+	if posts["/v1/traces"] == 0 || posts["/v1/metrics"] == 0 || posts["/v1/logs"] == 0 {
+		t.Fatalf("collector POSTs = %v, want /v1/traces, /v1/metrics and /v1/logs", posts)
 	}
 }
 
@@ -227,5 +252,116 @@ func TestInitMetricExporterErrorTearsDownTraces(t *testing.T) {
 	shutdown()
 	if otel.GetTracerProvider() != tp || otel.GetMeterProvider() != mp {
 		t.Fatal("a metric exporter error must not leave the trace provider installed")
+	}
+}
+
+// recorded collects the levels a bridged handler receives.
+type recorded struct {
+	mu     sync.Mutex
+	levels []slog.Level
+}
+
+// recordingHandler is a bridge stand-in that accepts everything and records
+// what it was handed.
+type recordingHandler struct {
+	rec *recorded
+}
+
+func (h *recordingHandler) Enabled(context.Context, slog.Level) bool { return true }
+func (h *recordingHandler) Handle(_ context.Context, r slog.Record) error {
+	h.rec.mu.Lock()
+	defer h.rec.mu.Unlock()
+	h.rec.levels = append(h.rec.levels, r.Level)
+	return nil
+}
+func (h *recordingHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
+func (h *recordingHandler) WithGroup(string) slog.Handler      { return h }
+
+// The fan-out keeps the base handler as the gate: a record below its level is
+// neither written nor exported, and an accepted record reaches both.
+func TestSlogHandlerFanoutFollowsBaseGate(t *testing.T) {
+	rec := &recorded{}
+	bridgeMu.Lock()
+	bridge = &recordingHandler{rec}
+	bridgeMu.Unlock()
+	t.Cleanup(clearSlogBridge)
+
+	var buf bytes.Buffer
+	logger := slog.New(SlogHandler(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	logger.Info("below the base gate")
+	logger.Warn("bridged record")
+	logger.With("attr", "value").Error("bridged with attrs")
+	logger.WithGroup("grp").Error("bridged with group")
+
+	if strings.Contains(buf.String(), "below the base gate") {
+		t.Fatal("a record below the base handler's level reached stderr")
+	}
+	for _, want := range []string{"bridged record", "bridged with attrs", "bridged with group"} {
+		if !strings.Contains(buf.String(), want) {
+			t.Fatalf("stderr output missing %q: %q", want, buf.String())
+		}
+	}
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	want := []slog.Level{slog.LevelWarn, slog.LevelError, slog.LevelError}
+	if len(rec.levels) != len(want) {
+		t.Fatalf("bridged levels = %v, want %v — levels must survive the bridge", rec.levels, want)
+	}
+	for i, l := range want {
+		if rec.levels[i] != l {
+			t.Fatalf("bridged levels = %v, want %v — levels must survive the bridge", rec.levels, want)
+		}
+	}
+}
+
+// Shutdown removes the bridge: loggers built afterwards get the base handler
+// back, so nothing fans out to a shut-down provider.
+func TestShutdownClearsSlogBridge(t *testing.T) {
+	prevTP, prevMP := otel.GetTracerProvider(), otel.GetMeterProvider()
+	t.Cleanup(func() {
+		otel.SetTracerProvider(prevTP)
+		otel.SetMeterProvider(prevMP)
+		clearSlogBridge()
+	})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv(envLogsEndpoint, srv.URL+"/v1/logs")
+
+	flush, err := Init(context.Background(), "test")
+	if err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+	base := slog.NewTextHandler(io.Discard, nil)
+	if got := SlogHandler(base); got == base {
+		t.Fatal("SlogHandler must bridge while the logs pipeline is active")
+	}
+	flush()
+	if got := SlogHandler(base); got != base {
+		t.Fatal("SlogHandler must be the identity again after Shutdown")
+	}
+}
+
+// When the log pipeline fails after the trace and metric pipelines were
+// built, they are shut down, no global is replaced and no bridge is installed.
+func TestInitLogExporterErrorInstallsNothing(t *testing.T) {
+	tp, mp := otel.GetTracerProvider(), otel.GetMeterProvider()
+	clearSlogBridge()
+	t.Setenv("OTEL_RESOURCE_ATTRIBUTES", "")
+	t.Setenv(envEndpoint, "http://collector:4318")
+	t.Setenv("OTEL_EXPORTER_OTLP_LOGS_CERTIFICATE", caCertPEM(t))
+	t.Setenv("OTEL_EXPORTER_OTLP_LOGS_INSECURE", "true")
+	shutdown, err := initFromEnv(context.Background(), "v1", envOf(map[string]string{envEndpoint: "http://collector:4318"}))
+	if err == nil || !strings.Contains(err.Error(), "log exporter") {
+		t.Fatalf("err = %v, want a log exporter error", err)
+	}
+	shutdown()
+	if otel.GetTracerProvider() != tp || otel.GetMeterProvider() != mp {
+		t.Fatal("a log exporter error must not install a provider")
+	}
+	base := slog.NewTextHandler(io.Discard, nil)
+	if got := SlogHandler(base); got != base {
+		t.Fatal("a log exporter error must not install the slog bridge")
 	}
 }

@@ -1,9 +1,11 @@
 // Package telemetry installs the OpenTelemetry SDK for the crux binary
 // (hivecommons/crux#19). The runtime records spans and kick metrics through
 // the OTel API alone; without a registered provider those are no-ops. Init
-// registers an OTLP/HTTP TracerProvider and MeterProvider, but only when the
-// standard OTEL_EXPORTER_OTLP_* environment names an endpoint. With none set
-// it changes nothing: the global providers stay the zero-cost no-ops.
+// registers an OTLP/HTTP TracerProvider and MeterProvider, and bridges the
+// process's slog records onto an OTLP/HTTP LoggerProvider (hivecommons/crux#254),
+// but only when the standard OTEL_EXPORTER_OTLP_* environment names an
+// endpoint. With none set it changes nothing: the global providers stay the
+// zero-cost no-ops and SlogHandler is the identity.
 //
 // Everything about the export — endpoint, headers, TLS, timeouts, service
 // name, resource attributes — comes from the standard OTel environment
@@ -60,20 +62,21 @@ type Shutdown func()
 
 func noopShutdown() {}
 
-// Init registers the OTLP trace and metric pipelines named by the environment
-// and returns the function that flushes them. version becomes service.version
-// on the resource. On error nothing is registered, the returned Shutdown is a
-// no-op, and the caller keeps running with no-op providers.
+// Init registers the OTLP trace, metric and log pipelines named by the
+// environment and returns the function that flushes them. version becomes
+// service.version on the resource. On error nothing is registered, the
+// returned Shutdown is a no-op, and the caller keeps running with no-op
+// providers.
 func Init(ctx context.Context, version string) (Shutdown, error) {
 	return initFromEnv(ctx, version, os.Getenv)
 }
 
 func initFromEnv(ctx context.Context, version string, getenv func(string) string) (Shutdown, error) {
-	traces, metrics := signalsEnabled(getenv)
-	if !traces && !metrics {
+	traces, metrics, logs := signalsEnabled(getenv)
+	if !traces && !metrics && !logs {
 		return noopShutdown, nil
 	}
-	for _, key := range []string{envProtocol, envTracesProtocol, envMetricsProtocol} {
+	for _, key := range []string{envProtocol, envTracesProtocol, envMetricsProtocol, envLogsProtocol} {
 		// Only OTLP over HTTP is linked into crux, keeping gRPC out of the
 		// module's dependency set; refuse rather than send protobuf-over-HTTP
 		// to a gRPC port.
@@ -87,8 +90,8 @@ func initFromEnv(ctx context.Context, version string, getenv func(string) string
 		return noopShutdown, err
 	}
 
-	// Build both pipelines before registering either global, so a failure
-	// on the second leaves no provider (and no shut-down provider) behind.
+	// Build every pipeline before registering any global, so a failure on a
+	// later one leaves no provider (and no shut-down provider) behind.
 	var (
 		tp    *sdktrace.TracerProvider
 		mp    *sdkmetric.MeterProvider
@@ -113,6 +116,17 @@ func initFromEnv(ctx context.Context, version string, getenv func(string) string
 		mp = sdkmetric.NewMeterProvider(sdkmetric.WithReader(sdkmetric.NewPeriodicReader(exp)), sdkmetric.WithResource(res))
 		stops = append(stops, mp.Shutdown)
 	}
+	if logs {
+		lp, err := newLogPipeline(ctx, res)
+		if err != nil {
+			for _, stop := range stops {
+				_ = stop(ctx)
+			}
+			return noopShutdown, fmt.Errorf("log exporter: %w", err)
+		}
+		stops = append(stops, lp.Shutdown)
+		installSlogBridge(lp, version)
+	}
 	if tp != nil {
 		otel.SetTracerProvider(tp)
 		otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}, propagation.Baggage{}))
@@ -133,25 +147,9 @@ func initFromEnv(ctx context.Context, version string, getenv func(string) string
 			if err := errors.Join(errs...); err != nil {
 				otel.Handle(err)
 			}
+			clearSlogBridge()
 		})
 	}, nil
-}
-
-// signalsEnabled reports which signals the environment asks crux to export:
-// a signal is on when the shared or its signal-specific endpoint is set, the
-// SDK is not disabled, and its OTEL_*_EXPORTER is not "none".
-func signalsEnabled(getenv func(string) string) (traces, metrics bool) {
-	if strings.EqualFold(strings.TrimSpace(getenv(envSDKDisabled)), "true") {
-		return false, false
-	}
-	shared := strings.TrimSpace(getenv(envEndpoint)) != ""
-	traces = (shared || strings.TrimSpace(getenv(envTracesEndpoint)) != "") && !exporterNone(getenv(envTracesExporter))
-	metrics = (shared || strings.TrimSpace(getenv(envMetricsEndpoint)) != "") && !exporterNone(getenv(envMetricsExporter))
-	return traces, metrics
-}
-
-func exporterNone(v string) bool {
-	return strings.EqualFold(strings.TrimSpace(v), "none")
 }
 
 // newResource identifies this process. The crux defaults come first so

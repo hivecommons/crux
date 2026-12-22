@@ -1,10 +1,13 @@
 # Runbook: OpenTelemetry signals
 
 Use these signals to locate user impact, then follow the linked incident steps.
-The `crux` binary exports metrics over OTLP/HTTP when an OTLP endpoint is
-configured and metrics are enabled. Without an SDK provider, instruments are
-no-ops. Hive running Crux in-process installs its own telemetry provider; the
-callback instruments are recorded by the process serving the callback API.
+The `crux` binary exports traces, metrics and logs over OTLP/HTTP when an OTLP
+endpoint is configured and the signal is enabled. Logs are the process's own
+`slog` records (warn level and above on stderr) bridged onto the OTel logs
+signal, so a collector receives the same records the box logs. Without an SDK
+provider, instruments are no-ops. Hive running Crux in-process installs its
+own telemetry provider; the callback instruments are recorded by the process
+serving the callback API.
 Missing data is not proof of health: check the exporter, collection and whether
 that component receives traffic. No metrics backend or alert thresholds are
 assumed here.
