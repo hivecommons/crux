@@ -438,7 +438,11 @@ a refusal.
   openhands, omnigent) launch as a bare binary.
 - `proxy`: the GitHub and inference proxy. Policy enforcement at the tool
   boundary: every agent write to GitHub and every model call goes through
-  it, with budgets and deny rules.
+  it, with budgets and deny rules. It is deliberately forge-specific —
+  GitHub, Linear and inference mediation as Hive wires it; a third party
+  composes governance from the domain-neutral mechanisms instead (see
+  "The MITM proxy stays forge-specific" in
+  [`runbooks/ROADMAP.md`](runbooks/ROADMAP.md)).
 - `sandbox`: the opt-in per-task rootless Podman container, with no
   credentials inside.
 - `kubejob`: the same sandbox as a Kubernetes Job.

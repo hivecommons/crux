@@ -600,6 +600,36 @@ Crux may host a caller's policy as a Hook, a Reconciler, a SecretProvider or
 a Launcher. It does not ship those policies as named concepts, and it does
 not grow a configuration surface for them.
 
+## The MITM proxy stays forge-specific
+
+The `proxy` package is runtime-level wiring, not a mechanism. It mediates
+GitHub, Linear and model inference as Hive wires it: `proxy/rules.go` maps
+a GitHub API (method, path-pattern) to the minimum `AgentMode` on the
+GitHub permission ladder, and `linear_rules.go` and
+`tunnel_egress_policy.go` carry their own per-system rule sets. That shape
+is a decision, not an omission, and this section is its record.
+
+The staged split carried "generic tool policy for the MITM proxy (rules
+are GitHub-shaped today)" as remaining work
+([hivecommons/hive#14138](https://github.com/hivecommons/hive/issues/14138)),
+and the spec issue spun out for it
+([hivecommons/hive#14228](https://github.com/hivecommons/hive/issues/14228))
+closed as completed during the October 2026 cutover cleanup with no spec
+posted, so the thread was dropped without a decision. The decision is: the
+proxy stays forge-specific, and a generic operation/principal policy seam
+is not a crux work item. Third-party governance does not plug into the
+proxy's rule engine; it composes the four mechanisms above, per the
+decision on [#224](https://github.com/hivecommons/crux/issues/224) — a
+forge that wants ordered checks in front of its writes implements them as
+`gate.Hook`s, journals them through `effectledger` and records them in
+`audit`.
+
+The bar for revisiting this is the admission test's "Second consumer"
+row: a named consumer with a tracked commitment to adopt proxy mediation
+for a forge that is not GitHub or Linear. Until one exists, the seam stays
+undefined
+([#236](https://github.com/hivecommons/crux/issues/236)).
+
 ## Sequencing
 
 Do not widen the surface yet. Hive v7 is the crux-based line, and it has to
