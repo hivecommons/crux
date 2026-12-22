@@ -1,16 +1,11 @@
 package agent
 
 import (
-	"errors"
-	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
-	"strings"
 	"testing"
 
 	"github.com/hivecommons/crux/config"
-	"github.com/hivecommons/crux/internal/testutil"
 )
 
 const piIdlePane = `╭──────────────────────────────────────────────╮
@@ -29,33 +24,6 @@ func TestPiPaneReadiness(t *testing.T) {
 	}
 	if !paneShowsInputPrompt(piIdlePane) {
 		t.Fatal("paneShowsInputPrompt must treat a live pi status bar as input-ready")
-	}
-}
-
-func TestDockerfileInstallsPiCLI(t *testing.T) {
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	dockerfile := filepath.Clean(filepath.Join(filepath.Dir(file), "..", "..", "Dockerfile"))
-	body, err := os.ReadFile(dockerfile)
-	if errors.Is(err, fs.ErrNotExist) {
-		// src/Dockerfile belongs to the hive root module; absent when the crux
-		// module is built standalone (hivecommons/crux).
-		testutil.SkipUnlessRequired(t, "src/Dockerfile is not part of the crux module (standalone build)")
-	}
-	if err != nil {
-		t.Fatalf("read Dockerfile: %v", err)
-	}
-	text := string(body)
-	for _, want := range []string{
-		"ARG PI_VERSION=", "@earendil-works/pi-coding-agent@${PI_VERSION}",
-		// The Kiro API-key provider ships pinned and loads via piLaunchCmd.
-		"ARG PI_KIRO_API_VERSION=", "\"pi-kiro-api@${PI_KIRO_API_VERSION}\"",
-	} {
-		if !strings.Contains(text, want) {
-			t.Fatalf("Dockerfile must install pi CLI; missing %q", want)
-		}
 	}
 }
 

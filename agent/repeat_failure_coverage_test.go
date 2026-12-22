@@ -1,8 +1,6 @@
 package agent
 
 import (
-	"errors"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/hivecommons/crux/config"
-	"github.com/hivecommons/crux/internal/testutil"
 )
 
 // rfCoverageRow returns backend's row of the coverage table.
@@ -96,41 +93,5 @@ func TestRepeatFailureCoverageRowsAreHonest(t *testing.T) {
 	}
 	if RepeatFailureBackendCovered("no-such-backend") {
 		t.Error("an unknown backend must not be covered")
-	}
-}
-
-// TestRepeatFailureCoverageDocsMatchCode is C13/C-AC11: the repeated-failure
-// table in docs/backend-support-tiers.md is exactly the rendered code table,
-// so a row changed only in the docs fails here.
-func TestRepeatFailureCoverageDocsMatchCode(t *testing.T) {
-	raw, err := os.ReadFile("../../docs/backend-support-tiers.md")
-	if errors.Is(err, fs.ErrNotExist) {
-		// src/docs belongs to the hive tree; absent when the crux module is
-		// built standalone (hivecommons/crux). The parity is hive's to keep.
-		testutil.SkipUnlessRequired(t, "src/docs/backend-support-tiers.md is not part of the crux module (standalone build)")
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	doc := string(raw)
-	const heading = "## Repeated-failure check"
-	start := strings.Index(doc, heading)
-	if start < 0 {
-		t.Fatalf("backend-support-tiers.md has no %q section", heading)
-	}
-	section := doc[start+len(heading):]
-	if end := strings.Index(section, "\n## "); end >= 0 {
-		section = section[:end]
-	}
-	var got []string
-	for _, line := range strings.Split(section, "\n") {
-		if strings.HasPrefix(line, "| `") {
-			got = append(got, line)
-		}
-	}
-	want := RepeatFailureCoverageMarkdownRows()
-	if !slices.Equal(got, want) {
-		t.Errorf("docs repeated-failure table differs from the code table (crux/agent/repeat_failure_coverage.go).\nwant rows:\n%s\n\ngot rows:\n%s",
-			strings.Join(want, "\n"), strings.Join(got, "\n"))
 	}
 }
