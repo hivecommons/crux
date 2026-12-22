@@ -26,11 +26,12 @@ import (
 //
 // CRUX_SESSION_BACKEND picks the arm (libghostty needs -tags libghostty).
 const (
-	abEnv       = "CRUX_SB_AB"        // non-empty enables TestAB
-	abNsEnv     = "CRUX_SB_AB_NS"     // session counts, default 1,20,50
-	abArgvEnv   = "CRUX_SB_AB_ARGV"   // real CLI argv, split on spaces; default synthetic
-	abSettleEnv = "CRUX_SB_AB_SETTLE" // how long the sessions may take to settle, default 20s
-	abOutEnv    = "CRUX_SB_AB_OUT"    // append the JSON result line to this file
+	abEnv       = "CRUX_SB_AB"         // non-empty enables TestAB
+	abNsEnv     = "CRUX_SB_AB_NS"      // session counts, default 1,20,50
+	abArgvEnv   = "CRUX_SB_AB_ARGV"    // real CLI argv, split on spaces; default synthetic
+	abSettleEnv = "CRUX_SB_AB_SETTLE"  // how long the sessions may take to settle, default 20s
+	abOutEnv    = "CRUX_SB_AB_OUT"     // append the JSON result line to this file
+	abPassEnv   = "CRUX_SB_AB_PASSENV" // comma-separated names copied from the test's env into each session
 
 	abDriverEnv = "CRUX_SB_AB_DRIVER" // internal: worker pid file of the crash-test child
 
@@ -71,7 +72,8 @@ func TestAB(t *testing.T) {
 			t.Fatalf("%s: %v", abSettleEnv, err)
 		}
 	}
-	res := abRun(t, b, abCounts(t, os.Getenv(abNsEnv)), strings.Fields(os.Getenv(abArgvEnv)), settle)
+	res := abRun(t, b, abCounts(t, os.Getenv(abNsEnv)), strings.Fields(os.Getenv(abArgvEnv)),
+		abPassedEnv(os.Getenv(abPassEnv)), settle)
 	line, err := json.Marshal(res)
 	if err != nil {
 		t.Fatal(err)
@@ -103,7 +105,7 @@ func TestABSmoke(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			res := abRun(t, b, []int{1, 2}, nil, 10*time.Second)
+			res := abRun(t, b, []int{1, 2}, nil, nil, 10*time.Second)
 			line, err := json.Marshal(res)
 			if err != nil {
 				t.Fatal(err)
@@ -135,9 +137,27 @@ func TestABSmoke(t *testing.T) {
 	}
 }
 
+// abPassedEnv returns NAME=value for each comma-separated name in v that is
+// set. The seam passes a session only its allowlisted environment, so a real
+// CLI behind a TLS-intercepting proxy needs the proxy and CA variables named
+// here (for example HTTPS_PROXY,NODE_EXTRA_CA_CERTS). Only the names reach
+// the result line, never the values.
+func abPassedEnv(v string) []string {
+	var env []string
+	for _, name := range strings.Split(v, ",") {
+		if name = strings.TrimSpace(name); name == "" {
+			continue
+		}
+		if val, ok := os.LookupEnv(name); ok {
+			env = append(env, name+"="+val)
+		}
+	}
+	return env
+}
+
 // abRun measures b at each session count in ns. An empty argv means the
-// synthetic workload.
-func abRun(t *testing.T, b Backend, ns []int, argv []string, settle time.Duration) abResult {
+// synthetic workload; env is added to every session's environment.
+func abRun(t *testing.T, b Backend, ns []int, argv, env []string, settle time.Duration) abResult {
 	t.Helper()
 	res := abResult{Backend: b.Kind(), Workload: strings.Join(argv, " ")}
 	synthetic := len(argv) == 0
@@ -155,7 +175,7 @@ func abRun(t *testing.T, b Backend, ns []int, argv []string, settle time.Duratio
 	})
 	for _, n := range ns {
 		for len(sessions) < n {
-			s, err := b.Spawn(SpawnOptions{ID: fmt.Sprintf("ab-%d", len(sessions)), Argv: argv})
+			s, err := b.Spawn(SpawnOptions{ID: fmt.Sprintf("ab-%d", len(sessions)), Argv: argv, Env: env})
 			if err != nil {
 				t.Fatalf("Spawn at N=%d: %v", len(sessions), err)
 			}
@@ -371,4 +391,17 @@ func TestABDriver(t *testing.T) {
 		t.Fatal(err)
 	}
 	time.Sleep(30 * time.Second) // killed long before this
+}
+
+func TestABPassedEnv(t *testing.T) {
+	t.Setenv("CRUX_AB_PASS_A", "a=1")
+	t.Setenv("CRUX_AB_PASS_B", "")
+	got := abPassedEnv(" CRUX_AB_PASS_A, ,CRUX_AB_PASS_B,CRUX_AB_PASS_UNSET")
+	want := []string{"CRUX_AB_PASS_A=a=1", "CRUX_AB_PASS_B="}
+	if !slices.Equal(got, want) {
+		t.Errorf("abPassedEnv = %q, want %q", got, want)
+	}
+	if got := abPassedEnv(""); got != nil {
+		t.Errorf("abPassedEnv(\"\") = %q, want nil", got)
+	}
 }
