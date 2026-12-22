@@ -191,6 +191,16 @@ token on the work-services routes (default `$CRUX_OPERATOR_NAME`, then
 `operator`), and `--runs-config` points at an opt-in contained-run backend
 configuration file (default `$CRUX_RUNS_CONFIG`).
 
+Programs other than you can drive a serve too. The work services
+([#114](https://github.com/hivecommons/crux/issues/114)) — pinned
+checkouts, contained runs, human gates, the command log, turn signals,
+schema-checked agent steps and saved run results — let a driver run work
+through crux and get proof of what happened. If you are writing one,
+[`docs/work-services-integration-guide.md`](docs/work-services-integration-guide.md)
+is the document to wire up from: the verbs with copy-pasteable requests,
+auth in both flavors, and the failure drills to run before trusting your
+wiring.
+
 When a running service misbehaves (`/v1/health` fails, an agent is stuck,
 a release has to be withdrawn), start from the
 [runbooks index](runbooks/README.md).
