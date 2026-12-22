@@ -83,6 +83,9 @@ func (e *Env) cmdServe(ctx context.Context, opts globalOptions, args []string) i
 
 	srv := serve.New(rt)
 	srv.Token = cfg.Token
+	// The build the wire API's same-version policy is checked against
+	// (#279): Health.Build is what `crux --version` prints here.
+	srv.Version = e.version()
 	if operatorName == "" {
 		operatorName = os.Getenv(config.ServeOperatorNameEnvVar)
 	}

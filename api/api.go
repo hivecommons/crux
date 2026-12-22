@@ -12,6 +12,12 @@
 // text/event-stream, one JSON object per `data:` line, `event:` naming the
 // type.
 //
+// The API is same-version only (#279): a client and a server must come from
+// the same release or the same commit of this module. The v1 prefix is a
+// path namespace, not a compatibility promise; routes may change during
+// 0.x. The server states its build on /v1/health (Health.Build) and
+// CheckVersion compares it with a client's build.
+//
 // The CLI-shaped endpoints mirror one `crux` CLI verb each and the
 // crux.Runtime methods that verb maps onto:
 //
@@ -34,12 +40,21 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
 // Version is the API version every route is prefixed with.
 const Version = "v1"
+
+// UnknownBuild is the build version a binary reports when it was built
+// without one: a plain `go build` of a checkout, or `go test`. The server
+// may report it on Health.Build and a client may offer it as its own
+// version; CheckVersion reads it as "names no version", never as a
+// mismatch. cli.DefaultVersion matches it.
+const UnknownBuild = "dev"
 
 // Routes. Agent routes take the agent's name or ID in place of {name}; use
 // AgentPath and friends to build them.
@@ -91,6 +106,11 @@ const (
 type Health struct {
 	// Version is the API version the server speaks.
 	Version string `json:"version"`
+	// Build is the server's build version, what `crux --version` prints
+	// in the serving process (#279): a release tag, CI's ci-<commit>, or
+	// UnknownBuild when it was built without one. The wire API is
+	// same-version only; CheckVersion compares it with a client's build.
+	Build string `json:"build,omitempty"`
 	// Agents is how many definitions the runtime holds.
 	Agents int `json:"agents"`
 	// Background lists the crux.Background loops the server runs in-process
@@ -147,6 +167,63 @@ type HiveCallback struct {
 	FailedCalls int `json:"failed_calls,omitempty"`
 	// LastSuccess is when a call last reached hive; absent if never.
 	LastSuccess *time.Time `json:"last_success,omitempty"`
+}
+
+// ErrVersionMismatch is what CheckVersion returns when a client build and
+// a server build are both known and are neither the same release nor the
+// same commit.
+var ErrVersionMismatch = errors.New("crux client and server builds differ")
+
+// CheckVersion applies the wire API's same-version policy (#279): a client
+// and a server must come from the same release or the same commit.
+// clientVersion is the caller's build — what its `crux --version` would
+// print, or the module version it linked — and serverBuild is Health.Build.
+// Both known and equal passes; both known and ending in the same
+// abbreviated commit id passes (a ci-<sha> server against a pseudo-version
+// pin of the same commit); anything else with both known is a mismatch. A
+// version that is empty, UnknownBuild or "(devel)" (build info's marker
+// for a plain build) names no release and no commit: the answer is
+// "unknown", not a mismatch, and the check passes.
+func CheckVersion(clientVersion, serverBuild string) error {
+	if unknownBuild(clientVersion) || unknownBuild(serverBuild) {
+		return nil
+	}
+	if clientVersion == serverBuild {
+		return nil
+	}
+	if c, ok := commitID(clientVersion); ok {
+		if s, ok := commitID(serverBuild); ok && c == s {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w (client %s, server %s)", ErrVersionMismatch, clientVersion, serverBuild)
+}
+
+// unknownBuild reports whether v names no version a policy check can use.
+func unknownBuild(v string) bool {
+	return v == "" || v == UnknownBuild || v == "(devel)"
+}
+
+// commitID returns the abbreviated commit id a build version ends with:
+// "ci-<sha>" is what CI builds report (main.version set from GITHUB_SHA)
+// and "v0.0.0-<timestamp>-<sha>" is a pseudo-version pin of a branch. ok is
+// false when the version names no commit (a release tag like v0.7.1) or
+// the trailing segment is not a hex commit id.
+func commitID(v string) (string, bool) {
+	dash := strings.LastIndexByte(v, '-')
+	if dash < 0 {
+		return "", false
+	}
+	id := v[dash+1:]
+	if len(id) < 7 || len(id) > 14 {
+		return "", false
+	}
+	for _, c := range id {
+		if !strings.ContainsRune("0123456789abcdef", c) {
+			return "", false
+		}
+	}
+	return id, true
 }
 
 // Process is the wire projection of one agent: what `crux ps --json` prints,

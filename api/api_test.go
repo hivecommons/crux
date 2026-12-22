@@ -131,3 +131,43 @@ func TestWriteEventRejectsUnmarshalable(t *testing.T) {
 		t.Fatal("expected a marshal error")
 	}
 }
+
+func TestCheckVersion(t *testing.T) {
+	cases := []struct {
+		name         string
+		client       string
+		server       string
+		wantMismatch bool
+	}{
+		{"same release", "v0.7.1", "v0.7.1", false},
+		{"different release", "v0.7.0", "v0.7.1", true},
+		{"client unknown empty", "", "v0.7.1", false},
+		{"client unknown dev", UnknownBuild, "v0.7.1", false},
+		{"client unknown devel", "(devel)", "v0.7.1", false},
+		{"server unknown empty", "v0.7.1", "", false},
+		{"server unknown dev", "v0.7.1", UnknownBuild, false},
+		{"server unknown devel", "v0.7.1", "(devel)", false},
+		{"same commit ci and pseudo-version", "ci-1a2b3c4d5e6f", "v0.0.0-20261222000000-1a2b3c4d5e6f", false},
+		{"different commit", "ci-1a2b3c4d5e6f", "ci-1a2b3c4d5e60", true},
+		{"tag versus ci build", "v0.7.1", "ci-1a2b3c4d5e6f", true},
+		{"tag versus pseudo-version", "v0.7.1", "v0.0.0-20261222000000-1a2b3c4d5e6f", true},
+		{"non-hex suffix is not a commit", "v0.0.0-smoke", "v0.7.1", true},
+		{"pre-release tag is not a commit", "v0.7.1-rc12345", "v0.7.1", true},
+	}
+	for _, c := range cases {
+		err := CheckVersion(c.client, c.server)
+		if c.wantMismatch {
+			if !errors.Is(err, ErrVersionMismatch) {
+				t.Errorf("%s: CheckVersion(%q, %q) = %v, want a mismatch", c.name, c.client, c.server, err)
+				continue
+			}
+			if !strings.Contains(err.Error(), c.client) || !strings.Contains(err.Error(), c.server) {
+				t.Errorf("%s: mismatch message names no build: %v", c.name, err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%s: CheckVersion(%q, %q) = %v, want nil", c.name, c.client, c.server, err)
+		}
+	}
+}

@@ -64,12 +64,43 @@ case "$(tr -d ' \n' <"$SMOKE_DIR/ps.json")" in
 esac
 
 # Health: the API's GET /v1/health, the equivalent of a `crux health` verb.
+health=""
 if command -v curl >/dev/null 2>&1; then
   health=$(curl -fsS --unix-socket "$SOCK" http://crux/v1/health) || fail "GET /v1/health failed"
   echo "smoke: health $health"
 else
   echo "smoke: curl not found; skipping GET /v1/health"
 fi
+
+# The same-version policy (#279): the server states its build on
+# /v1/health, and a client built from a different known version must warn
+# on stderr and still run. A server that names no version ("dev", a plain
+# `go build`) cannot be checked, so the skew assertion is skipped.
+case "$health" in
+  "")
+    echo "smoke: no health answer; skipping version-skew check"
+    ;;
+  *'"build":"dev"'*|*'"build":""'*)
+    echo "smoke: server names no build version; skipping version-skew check"
+    ;;
+  *'"build":"'*)
+    echo "smoke: building a mismatched-version client"
+    (cd "$here" && go build -trimpath -ldflags "-X main.version=v0.0.0-smoke" -o "$SMOKE_DIR/crux-skew" ./cmd/crux) ||
+      fail "go build mismatched client failed"
+    if "$SMOKE_DIR/crux-skew" --server "$SOCK" ps >"$SMOKE_DIR/ps-skew.out" 2>"$SMOKE_DIR/ps-skew.err"; then
+      grep -q "same-version only" "$SMOKE_DIR/ps-skew.err" || {
+        cat "$SMOKE_DIR/ps-skew.err" >&2
+        fail "mismatched client did not warn about the version skew"
+      }
+    else
+      cat "$SMOKE_DIR/ps-skew.err" >&2
+      fail "mismatched client failed to run ps"
+    fi
+    ;;
+  *)
+    echo "smoke: health answer carries no build; skipping version-skew check"
+    ;;
+esac
 
 # A missing token must not be needed on the socket; an unknown agent is a
 # clean usage-class error, not a crash.

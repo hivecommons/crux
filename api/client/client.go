@@ -50,6 +50,12 @@ type Runtime struct {
 	// Timeout bounds calls that have no context parameter; zero means
 	// DefaultTimeout.
 	Timeout time.Duration
+	// Version is the crux module version this Runtime was linked from,
+	// compared with the server's Health.Build by Ready (a warning through
+	// Logger) and by CheckVersion (#279): the wire API is same-version
+	// only. Wrap fills it from the build info; a host may set it to the
+	// version it actually deployed, or clear it to opt out of the check.
+	Version string
 
 	mu            sync.Mutex
 	kickObserver  func(agentName, event, detail string)
@@ -70,7 +76,7 @@ func New(addr, token string) (*Runtime, error) {
 
 // Wrap returns a Runtime over an existing api.Client.
 func Wrap(c *api.Client) *Runtime {
-	return &Runtime{c: c, Logger: slog.New(slog.DiscardHandler), retry: eventsRetry}
+	return &Runtime{c: c, Logger: slog.New(slog.DiscardHandler), retry: eventsRetry, Version: ModuleVersion()}
 }
 
 // Client returns the underlying api.Client.
@@ -78,7 +84,11 @@ func (r *Runtime) Client() *api.Client { return r.c }
 
 // Ready blocks until the server answers its health route or ctx ends.
 func (r *Runtime) Ready(ctx context.Context, interval time.Duration) error {
-	return r.c.WaitReady(ctx, interval)
+	if err := r.c.WaitReady(ctx, interval); err != nil {
+		return err
+	}
+	r.warnVersionSkew(ctx)
+	return nil
 }
 
 func (r *Runtime) ctx() (context.Context, context.CancelFunc) {

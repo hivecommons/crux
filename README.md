@@ -442,7 +442,7 @@ Routes that mirror a CLI verb:
 
 | Route | Verb | What it does |
 |---|---|---|
-| `/v1/health` | GET | Server is up. Agent count, uptime, hive callback state. |
+| `/v1/health` | GET | Server is up. Agent count, uptime, hive callback state, server build. |
 | `/v1/agents` | GET | List agents (`crux ps`). |
 | `/v1/agents` | POST | Add a definition and start it (`crux run`). |
 | `/v1/agents/{name}` | GET | One agent's status. |
@@ -515,6 +515,26 @@ routes: `Health`, `List`, `Get`, `Run`, `Logs`, `FollowLogs`, `Kick`,
 other route. [`api/client`](api/client) goes one step further:
 `client.Runtime` is a full `crux.Runtime` over the API, and is what
 `runtime.New` returns when `CRUX_MODE=sidecar`.
+
+#### Wire API compatibility
+
+The wire API is **same-version only**: a client and a server must come
+from the same release, or from the same commit. The `v1` in the route
+paths is a namespace, not a compatibility promise — routes are still added
+during 0.x, and no route change is marked as breaking. The server states
+its build on `/v1/health` (`build`, what `crux --version` prints in the
+serving process), and the clients this repository ships check it:
+`crux --server` warns on stderr when the server's build is known and
+differs from its own, and `client.Runtime` (the sidecar mode) logs the
+same warning through its `Logger` on `Ready` and offers `CheckVersion`
+for a host that wants to refuse the skew instead of warning. A build
+without a version — a plain `go build`, which reports `dev` — names no
+release and no commit, so it is never warned about. Revisit this when a
+second consumer exists or the governance packages' stability bar
+([#251](https://github.com/hivecommons/crux/issues/251)) reaches the wire
+API: the alternative is a supported skew window (a client from release N
+against a server from N or N-1) with a CI lane that builds the two sides
+from different commits.
 
 #### Opt-in lane routes
 
