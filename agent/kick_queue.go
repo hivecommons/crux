@@ -158,6 +158,7 @@ func (q *kickQueue) turnEnded(agent string, outcome KickOutcome, now time.Time) 
 	}
 	delete(q.inflight, agent)
 	q.settleLocked(item.id, crux.KickPhaseCompleted, "", outcome.Kind, now)
+	recordQueuedKickOutcome(agent, queuedKickCompleted)
 }
 
 // EnqueueKick appends a kick to the agent's bounded FIFO and returns its kick
@@ -219,6 +220,7 @@ func (m *Manager) enqueueKickLocked(name, kickID, message string) (string, error
 	}
 	if size := kickQueueSize(); len(q.pending[name]) >= size {
 		q.mu.Unlock()
+		recordQueuedKickOutcome(name, queuedKickQueueFull)
 		return "", fmt.Errorf("%w: agent %s has %d kicks waiting", crux.ErrKickQueueFull, name, size)
 	}
 	q.pending[name] = append(q.pending[name], &queuedKick{id: kickID, agent: name, message: message})
@@ -228,6 +230,10 @@ func (m *Manager) enqueueKickLocked(name, kickID, message string) (string, error
 	start := !q.pumping[name]
 	q.pumping[name] = true
 	q.mu.Unlock()
+
+	// Feed the depth gauges (kick_queue_metrics.go). Idempotent, and outside
+	// q.mu by contract.
+	observeKickQueue(q)
 
 	if start {
 		go m.pumpKickQueue(name)
@@ -253,6 +259,27 @@ func (m *Manager) KickQueueDepth(name string) int {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	return len(q.pending[name])
+}
+
+// snapshot reports each agent's queue depth and oldest waiting age for the
+// queued-kick gauges (kick_queue_metrics.go). Called from the metrics
+// callback, which holds no manager lock.
+func (q *kickQueue) snapshot() []queuedKickSnapshot {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	now := time.Now()
+	out := make([]queuedKickSnapshot, 0, len(q.pending))
+	for role, items := range q.pending {
+		if len(items) == 0 {
+			continue
+		}
+		s := queuedKickSnapshot{role: role, depth: len(items)}
+		if st := q.statuses[items[0].id]; st != nil && !st.QueuedAt.IsZero() {
+			s.oldestWait = now.Sub(st.QueuedAt)
+		}
+		out = append(out, s)
+	}
+	return out
 }
 
 // InFlightKickID returns the ID of the queued kick whose turn the agent is
@@ -285,8 +312,12 @@ func (m *Manager) pumpKickQueue(name string) {
 		st := q.statuses[head.id]
 		if st != nil && now.Sub(st.QueuedAt) > kickQueueWaitTimeout() {
 			q.pending[name] = items[1:]
-			q.settleLocked(head.id, crux.KickPhaseFailed, fmt.Sprintf(kickQueueErrWaitTimeout, kickQueueWaitTimeout()), "", now)
+			errMsg := fmt.Sprintf(kickQueueErrWaitTimeout, kickQueueWaitTimeout())
+			q.settleLocked(head.id, crux.KickPhaseFailed, errMsg, "", now)
 			q.mu.Unlock()
+			recordQueuedKickOutcome(name, queuedKickWaitTimeout)
+			m.logger.Warn("queued kick failed: agent did not become idle in time",
+				"agent", name, "kick", head.id, "error", errMsg)
 			continue
 		}
 		q.mu.Unlock()
@@ -328,6 +359,8 @@ func (m *Manager) pumpKickQueue(name string) {
 			}
 			m.mu.RUnlock()
 		}
+		var wait time.Duration
+		waited := false
 		q.mu.Lock()
 		if err != nil {
 			delete(q.inflight, name)
@@ -337,9 +370,23 @@ func (m *Manager) pumpKickQueue(name string) {
 			if st := q.statuses[head.id]; st != nil && !st.Terminal() {
 				st.Phase = crux.KickPhaseDelivered
 				st.DeliveredAt = delivered
+				if !st.QueuedAt.IsZero() {
+					wait = delivered.Sub(st.QueuedAt)
+					waited = true
+				}
 			}
 		}
 		q.mu.Unlock()
+		if err != nil {
+			recordQueuedKickOutcome(name, queuedKickDeliverError)
+			m.logger.Warn("queued kick delivery failed",
+				"agent", name, "kick", head.id, "error", err)
+		} else {
+			recordQueuedKickOutcome(name, queuedKickDelivered)
+			if waited {
+				recordQueuedKickWait(name, wait)
+			}
+		}
 	}
 }
 
@@ -380,9 +427,15 @@ func (m *Manager) kickQueueAgentIdle(name string, now time.Time) bool {
 			return false
 		}
 		delete(q.inflight, name)
-		q.settleLocked(item.id, crux.KickPhaseFailed, fmt.Sprintf(kickQueueErrTurnTimeout, turnTimeout), "", now)
+		errMsg := fmt.Sprintf(kickQueueErrTurnTimeout, turnTimeout)
+		q.settleLocked(item.id, crux.KickPhaseFailed, errMsg, "", now)
+		q.mu.Unlock()
+		recordQueuedKickOutcome(name, queuedKickTurnTimeout)
+		m.logger.Warn("queued kick failed: turn did not end in time",
+			"agent", name, "kick", item.id, "error", errMsg)
+	} else {
+		q.mu.Unlock()
 	}
-	q.mu.Unlock()
 
 	if d, ok := m.kickDispatches.get(name); ok && d.Pending() {
 		return false
