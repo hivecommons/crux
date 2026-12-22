@@ -290,7 +290,9 @@ What is not there yet:
   default until the remaining stages prove parity.
 - Credential callbacks are partial. The goal is that Crux never holds a
   long-lived GitHub key and asks Hive for short, scoped tokens instead.
-  The remaining paths are enumerated and tracked in #293; the goal is met
+  The remaining paths are enumerated and tracked in #293, with the
+  per-path audit in [`docs/credential-custody.md`](docs/credential-custody.md);
+  the goal is met
   when every path there is converted or explicitly accepted with a
   recorded reason, and this bullet is then rewritten to say so.
 - The per-task sandbox is opt-in. Four runtimes ship, all opt-in: a
