@@ -38,6 +38,8 @@ in a row have the same attributes.
 | `crux.substratebridge.request.duration` | Histogram | `surface`, `route`, `status_class`, `code` |
 | `crux.substratebroker.requests` | Counter | `route`, `status_class`, `code` |
 | `crux.substratebroker.request.duration` | Histogram | `route`, `status_class`, `code` |
+| `crux.lanes.operations` | Counter | `lane.operation`, `lane.id`, `outcome` |
+| `crux.lanes.operation.duration` | Histogram | `lane.operation`, `lane.id`, `outcome` |
 
 Attribute domains:
 
@@ -89,6 +91,18 @@ Attribute domains:
   `forbidden`, `not_found`, `method_not_allowed`, `too_large`,
   `unprocessable`, `unavailable` (503), or `other`. Each is recorded by the
   process serving it, so only a Substrate deployment emits them.
+- Lane broker `lane.operation` is `publish`, `replay`, `claim`, `ack`,
+  `nack`, `renew`, or `recover`; group inspection is not recorded.
+  `lane.id` is a lane configured on the broker, or `unknown` for any other
+  lane ID a caller sends, so caller input never adds a series; no project,
+  group, receipt or message ID is recorded. `outcome` is `ok`, `empty` (a
+  claim found no claimable work), `invalid`, `forbidden`, `conflict`,
+  `cursor` (invalid or expired replay cursor), `stale` (stale receipt),
+  `capacity`, `unavailable` (NATS unreachable), `cancelled`, `timeout`, or
+  `error`. Only a server configured for lanes emits them. The broker also
+  logs one `lanes: broker connection lost; reconnecting` warning when its
+  NATS connection drops and one `lanes: broker connection restored` line
+  when it comes back; neither line includes the server URL.
 
 ## User-impact signals
 
@@ -107,9 +121,10 @@ ratios, not SLOs or alert thresholds.
 | Watchdog actions | `crux.watchdog.restarts` by `outcome` and `crux.watchdog.escalations` are event counts, not failure ratios: a restart is the watchdog already reacting, and any escalation means an agent hit the crash-loop cap and is paused until an operator resumes it. A rising `wedged_timeout` or `failed` rate means the restart path itself is suspect. `crux.watchdog.liveness.transitions` shows which classes agents are falling from and to; flapping (repeated transitions on one agent) shows as a high transition rate. | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
 | Callback failures | `crux.callback.requests` with `status_class=5xx` / all callback requests; inspect `capability` and `code`, and review 4xx refusals separately. Requests that never reach the callback server are not counted. | [Is the hive callback reachable?](agent-not-working.md#2-is-the-hive-callback-reachable) |
 | Substrate kick failures | `crux.substratebridge.requests` with `status_class=5xx` / all bridge requests, and the same ratio for `crux.substratebroker.requests`; group by `route` and `code`. Review broker `forbidden` and `unprocessable` separately: they are usually writes the broker refused, but a sudden rise in `forbidden` across all routes can mean the egress gateway path is broken. | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
+| Lane broker failures | `crux.lanes.operations` with `outcome` in `unavailable`, `timeout` or `error` / all lane operations; group by `lane.operation` and `lane.id`. `empty` is an idle claim, not a failure; review `invalid`, `forbidden`, `conflict`, `cursor`, `stale` and `capacity` separately as caller-side refusals. A burst of `unavailable` across every operation means the NATS connection is down: look for the broker's disconnect log line. | [Is the server up?](agent-not-working.md#1-is-the-server-up) |
 | Inference failures | `crux.proxy.inference.requests` with `status_class=5xx` / all inference requests; inspect `outcome` and 4xx separately. | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
 
-For slow serve, kick, callback, substrate or inference operations, inspect the matching
+For slow serve, kick, callback, substrate, lane or inference operations, inspect the matching
 `duration` histogram by its attributes and follow the same investigation link.
 Inference retries and timeouts are event counts, not necessarily failed
 requests: several retries can belong to one request, and an idle timeout can
