@@ -12,6 +12,15 @@ on:
   # Dispatchable so the sessionbackend A/B rows can be refreshed on main
   # without a PR (the libghostty job runs both arms and files the artifact).
   workflow_dispatch:
+  # crux#276: between pushes nothing re-validated main. govulncheck (the
+  # gomod ecosystem is deliberately off in dependabot.yml), the runner
+  # images the macOS build/smoke lanes ride, and the -race suite's flakes
+  # all only got a chance to surface when a PR happened. Weekly, every
+  # lane below re-runs on main with no human activity. Saturday 05:00 UTC:
+  # clear of nightly.yml's 03:00 UTC daily ./agent lane, and a quiet
+  # weekend window where a red run is easiest to spot.
+  schedule:
+    - cron: '0 5 * * 6'
 
 permissions:
   contents: read
