@@ -76,8 +76,9 @@ func TestDeduplicateBlocksMatchesReference(t *testing.T) {
 	// lane's wall clock by itself. Under -short (what CI runs) the
 	// differential check is capped at 128 lines, which still exercises the
 	// same near-repeat shape; the full-size oracle runs in unshortened local
-	// and nightly runs, and TestDeduplicateBlocksFullBufferIsFast keeps the
-	// optimized implementation honest at full size in every mode.
+	// runs and the nightly workflow (.github/workflows/nightly.yml), and
+	// TestDeduplicateBlocksFullBufferIsFast keeps the optimized
+	// implementation honest at full size in every mode.
 	fullSize := outputBufferCapacity
 	if testing.Short() {
 		fullSize = 128

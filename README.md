@@ -27,11 +27,12 @@ try to do things they were never asked to do. Crux handles that part:
   A proxy is a middle step that sees each request before it goes out, so
   it can log the request or refuse it. Crux also has tool approval (an
   allow list of what an agent may call) and an opt-in sandbox (a separate
-  container or Kubernetes Job for each piece of work). These parts are
-  wired up by Hive today; a plain `crux run` on your laptop does not turn
-  them on for you. The domain-neutral mechanisms that stack is built
-  from — the effect ledger, the audit chain, the gate pipeline and the
-  sandbox profiles — are plain Go packages you can use without Hive; see
+  container, Kubernetes Job or isolated runtime for each piece of work).
+  These parts are wired up by Hive today; a plain `crux run` on your
+  laptop does not turn them on for you. The domain-neutral mechanisms
+  that stack is built from — the effect ledger, the audit chain, the
+  gate pipeline and the sandbox profiles — are plain Go packages you
+  can use without Hive; see
   [Governance without Hive](#governance-without-hive).
 
 Hive has run this engine in the open on real repositories. In one five-day
@@ -172,6 +173,19 @@ refuses to start without a token. Set `CRUX_TOKEN` instead of passing
 [`crux serve`](https://github.com/hivecommons/hive/blob/v6/src/docs/crux-serve.md)
 page; the Go client lives in `github.com/hivecommons/crux/api`.
 
+`crux serve` starts the pinned-checkout work service **off**: until it is
+given an allowlist, every `crux checkout add` against it is refused. Turn
+it on with `--checkout-allow`, a comma-separated list of repository URL
+prefixes the service may clone (`$CRUX_CHECKOUT_ALLOWLIST` stands in for
+the flag). `--checkout-dir` says where the checkouts live (default
+`$CRUX_CHECKOUT_DIR`, then `<workdir>/checkouts`) and
+`--checkout-max-bytes` caps a checkout's clone plus worktree (default
+`$CRUX_CHECKOUT_MAX_BYTES`, then 5 GiB). Two more flags configure the
+serving side: `--operator-name` names the principal behind the control
+token on the work-services routes (default `$CRUX_OPERATOR_NAME`, then
+`operator`), and `--runs-config` points at an opt-in contained-run backend
+configuration file (default `$CRUX_RUNS_CONFIG`).
+
 When a running service misbehaves (`/v1/health` fails, an agent is stuck,
 a release has to be withdrawn), start from the
 [runbooks index](runbooks/README.md).
@@ -234,9 +248,9 @@ tracked commitment is what turns the preset into a work item.
 | `crux logs <agent>` | Show recent output. `-n N`, `--buffer`, `--full`, `--json`; `-f` follows when using `--server`. |
 | `crux kick <agent> <message \| ->` | Send work to an agent. `-` reads the message from stdin. |
 | `crux stop <agent>` | Stop an agent. |
-| `crux serve` | Serve the runtime over HTTP+JSON. `--socket`, `--listen`, `--token`, `--hive-callback`, `--lanes-config`. |
+| `crux serve` | Serve the runtime over HTTP+JSON. `--socket`, `--listen`, `--token`, `--hive-callback`, `--lanes-config`, `--operator-name`, `--checkout-allow`, `--checkout-dir`, `--checkout-max-bytes`, `--runs-config`. |
 | `crux runs start\|status\|cancel\|list\|restart\|history` | Contained command runs on a `crux serve` and their saved results. Needs `--server`. |
-| `crux checkout add\|rm\|list` | Pinned checkouts under `<workdir>/checkouts`. `-allow` or `$CRUX_CHECKOUT_ALLOWLIST` limits which repos may be added. |
+| `crux checkout add\|rm\|list` | Pinned checkouts under `<workdir>/checkouts`. `-allow` or `$CRUX_CHECKOUT_ALLOWLIST` limits which repos may be added. The serving `crux serve` needs `--checkout-allow` (or `$CRUX_CHECKOUT_ALLOWLIST`); without it the checkout service is off. |
 | `crux gate open\|list\|answer\|wait` | Human gates on a `crux serve`: a run waits until a person answers. Needs `--server`. |
 | `crux cmdlog list\|show <run>` | The commands a contained run dispatched. Needs `--server`. |
 | `crux signal emit\|list <run>` | A contained run's turn signals: where the turn is and how it ended. Needs `--server`. |
@@ -271,8 +285,16 @@ What is not there yet:
   default until the remaining stages prove parity.
 - Credential callbacks are partial. The goal is that Crux never holds a
   long-lived GitHub key and asks Hive for short, scoped tokens instead.
-- The per-task sandbox is opt-in and only exists as a rootless Podman
-  container or a Kubernetes Job. Stronger sandboxes are under evaluation.
+- The per-task sandbox is opt-in. Four runtimes ship, all opt-in: a
+  rootless Podman container (the default), a Kubernetes Job, and the
+  stronger OpenShell and Agent Substrate runtimes from
+  [ADR-0026](https://github.com/hivecommons/hive/blob/v6/src/docs/adr/0026-sandbox-runtime-selection.md).
+  OpenShell and Substrate enforce egress, but ADR-0026 measured
+  OpenShell slower than the Job runtime (cold 1.67×, warm 2.4×);
+  Substrate's latency is not yet measured. They stay opt-in, and Podman
+  and the Job remain the recommended runtimes for isolation. Pick a
+  stronger runtime only when your egress-enforcement needs justify the
+  latency cost.
 - No tenancy, quotas or multi-user auth: one runtime, one owner. This is a
   recorded non-goal, not pending work (see
   [`runbooks/ROADMAP.md`](runbooks/ROADMAP.md#non-goals)). The opt-in
@@ -490,7 +512,8 @@ a refusal.
   "The MITM proxy stays forge-specific" in
   [`runbooks/ROADMAP.md`](runbooks/ROADMAP.md)).
 - `sandbox`: the opt-in per-task rootless Podman container, with no
-  credentials inside.
+  credentials inside. The same package also ships the stronger OpenShell
+  and Agent Substrate runtimes (ADR-0026), opt-in via `sandbox.runtime`.
 - `kubejob`: the same sandbox as a Kubernetes Job.
 - `toolapprove`: the allow list of what an agent may call. It sorts tool
   calls into read-only, GitHub write, PR open and PR merge, and scans
