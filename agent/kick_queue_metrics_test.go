@@ -80,7 +80,7 @@ func TestQueuedKickMetricsRecordBoundedAttributes(t *testing.T) {
 					t.Errorf("%s unit = %q, want s", m.Name, m.Unit)
 				}
 				for _, dp := range data.DataPoints {
-					if !dp.Attributes.Equivalent(scanner) || dp.Count != 1 {
+					if dp.Attributes.Equivalent() != scanner.Equivalent() || dp.Count != 1 {
 						t.Errorf("%s point %v count=%d unexpected", m.Name, dp.Attributes.ToSlice(), dp.Count)
 					}
 				}
