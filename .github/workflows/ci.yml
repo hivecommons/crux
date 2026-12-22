@@ -196,7 +196,25 @@ jobs:
         # The shared conformance suite is the contract both backends
         # must pass; with the tag, TestLibghosttySelection runs it
         # against the real libghostty backend instead of skipping.
-        run: PKG_CONFIG_PATH="${LGVT_PREFIX}/lib/pkgconfig" go test -race -count=1 -timeout 10m -tags libghostty ./agent/sessionbackend/... ./agent/tmuxcompat ./cmd/crux-tmux
+        #
+        # -cover and the tee feed the coverage job below: the tagged
+        # build is the only one that compiles libghostty.go and
+        # libghostty_pane.go, so without this log their statements
+        # never enter any scored denominator (crux#274). The Manager
+        # step below deliberately does NOT tee into this log: it runs
+        # one test of ./agent, and a partial figure for that package
+        # would drag the worst-of score below its floor for no reason.
+        run: |
+          PKG_CONFIG_PATH="${LGVT_PREFIX}/lib/pkgconfig" go test -race -count=1 -timeout 10m -cover -tags libghostty ./agent/sessionbackend/... ./agent/tmuxcompat ./cmd/crux-tmux 2>&1 | tee test-libghostty.log
+          exit "${PIPESTATUS[0]}"
+      - name: Upload test log for the coverage gate
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-log-libghostty
+          path: test-libghostty.log
+          if-no-files-found: error
+          retention-days: 1
       - name: agent Manager on libghostty
         # The Manager itself, launching and kicking an agent through crux-tmux.
         # -v and the grep: a skipped test must not pass for a run one.
@@ -272,9 +290,14 @@ jobs:
     # or its documented override, FAIL and "no test files" are hard failures,
     # and a package that produced no result at all fails closed. Runs even
     # when a test job failed so the verdict names the package rather than
-    # being skipped (hive learned that the hard way).
+    # being skipped (hive learned that the hard way). The third log is the
+    # libghostty job's tagged run: the only build that compiles
+    # libghostty.go/libghostty_pane.go, so the only agent/sessionbackend
+    # denominator that includes them (crux#274). A package reported in more
+    # than one log is scored on the worst state and lowest figure, so
+    # sessionbackend is scored conservatively across both denominators.
     name: coverage floors
-    needs: [build, test-agent]
+    needs: [build, test-agent, libghostty]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -293,7 +316,7 @@ jobs:
       - name: Coverage gate self-test
         run: bash .github/scripts/test-coverage-floors.sh
       - name: Check per-package coverage against hive's floors
-        run: bash .github/scripts/coverage-floors.sh logs/test-rest.log logs/test-agent.log
+        run: bash .github/scripts/coverage-floors.sh logs/test-rest.log logs/test-agent.log logs/test-libghostty.log
 
   lint:
     name: golangci-lint
