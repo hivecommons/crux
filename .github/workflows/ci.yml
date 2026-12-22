@@ -266,6 +266,30 @@ jobs:
       - name: go test -race ./lanes ./api ./serve
         run: GOWORK=off go test -race -timeout 3m ./lanes ./api ./serve
 
+  forgejo-live:
+    # crux#282: forgejwt's unit tests never talk to a Forgejo, so the only
+    # check that a real one accepts the minted tokens is the forgejo_jwt_live
+    # test — which nothing ran: its setup script assumed the hive tree layout
+    # it was synced from. The script now runs from a checkout of this module,
+    # and this lane runs it: a throwaway Forgejo 17 (pinned image, own docker
+    # network, everything named fjjwt-live-* and removed on exit) plus the
+    # nginx key server, exercising the whole acceptance matrix — auth schemes,
+    # required claims, audience/subject enforcement, scope-gated git push and
+    # the REST endpoints. go comes from setup-go, so the script runs the test
+    # on the host (HOST_GO=1) and pulls no golang image.
+    name: forgejwt live check (Forgejo 17)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: forgejwt/testdata/forgejo-live.sh
+        run: RUNTIME=docker bash forgejwt/testdata/forgejo-live.sh
+
   coverage:
     # Same gate as hive's "Check per-package coverage" step (v2-tests.yml,
     # coverage-hourly.yml): every package scored against a 90% default floor
