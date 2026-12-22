@@ -128,13 +128,11 @@ func (b *Broker) Claim(ctx context.Context, project, lane, group string) (_ api.
 		pending := 0
 		ready := []uint64{}
 		for seq, l := range state.Leases {
-			if !l.Done && !l.Expired {
-				if l.Expires.After(now) && !l.Released {
-					pending++
-				}
-				if !l.Expires.After(now) && !l.NextAttempt.After(now) {
-					ready = append(ready, seq)
-				}
+			if leasePending(l, now) {
+				pending++
+			}
+			if !l.Done && !l.Expired && !l.Expires.After(now) && !l.NextAttempt.After(now) {
+				ready = append(ready, seq)
 			}
 		}
 		sort.Slice(ready, func(i, j int) bool { return ready[i] < ready[j] })
@@ -317,6 +315,33 @@ func (b *Broker) retryDelay(attempt uint64) time.Duration {
 		delay *= 2
 	}
 	return delay
+}
+
+// leasePending is Claim's definition of a pending lease: held by a consumer,
+// neither acknowledged, released, expired nor past its lease term. The
+// pending-lease gauge counts the same leases, so the two cannot drift.
+func leasePending(l lease, now time.Time) bool {
+	return !l.Done && !l.Expired && !l.Released && l.Expires.After(now)
+}
+
+// lanePending sums the pending leases across one lane's delivery groups,
+// reading the durable group state Claim also reads. ok is false when any
+// group's state cannot be read; a caller must then treat the lane's total as
+// unknown rather than the partial sum.
+func (b *Broker) lanePending(ctx context.Context, lane string, groups map[string][]string, now time.Time) (int64, bool) {
+	var pending int64
+	for group := range groups {
+		state, _, err := b.readGroup(ctx, groupKey(lane, group))
+		if err != nil {
+			return 0, false
+		}
+		for _, l := range state.Leases {
+			if leasePending(l, now) {
+				pending++
+			}
+		}
+	}
+	return pending, true
 }
 
 func (b *Broker) Ack(ctx context.Context, project, lane, group string, in api.LaneReceipt) (err error) {

@@ -41,6 +41,7 @@ in a row have the same attributes.
 | `crux.substratebroker.request.duration` | Histogram | `route`, `status_class`, `code` |
 | `crux.lanes.operations` | Counter | `lane.operation`, `lane.id`, `outcome` |
 | `crux.lanes.operation.duration` | Histogram | `lane.operation`, `lane.id`, `outcome` |
+| `crux.lanes.pending` | Gauge | `lane.id` |
 
 Attribute domains:
 
@@ -103,7 +104,15 @@ Attribute domains:
   `error`. Only a server configured for lanes emits them. The broker also
   logs one `lanes: broker connection lost; reconnecting` warning when its
   NATS connection drops and one `lanes: broker connection restored` line
-  when it comes back; neither line includes the server URL.
+  when it comes back; neither line includes the server URL. The
+  `crux.lanes.pending` gauge counts, per configured lane, the leases Claim
+  counts against `max_pending` — held, unacknowledged and inside their lease
+  term — summed over the lane's delivery groups. Its callback reads the
+  durable group state at each collection, so the value is correct across
+  broker restarts and replicas. A lane whose group state cannot be read is
+  omitted for that collection: a missing point means the lane's total is
+  unknown (during a NATS outage, look for the disconnect log line), never
+  that the queue is empty.
 
 ## User-impact signals
 
@@ -124,6 +133,7 @@ ratios, not SLOs or alert thresholds.
 | Callback failures | `crux.callback.requests` with `status_class=5xx` / all callback requests; inspect `capability` and `code`, and review 4xx refusals separately. Requests that never reach the callback server are not counted. | [Is the hive callback reachable?](agent-not-working.md#2-is-the-hive-callback-reachable) |
 | Substrate kick failures | `crux.substratebridge.requests` with `status_class=5xx` / all bridge requests, and the same ratio for `crux.substratebroker.requests`; group by `route` and `code`. Review broker `forbidden` and `unprocessable` separately: they are usually writes the broker refused, but a sudden rise in `forbidden` across all routes can mean the egress gateway path is broken. | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
 | Lane broker failures | `crux.lanes.operations` with `outcome` in `unavailable`, `timeout` or `error` / all lane operations; group by `lane.operation` and `lane.id`. `empty` is an idle claim, not a failure; review `invalid`, `forbidden`, `conflict`, `cursor`, `stale` and `capacity` separately as caller-side refusals. A burst of `unavailable` across every operation means the NATS connection is down: look for the broker's disconnect log line. | [Is the server up?](agent-not-working.md#1-is-the-server-up) |
+| Lane backlog | `crux.lanes.pending` by `lane.id`: leases held but not acknowledged, summed over the lane's delivery groups. A value that stays pinned while claims return `capacity` means every group is at its `max_pending` ceiling: work is arriving faster than consumers ack. A value that stays nonzero while claims return `empty` means leases are held but idle (consumers stalled mid-lease). A lane whose point disappears is unreadable, not empty — check the broker's disconnect log line. | [Is the server up?](agent-not-working.md#1-is-the-server-up) |
 | Inference failures | `crux.proxy.inference.requests` with `status_class=5xx` / all inference requests; inspect `outcome` and 4xx separately. | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
 
 For slow serve, kick, callback, substrate, lane or inference operations, inspect the matching
