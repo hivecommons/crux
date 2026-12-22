@@ -260,6 +260,12 @@ the global `--socket`; it sets the listening socket for `crux serve --socket`.
 
 Current release: v0.5.0. This is early software.
 
+Releases are the consumer surface for the install paths above: one is cut
+from `main` every two weeks whenever anything user-visible has merged —
+the policy, including what tags do and do not promise, is in
+[CONTRIBUTING.md](CONTRIBUTING.md#releases). Hive itself consumes crux on
+`main` by pseudo-version pin, not through releases.
+
 What works today: the `crux` CLI (`run`, `ps`, `logs`, `kick`, `stop`),
 `crux serve` with its HTTP+JSON API and Go client, remote mode with
 `--server`, and the release train (archives, container image, cosign
