@@ -94,6 +94,15 @@ jobs:
       - name: Install tmux
         run: sudo apt-get update -q && sudo apt-get install -y -q tmux
       - name: go test -short -race ./agent/...
+        # Arm the behavioural fail-closed switch (#231): tmux is installed
+        # above and TestMain builds the fixtures, so a skip at a
+        # SkipUnlessRequired site here means the test broke, not that the
+        # runner lacks a capability — and the coverage-floors gate no longer
+        # stays green while behavioural tests quietly stop running. The
+        # tmuxAvailable capability gate stays permissive by design; only
+        # setup failures become fatal.
+        env:
+          HIVE_TEST_REQUIRE_BEHAVIOURAL: '1'
         run: |
           go test -short -race -count=1 -timeout 35m -cover ./agent/... 2>&1 | tee test-agent.log
           exit "${PIPESTATUS[0]}"
