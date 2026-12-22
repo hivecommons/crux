@@ -10,6 +10,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -125,8 +126,15 @@ func instrumentTranslator(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		holder := &outcomeHolder{}
+		// Correlate with the caller's trace (hivecommons/crux#239): extract
+		// the W3C trace context (traceparent, baggage) from the inbound
+		// headers before starting the server span, so a tracing-enabled
+		// caller fronting the translator and the translator's span land in
+		// one trace. A no-op without a traceparent header or a registered
+		// propagator: the span stays a root span exactly as before.
+		rctx := otel.GetTextMapPropagator().Extract(r.Context(), propagation.HeaderCarrier(r.Header))
 		ctx, span := otel.Tracer(instrumentationName).Start(
-			context.WithValue(r.Context(), outcomeKey{}, holder),
+			context.WithValue(rctx, outcomeKey{}, holder),
 			"inference_translator", trace.WithSpanKind(trace.SpanKindServer))
 		rec := &translatorStatusRecorder{ResponseWriter: w}
 		var out http.ResponseWriter = rec

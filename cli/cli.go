@@ -22,6 +22,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -70,11 +71,12 @@ const (
 
 // globalOptions are the flags that precede the subcommand.
 type globalOptions struct {
-	workDir string
-	config  string
-	socket  string
-	local   bool
-	version bool
+	workDir  string
+	config   string
+	socket   string
+	local    bool
+	version  bool
+	logLevel string
 	// server and token select remote mode: drive a `crux serve` over the
 	// Crux API instead of an in-process runtime.
 	server string
@@ -101,6 +103,12 @@ type Env struct {
 	// Version is what --version prints; empty means DefaultVersion. Hosts set
 	// it from their ldflags-injected main.version.
 	Version string
+
+	// logLevel is the level e.stderrLogger filters at, so the manager
+	// runtime and `crux serve` share one verbosity. Run resolves it from
+	// --log-level / CRUX_LOG_LEVEL (warn by default); defaults() seeds the
+	// warn so an Env driven through dispatch alone keeps the old behaviour.
+	logLevel slog.Level
 
 	newRuntime runtimeFactory
 	ticker     tickerFactory
@@ -132,6 +140,7 @@ func (e *Env) Run(ctx context.Context, args []string) int {
 	fs.BoolVar(&opts.local, "local", false, "never use a running `crux run` control socket; build a fresh runtime")
 	fs.StringVar(&opts.server, "server", "", "drive a `crux serve` at this address (unix socket path, unix:///path, host:port or http://…) instead of an in-process runtime (default $"+config.ServerEnvVar+")")
 	fs.StringVar(&opts.token, "token", "", "bearer token for --server (default $"+config.ServeTokenEnvVar+")")
+	fs.StringVar(&opts.logLevel, "log-level", "", "level the runtime's and serve's stderr logs filter at: debug, info, warn or error (default $"+logLevelEnvVar+", then warn)")
 	fs.BoolVar(&opts.version, "version", false, "print the crux version and exit")
 	fs.Usage = func() { e.usage(fs) }
 	if err := fs.Parse(args); err != nil {
@@ -158,6 +167,12 @@ func (e *Env) Run(ctx context.Context, args []string) int {
 		fmt.Fprintln(e.Stderr, "crux:", err)
 		return ExitError
 	}
+	level, err := parseLogLevel(opts.logLevel)
+	if err != nil {
+		fmt.Fprintln(e.Stderr, "crux:", err)
+		return ExitUsage
+	}
+	e.logLevel = level
 	if opts.remoteSelected() {
 		switch rest[0] {
 		case "help", "-h", "--help", "serve", agent.AgyTurnSubcommand, agent.ClaudeTurnSubcommand, "cline-turn":
@@ -301,8 +316,12 @@ func (e *Env) defaults() {
 	if e.Loader == nil {
 		e.Loader = noLoader{}
 	}
+	// The warn default seeds e.logLevel for an Env driven through dispatch
+	// alone (the control-socket server); Run overwrites it with the parsed
+	// --log-level / CRUX_LOG_LEVEL before any runtime is built.
+	e.logLevel = slog.LevelWarn
 	if e.newRuntime == nil {
-		e.newRuntime = newManagerRuntime
+		e.newRuntime = e.newManagerRuntime
 	}
 	if e.ticker == nil {
 		e.ticker = func(d time.Duration) (<-chan time.Time, func()) {
@@ -334,10 +353,14 @@ func SignalContext() (context.Context, context.CancelFunc) {
 }
 
 // resolve fills the work dir and socket defaults, the definition source from
-// CRUX_DEFS, and exports the work dir to the manager through HIVE_WORK_DIR.
+// CRUX_DEFS, the log level from CRUX_LOG_LEVEL, and exports the work dir to
+// the manager through HIVE_WORK_DIR.
 func (o *globalOptions) resolve() error {
 	if o.config == "" {
 		o.config = os.Getenv(DefsEnvVar)
+	}
+	if o.logLevel == "" {
+		o.logLevel = os.Getenv(logLevelEnvVar)
 	}
 	if o.workDir == "" {
 		o.workDir = os.Getenv(envWorkDir)

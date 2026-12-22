@@ -10,6 +10,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -115,7 +116,14 @@ func statusClass(status int) string {
 func (s *Server) instrument(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
-		ctx, span := otel.Tracer(instrumentationName).Start(r.Context(), "callback", trace.WithSpanKind(trace.SpanKindServer))
+		// Correlate with the caller's trace (hivecommons/crux#239): extract
+		// the W3C trace context (traceparent, baggage) from the inbound
+		// headers before starting the server span, so a tracing-enabled
+		// caller's request and the callback's span land in one trace. A no-op
+		// without a traceparent header or a registered propagator: the span
+		// stays a root span exactly as before.
+		rctx := otel.GetTextMapPropagator().Extract(r.Context(), propagation.HeaderCarrier(r.Header))
+		ctx, span := otel.Tracer(instrumentationName).Start(rctx, "callback", trace.WithSpanKind(trace.SpanKindServer))
 		rec := &statusRecorder{ResponseWriter: w, capability: capabilityUnknown, code: codeNone}
 		// Record in a defer so a panicking handler is still counted and its
 		// span ended; without it net/http swallows the panic and the request

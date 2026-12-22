@@ -45,13 +45,18 @@ untouched): HTTP API on 127.0.0.1 — spawn / capture / send
 secret-scrubbed capture. Supervisor RSS 9.4 MB idle on host;
 8.8 MB @1, 11.6 MB @20 locally verified.
 
-## Known gap: restart survival
+## Restart survival
 
-A PTY master in the supervisor dies with it, unlike tmux sessions.
-Crash test: `kill -9` supervisor → sessions die, no orphans.
-Pilot model is shared-supervisor + task retry; child-per-session
-cost and a dtach shim are the fallbacks if retry is not enough.
-This is the main open design question before any switch.
+A PTY master dies with the process that holds it, unlike a tmux session.
+Crash test: `kill -9` supervisor → sessions die, no orphans. There are now
+two ways to run a session:
+
+- `cmd/crux-session` hosts it in its own process, so it survives a restart
+  of whatever started it. `pluk attach --backend=libghostty` does this.
+- Spawned in a supervisor's process, it still ends with the supervisor. The
+  memory figures above are for this mode. One host process per session costs
+  more: 1.7 MB PSS each with 20 idle shells (2026-12-21), measured before any
+  scrollback builds up.
 
 ## Alternatives considered
 
@@ -71,7 +76,9 @@ agents), k8s exec/attach (isolation, still needs a VT model).
    existing session interface.
 3. Packaging: pin libghostty-vt + zig versions, verify tarball
    signatures, cache the ~8.5 min native build in CI.
-4. Switch default only after pilot criteria pass; tmux stays as
+4. Switch default only after the switch criteria pass
+   ([tmux-vs-libghostty-ab.md](tmux-vs-libghostty-ab.md), "Before switching
+   the default"); tmux stays as
    fallback backend.
 
 ## Backend seam (crux#209)
@@ -81,10 +88,10 @@ tmux default, libghostty-vt opt-in via `CRUX_SESSION_BACKEND=libghostty`
 and `-tags libghostty` (default builds refuse cleanly, so the native
 dependency never enters the default binary). Shared conformance tests
 cover capture, send with bracketed-paste gating, wait-idle and kill.
-Restart survival: PTY master dies with the supervisor; mitigation is
-shared-supervisor + task retry, dtach shim as fallback. The Manager
-still drives tmux directly — rewiring it onto the seam is the next
-step, after A/B on real harnesses. A/B so far: ~0.16 vs 0.21
+The Manager follows the same variable: it runs `crux-tmux`, which takes
+tmux's command line and keeps the sessions on this seam
+([crux-tmux.md](crux-tmux.md)). A/B on real harnesses is still open.
+A/B so far: ~0.16 vs 0.21
 MB/session marginal, 65 µs vs ~5 ms capture (table above).
 
 CI compiles the tagged backend on every change (crux#215): a dedicated
@@ -95,11 +102,21 @@ and the shared conformance suite against the real backend, so the
 opt-in path cannot rot silently.
 
 Capture parity with tmux is part of that contract, not just a probe:
-the backend answers terminal queries (the write-pty effect writes DSR
-and mode replies to the PTY, so a TUI that waits for a cursor-position
-reply does not stall), rejoins soft-wrapped lines (`-J`), retains
-50000 lines like the tmux arm's `history-limit` (the library's default
-10 KB byte cap is lifted to match tmux's lines-only limit), and Capture
-selects the visible screen plus the newest 5000 history rows, like
-tmux's `-S -5000`. The conformance suite asserts all three on both
-backends.
+the backend answers terminal queries (the write-pty callback queues DSR
+and mode replies and `replyLoop` writes them back to the PTY, so a TUI
+that waits for a cursor-position reply does not stall), rejoins
+soft-wrapped lines (`-J`), and retains 50000 lines like the tmux arm's
+`history-limit` (bounded also by a 64 MiB byte cap per session). The
+conformance suite asserts all three on both backends.
+
+## pluk
+
+pluk works with sessions of either backend. libghostty sessions are reached
+over a per-session socket, described in
+[session-control.md](session-control.md). `TestTmuxParity` and
+`TestLibghosttyParity` run the same checks against both backends: input, key
+names, paste, terminal queries, pipes, resize and large output.
+
+Known differences from tmux: Home and End are sent as xterm's `CSI H` and
+`CSI F` (tmux sends `CSI 1~` and `CSI 4~`), and scrollback is bounded by
+50000 lines or 64 MiB per session.
