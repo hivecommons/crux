@@ -28,6 +28,9 @@ in a row have the same attributes.
 | `crux.proxy.inference.duration` | Histogram | `status_class`, `outcome` |
 | `crux.proxy.inference.retries` | Counter | `route`, `status` |
 | `crux.proxy.inference.timeouts` | Counter | `route`, `kind` |
+| `crux.proxy.tunnel.requests` | Counter | `kind`, `outcome`, `error_class` |
+| `crux.proxy.tunnel.duration` | Histogram | `kind`, `outcome`, `error_class` |
+| `crux.proxy.blocked.requests` | Counter | `reason` |
 | `crux.substratebridge.requests` | Counter | `surface`, `route`, `status_class`, `code` |
 | `crux.substratebridge.request.duration` | Histogram | `surface`, `route`, `status_class`, `code` |
 | `crux.substratebroker.requests` | Counter | `route`, `status_class`, `code` |
@@ -62,6 +65,19 @@ Attribute domains:
   triggering the retry (429 or a retriable 5xx). Timeout `kind` is `connect`,
   `response_header`, or `idle`. Retry and timeout settings are opt-in, so
   absence of those events does not rule out an upstream problem.
+- Proxy egress `kind` is `connect` (one leg per explicit HTTP CONNECT
+  connection: tunnel, intercepted relay or refusal), `transparent` (one leg
+  per iptables-redirected TLS connection), `mitm` (one leg per request
+  relayed on an intercepted connection), or `plain_forward` (one per
+  forwarded plain HTTP request). `outcome` is `established`, `ok`, `blocked`,
+  `refused`, `upstream_dial_failed`, `tls_handshake_failed`, `forge_failed`,
+  `client_error`, `upstream_error`, or `rate_limited`; `error_class` appears
+  only on dial and client-TLS failures and carries the same bounded enums as
+  the `error_class` log field. A `blocked` or `refused` leg is the policy
+  working as configured, not a proxy failure. Blocked-request `reason` is a
+  denial-reason code (`repo_paused`, `mode_denied`, `loopback`,
+  `egress_policy`, `sni_refused`, `unspecified`, and the rest of the fixed
+  denial-code set), never an agent name, host or path.
 - Substrate bridge (the server inside a Substrate actor that hive drives a
   kick through) `surface` is `bridge` or `kick`; `route` is `health`,
   `workspace_put`, `workspace_get`, `run`, `stop`, `done`, or `unknown`.
@@ -91,6 +107,7 @@ ratios, not SLOs or alert thresholds.
 | Callback failures | `crux.callback.requests` with `status_class=5xx` / all callback requests; inspect `capability` and `code`, and review 4xx refusals separately. Requests that never reach the callback server are not counted. | [Is the hive callback reachable?](agent-not-working.md#2-is-the-hive-callback-reachable) |
 | Substrate kick failures | `crux.substratebridge.requests` with `status_class=5xx` / all bridge requests, and the same ratio for `crux.substratebroker.requests`; group by `route` and `code`. Review broker `forbidden` and `unprocessable` separately: they are usually writes the broker refused, but a sudden rise in `forbidden` across all routes can mean the egress gateway path is broken. | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
 | Inference failures | `crux.proxy.inference.requests` with `status_class=5xx` / all inference requests; inspect `outcome` and 4xx separately. | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
+| Proxy egress failures | `crux.proxy.tunnel.requests` with `outcome` in `upstream_dial_failed`/`tls_handshake_failed`/`upstream_error` / all tunnel requests; group by `kind` and `error_class`. `blocked` and `refused` are policy decisions: read their rate via `crux.proxy.blocked.requests` by `reason` instead. | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
 
 For slow serve, kick, callback, substrate or inference operations, inspect the matching
 `duration` histogram by its attributes and follow the same investigation link.

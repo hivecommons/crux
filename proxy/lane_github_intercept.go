@@ -98,14 +98,14 @@ func (p *GitHubProxy) relayLanePushGuarded(client, upstream net.Conn, host, agen
 	}
 	if reason, refused := relayRequestTargetRefusal(req, host); refused {
 		_ = client.SetReadDeadline(time.Time{})
-		p.recordViolation(agentName, req.Method, reason)
+		p.recordViolationReason(agentName, req.Method, reason, blockedReasonRelayTarget)
 		_ = client.SetWriteDeadline(time.Now().Add(httpWriteTimeout))
 		_ = writeRelayBadRequest(client, reason)
 		return
 	}
 	if reason := p.lanePushGuardRefusal(req, agentName); reason != "" {
 		_ = client.SetReadDeadline(time.Time{})
-		p.recordViolation(agentName, req.Method, reason)
+		p.recordViolationReason(agentName, req.Method, reason, blockedReasonPushGuard)
 		p.writeLanePushRefusal(client, agentName, req.Method, reason)
 		return
 	}
