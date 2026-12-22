@@ -285,6 +285,9 @@ What is not there yet:
   default until the remaining stages prove parity.
 - Credential callbacks are partial. The goal is that Crux never holds a
   long-lived GitHub key and asks Hive for short, scoped tokens instead.
+  The remaining paths are enumerated and tracked in #293; the goal is met
+  when every path there is converted or explicitly accepted with a
+  recorded reason, and this bullet is then rewritten to say so.
 - The per-task sandbox is opt-in. Four runtimes ship, all opt-in: a
   rootless Podman container (the default), a Kubernetes Job, and the
   stronger OpenShell and Agent Substrate runtimes from
