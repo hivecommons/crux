@@ -3,11 +3,13 @@
 Refs [#216](https://github.com/hivecommons/crux/issues/216),
 [#209](https://github.com/hivecommons/crux/issues/209).
 
-**Status: tmux arm filed (synthetic, codex, pi, omp); libghostty arm not run
-yet.** The libghostty figures in [libghostty-pilot.md](libghostty-pilot.md)
-are synthetic and come from the pilot supervisor, not from
-`agent/sessionbackend`. tmux stays the default until the table below is filled
-for both arms.
+**Status: tmux arm filed (synthetic, codex, pi, omp); the libghostty arm runs
+in CI, paired with a fresh tmux arm on the same runner (see "Running it in
+CI"), with rows filed from its `sessionbackend-ab` artifact; real-CLI rows
+still need a host run.** The libghostty figures in
+[libghostty-pilot.md](libghostty-pilot.md) are synthetic and come from the
+pilot supervisor, not from `agent/sessionbackend`. tmux stays the default
+until the table below is filled for both arms.
 
 ## Running it
 
@@ -48,6 +50,27 @@ the CLI reached its UI.
 `TestABSmoke` runs the same harness at N=1,2 on every backend built in, on
 every CI run. Its numbers come from shared runners under the race detector:
 they are not results.
+
+## Running it in CI
+
+The `libghostty` job in `.github/workflows/ci.yml` runs both arms back to
+back on one runner and publishes the JSON lines as the `sessionbackend-ab`
+artifact, with the pair rendered as a table on the run page. It exists
+because that job is the one host that can build libghostty-vt 1.1.0: the
+contributor hosts that tried this arm could not download the sources (the
+2026-12-21 notes below). Every PR refreshes the pair, and a
+`workflow_dispatch` run on `main` refreshes it without a PR.
+
+Read a CI pair as a paired measurement, not a host result. Both arms share
+one runner, so the marginal PSS per session and the capture-latency ratio
+between the arms are comparable, but the absolute numbers are whatever
+runner the pool assigned, whenever it assigned it. File rows from it with
+`GitHub-hosted ubuntu-24.04 runner (paired)` in the Host column, and prefer
+a host run for the numbers that decide the switch. The arms run without the
+race detector (it roughly doubles memory; `TestABSmoke`'s -race numbers are
+not results either), and the tmux arm runs from the default untagged build —
+it measures the tmux server process, so the `libghostty` build tag cannot
+touch its numbers.
 
 ## What it measures
 
@@ -91,7 +114,10 @@ The restart gap is the one that matters before any switch:
 | 2026-12-21 | sandbox VM, 8 vCPU, 6 GB, Linux 6.18, tmux 3.3a | omp 19.6.0, idle | tmux | 1 / 5 / 10 | 8 KiB | 3.07 / 3.17 ms (N=1); 2.70 / 3.27 ms (N=10) | none; screen blank at N=1 and N=5 (see notes) |
 | 2026-12-21 | sandbox VM, 8 vCPU, 6 GB, Linux 6.18, tmux 3.3a | claude 2.1.337, idle | tmux | — | not measured | — | exits at startup without network access (see notes) |
 
-Add one row per run, and attach its JSON line to the PR that files it.
+Add one row per run, and attach its JSON line to the PR that files it. Rows
+from CI come from the `sessionbackend-ab` artifact of the
+`libghostty backend (-tags libghostty)` job; copy the JSON lines from there
+and name the host `GitHub-hosted ubuntu-24.04 runner (paired)`.
 
 Notes on the 2026-12-21 tmux runs (their JSON lines are in the PR that
 filed them):

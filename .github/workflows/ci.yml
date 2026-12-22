@@ -9,6 +9,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Dispatchable so the sessionbackend A/B rows can be refreshed on main
+  # without a PR (the libghostty job runs both arms and files the artifact).
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -185,6 +188,47 @@ jobs:
         # must pass; with the tag, TestLibghosttySelection runs it
         # against the real libghostty backend instead of skipping.
         run: PKG_CONFIG_PATH="${LGVT_PREFIX}/lib/pkgconfig" go test -race -count=1 -timeout 10m -tags libghostty ./agent/sessionbackend/...
+      - name: A/B arm 1 of 2 — tmux (TestAB, no -race)
+        # docs/tmux-vs-libghostty-ab.md asks for both arms on the same
+        # Linux host, back to back. This job is the one host that can
+        # build libghostty-vt 1.1.0 — no contributor host could download
+        # the sources (#220) — so the arms run here, sequentially, as the
+        # two go test invocations below. No -race: the race detector
+        # roughly doubles memory and is not a measurement configuration
+        # (TestABSmoke's -race numbers are explicitly not results). The
+        # tmux arm measures the tmux server process, so running it from
+        # the default (untagged) build matches what a host selects.
+        run: |
+          CRUX_SB_AB=1 CRUX_SB_AB_OUT="$PWD/ab-tmux.jsonl" \
+            go test -count=1 -timeout 10m -v -run '^TestAB$' ./agent/sessionbackend/
+      - name: A/B arm 2 of 2 — libghostty (TestAB, no -race, -tags libghostty)
+        run: |
+          CRUX_SB_AB=1 CRUX_SB_AB_OUT="$PWD/ab-libghostty.jsonl" CRUX_SESSION_BACKEND=libghostty \
+            PKG_CONFIG_PATH="${LGVT_PREFIX}/lib/pkgconfig" \
+            go test -tags libghostty -count=1 -timeout 10m -v -run '^TestAB$' ./agent/sessionbackend/
+      - name: A/B rows in the job summary
+        if: ${{ always() }}
+        run: |
+          {
+            echo "## sessionbackend A/B (one runner, back to back, no -race)"
+            echo
+            echo "| Backend | Workload | N | Marginal PSS/session | Capture p50–p95 |"
+            echo "|---|---|---|---|---|"
+            jq -r '"| \(.backend) | \(.workload) | \([.points[].n] | join(" / ")) | \(.marginal_pss_kib_per_session | round) KiB | \([.points[].capture_p50_us] | min | round)–\([.points[].capture_p95_us] | max | round) µs |"' ab-*.jsonl \
+              || echo "| (no result lines — an arm step failed) | | | | |"
+            echo
+            echo "Full JSON lines: the \`sessionbackend-ab\` artifact of this run, and the \`AB {...}\` lines in the logs of the two arm steps above."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the A/B result lines
+        # The rows docs/tmux-vs-libghostty-ab.md files come from these
+        # lines; keep them long enough to be copied into a filing PR.
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sessionbackend-ab
+          path: ab-*.jsonl
+          if-no-files-found: warn
+          retention-days: 90
 
   lanes-integration:
     # Mirrors hive's v2-ci.yml "Durable Crux lane and Hive participant
