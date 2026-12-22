@@ -180,8 +180,10 @@ repositories, with a governor that decides what runs, a dashboard, review
 and evidence. Crux is the part of Hive that touches the agent processes.
 Hive is its first user and can run Crux as a sidecar: a second process
 that sits next to Hive and is reached over the unix socket from
-`crux serve`. In-process is still Hive's default while the sidecar mode is
-proven. Nothing in Crux depends on Hive. Hive's
+`crux serve`. In-process is still Hive's default; what would graduate the
+sidecar mode is defined and tracked in the
+[graduation checklist](docs/sidecar-graduation.md). Nothing in Crux
+depends on Hive. Hive's
 [security model](https://github.com/hivecommons/hive/blob/v6/src/docs/security-model.md)
 lists the controls, which ones belong to Crux, and what is still missing.
 
@@ -227,8 +229,9 @@ signatures).
 
 What is not there yet:
 
-- Hive does not use the sidecar by default. In-process is still the
-  default until the remaining stages prove parity.
+- Hive does not use the sidecar by default. In-process stays the default
+  until the [graduation checklist](docs/sidecar-graduation.md) is met and
+  the flip decision is taken.
 - Credential callbacks are partial. The goal is that Crux never holds a
   long-lived GitHub key and asks Hive for short, scoped tokens instead.
 - The per-task sandbox is opt-in and only exists as a rootless Podman
@@ -239,7 +242,9 @@ What is not there yet:
 
 The staged split was tracked in
 [hivecommons/hive#14138](https://github.com/hivecommons/hive/issues/14138),
-which closed on 2026-10-26. The design record is
+which closed on 2026-10-26. Its one unchecked decision item — whether Hive
+consumes the serve API — is carried by the
+[sidecar graduation checklist](docs/sidecar-graduation.md). The design record is
 [`src/docs/design/crux.md`](https://github.com/hivecommons/hive/blob/v6/src/docs/design/crux.md).
 
 ## What crux exposes
