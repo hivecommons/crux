@@ -76,7 +76,9 @@ agents), k8s exec/attach (isolation, still needs a VT model).
    existing session interface.
 3. Packaging: pin libghostty-vt + zig versions, verify tarball
    signatures, cache the ~8.5 min native build in CI.
-4. Switch default only after pilot criteria pass; tmux stays as
+4. Switch default only after the switch criteria pass
+   ([tmux-vs-libghostty-ab.md](tmux-vs-libghostty-ab.md), "Before switching
+   the default"); tmux stays as
    fallback backend.
 
 ## Backend seam (crux#209)

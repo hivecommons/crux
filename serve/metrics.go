@@ -11,6 +11,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -169,7 +170,14 @@ func boundedMethod(method string) string {
 func instrument(next http.Handler, logger *slog.Logger) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
-		ctx, span := otel.Tracer(instrumentationName).Start(r.Context(), "serve", trace.WithSpanKind(trace.SpanKindServer))
+		// Correlate with the caller's trace (hivecommons/crux#239): extract
+		// the W3C trace context (traceparent, baggage) from the inbound
+		// headers before starting the server span, so a tracing-enabled
+		// caller's request and crux's span land in one trace. A no-op when
+		// no caller sends traceparent or no propagator is registered: the
+		// span stays a root span exactly as before.
+		rctx := otel.GetTextMapPropagator().Extract(r.Context(), propagation.HeaderCarrier(r.Header))
+		ctx, span := otel.Tracer(instrumentationName).Start(rctx, "serve", trace.WithSpanKind(trace.SpanKindServer))
 		rec := &statusRecorder{ResponseWriter: w}
 		var out http.ResponseWriter = rec
 		if f, ok := w.(http.Flusher); ok {

@@ -1,7 +1,8 @@
 # tmux vs libghostty-vt A/B
 
 Refs [#216](https://github.com/hivecommons/crux/issues/216),
-[#209](https://github.com/hivecommons/crux/issues/209).
+[#209](https://github.com/hivecommons/crux/issues/209),
+[#272](https://github.com/hivecommons/crux/issues/272).
 
 **Status: tmux arm filed (synthetic, codex, pi, omp); the libghostty arm runs
 in CI, paired with a fresh tmux arm on the same runner (see "Running it in
@@ -9,7 +10,8 @@ CI"), with rows filed from its `sessionbackend-ab` artifact; real-CLI rows
 still need a host run.** The libghostty figures in
 [libghostty-pilot.md](libghostty-pilot.md) are synthetic and come from the
 pilot supervisor, not from `agent/sessionbackend`. tmux stays the default
-until the table below is filled for both arms.
+until the gates in "Before switching the default" below are met; that
+section is the definition of what "A/B proves switch" means (#209, #272).
 
 ## Running it
 
@@ -103,6 +105,13 @@ The restart gap is the one that matters before any switch:
   backend's socket name contains the supervisor's pid, and the seam has no
   attach or list call. After a restart the agent keeps running, but the new
   supervisor cannot find it. It is a leaked process, not a recovered session.
+- **At the Manager level the gap is closed by design.** The Manager does not
+  spawn sessions in-process: with the libghostty backend it runs `crux-tmux`,
+  whose server holds the sessions on the same stable socket paths tmux uses,
+  so killing or restarting the Manager leaves sessions alive and reachable in
+  both backends ([crux-tmux.md](crux-tmux.md)). How this gap is weighed —
+  and what evidence clears it — is defined in "Before switching the
+  default" below.
 
 ## Results
 
@@ -150,11 +159,90 @@ filed them):
 
 ## Before switching the default
 
-From #209, each on real CLIs (claude, codex, pi, omp) at N=20 and N=50:
+This section is the definition #209's "tmux stays default until A/B proves
+switch" points at (#272). The switch is one change: the default of
+`CRUX_SESSION_BACKEND` (`sessionbackend.Select`, and the Manager's choice of
+`tmux` versus `crux-tmux`) flipping from tmux to libghostty, shipped as a PR
+that also updates this doc's status line and #209/#216. The maintainer's
+merge of that PR is the call; anyone may open it once every gate below is
+green. Until then tmux stays the default and libghostty-vt stays the opt-in
+backend for memory-constrained hosts.
 
-1. Marginal memory is at most about 1 MB per session.
-2. Capture is at least as faithful as tmux, including the wrap and scrollback
-   probes, and terminal queries are answered.
-3. Capture latency is below tmux's.
-4. The restart gap has been observed and its mitigation (shared supervisor
-   plus task retry, or a dtach-style shim) accepted.
+The decision point is the filing of the deciding rows (below), not a
+calendar date: once they are in, the gates are read once, and either the
+switch PR is opened or tmux is recorded as staying. The gates are not
+re-opened without new evidence — a new mitigation, or a materially different
+libghostty-vt release.
+
+### Gates
+
+All of the following must hold at the same time, on deciding rows.
+
+1. **Memory.** libghostty's marginal PSS per session is at or below tmux's on
+   the same paired run at both N=20 and N=50, synthetic 2000-row workload —
+   history cost is what the backend owns, and an idle TUI on the alternate
+   screen measures almost none of it (see the 2026-12-21 notes). It must also
+   stay at or under 1 MB per session in absolute terms (the bar #209 set). If
+   libghostty does not match tmux here there is no case for switching: tmux
+   is the more battle-tested server.
+2. **Capture latency.** libghostty's capture p95 is below tmux's capture p50
+   at both N=20 and N=50 on the same run. Latency is the other reason to
+   switch, so the bar is strict rather than merely "below tmux's" — the
+   pilot gap is two orders of magnitude (65 µs versus ~5 ms), which makes the
+   bar cheap to meet for a backend worth switching to.
+3. **Fidelity.** The shared conformance suite — cursor queries answered,
+   wrapped lines captured as one, 2000 rows of scrollback retained — passes
+   on both backends. The `-tags libghostty` CI job already enforces this on
+   every run; a red conformance job blocks the switch outright, regardless of
+   the rows.
+4. **Restart survival.** Weighed as a gate on Manager-level crash evidence,
+   not as an absolute blocker:
+   - The seam-level asymmetry in the table above does not decide the switch,
+     because neither answer is recovery. tmux's survivor is a leaked process
+     the restarted supervisor cannot find; libghostty's in-process session
+     dies with its supervisor. The seam measures the backends' worst case,
+     not the deployment the default governs.
+   - The Manager does not spawn in-process. With
+     `CRUX_SESSION_BACKEND=libghostty` it runs `crux-tmux`, a server process
+     holding the sessions on the same stable socket paths tmux uses
+     ([crux-tmux.md](crux-tmux.md)), so Manager death leaves sessions alive
+     and reachable in both backends, and the Manager's missing-session
+     recovery finds them again after a restart.
+   - The gate: a filed Manager-level crash row. With the libghostty backend
+     and sessions under load, `kill -9` the Manager, restart it, and record
+     that the sessions survived, the restarted Manager reached them
+     (recovery found each one; nothing was spawned twice), and no process was
+     orphaned. Until that row exists, restart survival is treated as a
+     blocker.
+   - What no backend survives: `kill -9` of the server itself — the tmux
+     server or the crux-tmux server — kills its sessions. That is symmetric
+     between the arms and weighs neither way.
+   - Deployments that do spawn sessions in-process (the seam's plain
+     `Spawn`, the pilot's shared supervisor) keep the original gap: sessions
+     die with the host process, leaving no orphans. The accepted model there
+     is shared-supervisor plus task retry, with per-session `cmd/crux-session`
+     (`SpawnControlled`, [session-control.md](session-control.md)) as the
+     survival mode — measured at 1.7 MB PSS per session (2026-12-21), which
+     fails gate 1, so it stays an opt-in for deployments that value survival
+     over memory and is not a path to this switch. A deployment without task
+     retry wired keeps tmux.
+
+### Deciding rows, and how to get them
+
+- A deciding row comes from one host, both arms run back to back on it the
+  same day, non-race builds, using the commands in "Running it". The set must
+  cover the synthetic workload at N=1, 20 and 50 and at least one real CLI
+  (codex, pi or omp; claude where the host can reach its service) at the
+  largest N the host holds — the CLIs themselves use far more memory than
+  either backend, so their rows count for capture latency and fidelity, not
+  for the memory comparison.
+- The host must be able to build libghostty-vt 1.1.0. The contributor hosts
+  that tried this arm could not download the sources (2026-12-21 notes
+  above), and the `libghostty` CI job is today the one host that builds it,
+  so the deciding rows need a maintainer host or the pilot host (karnataka)
+  to run the pair. Until one does, the deciding rows cannot be filed — and
+  the switch does not happen on CI pairs alone.
+- CI pairs (the `sessionbackend-ab` artifact) are regression evidence. They
+  keep the arms comparable over time; a pair in which libghostty's marginal
+  PSS per session exceeds tmux's, or its capture p95 rises above tmux's p50,
+  blocks the switch until a host run re-establishes the gates.
