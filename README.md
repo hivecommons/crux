@@ -244,6 +244,32 @@ intentionally not built yet. The decision and its reasoning are recorded in
 a governed agent system on these packages, open an issue and say so: that
 tracked commitment is what turns the preset into a work item.
 
+## The config surface keeps Hive's names
+
+Crux's code imports nothing of Hive, but its configuration surface
+speaks Hive's vocabulary, and that is a decision, not a leftover. The
+definition files are `apiVersion: hive.kubestellar.io/v1`; the work dir
+default chain is `--workdir`, then `$HIVE_WORK_DIR`, then `$HOME/.crux`;
+the host callback flag is `crux serve --hive-callback`; and the sandbox
+pods crux creates in a cluster carry reserved labels under the
+`hive.kubestellar.io/` prefix. A third party embedding crux today writes
+Hive-grouped YAML and sets `HIVE_*` variables.
+
+The names stay because the definition format is deliberately kept
+field-for-field with Hive's `pkg/defsrc.AgentDefinition`
+([`defs/definition.go`](defs/definition.go)) — a document written for one
+loads in the other — and because no consumer other than Hive exists yet:
+renaming would spend effort nobody has asked for and fork a format Hive
+depends on. This vocabulary is the permanent public contract. The bar for
+revisiting it is the same one the governance scope decision above
+recorded — a named second consumer committing to the roadmap's
+[admission test](runbooks/ROADMAP.md), at which point Hive-branded config
+becomes their adoption friction too — and any crux-owned names adopted
+then (a `crux.*` API group, `CRUX_WORK_DIR`, a neutral callback flag)
+would ship as backwards-compatible aliases, never as renames. The
+decision and its reasoning are recorded in
+[#277](https://github.com/hivecommons/crux/issues/277).
+
 ## Commands
 
 | Command | What it does |
