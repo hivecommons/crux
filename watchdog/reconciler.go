@@ -580,6 +580,12 @@ func (r *Reconciler) reconcileAgent(ctx context.Context, name string, now time.T
 	if cls.Class != rec.LastClass {
 		r.logger.Info("watchdog: liveness transition",
 			"agent", name, "from", string(rec.LastClass), "to", string(cls.Class), "reason", cls.Reason)
+		// The first classification (empty previous class) is a baseline, not
+		// a transition: it is logged, but the metric's from/to attributes
+		// stay inside the closed PaneClass vocabulary.
+		if rec.LastClass != "" {
+			recordLivenessTransition(rec.LastClass, cls.Class)
+		}
 	}
 	rec.LastClass = cls.Class
 
@@ -669,6 +675,7 @@ func (r *Reconciler) checkWedgedRestartLocked(name string, rec *agentRecord, now
 	rec.wedgeAlerted = true
 	msg := fmt.Sprintf("Watchdog restart of agent %q has been running for over %v — the restart path may be wedged; no further restarts will stack on it.", name, r.settings.RestartTimeout)
 	r.logger.Error("watchdog: restart wedged", "agent", name, "timeout", r.settings.RestartTimeout)
+	recordRestartOutcome(restartOutcomeWedgedTimeout)
 	if r.alerter != nil {
 		r.alerter.AddSystemAlert(wedgeAlertID(name), severityError, msg)
 	}
@@ -702,6 +709,7 @@ func (r *Reconciler) planRestartLocked(name string, rec *agentRecord, cls Classi
 		rec.CrashLooping = true
 		r.logger.Error("watchdog: crash loop, escalating to pause",
 			"agent", name, "failures", rec.Failures, "class", string(cls.Class))
+		recordCrashLoopEscalation()
 		// Self-report (#13470, was the hive-code-defect "agent crash loop"
 		// counter): the latch fires once per episode and the healthy-window
 		// reset below clears it, so the fleet issue tracks real episodes.
@@ -773,9 +781,11 @@ func (r *Reconciler) restartDetached(name string, timeout time.Duration) {
 			r.alerter.ClearSystemAlert(wedgeAlertID(name))
 		}
 		if err != nil {
+			recordRestartOutcome(restartOutcomeFailed)
 			r.logger.Error("watchdog: restart failed", "agent", name, "error", err)
 			return
 		}
+		recordRestartOutcome(restartOutcomeCompleted)
 		r.logger.Info("watchdog: restart completed", "agent", name)
 	}()
 }

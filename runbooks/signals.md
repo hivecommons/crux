@@ -22,6 +22,9 @@ in a row have the same attributes.
 | `crux.serve.auth.rejections` | Counter | `reason` |
 | `crux.agent.kick.outcomes` | Counter | `agent.role`, `outcome` |
 | `crux.agent.kick.duration` | Histogram | `agent.role`, `outcome` |
+| `crux.watchdog.restarts` | Counter | `outcome` |
+| `crux.watchdog.escalations` | Counter | (none) |
+| `crux.watchdog.liveness.transitions` | Counter | `from`, `to` |
 | `crux.callback.requests` | Counter | `capability`, `status_class`, `code` |
 | `crux.callback.request.duration` | Histogram | `capability`, `status_class`, `code` |
 | `crux.proxy.inference.requests` | Counter | `status_class`, `outcome` |
@@ -47,6 +50,16 @@ Attribute domains:
   dropped by an agent restart or by an operator pause or stop while delivery
   was in flight, not a delivery error; `ok` can include a
   deferred kick, not just immediate delivery.
+- Watchdog restart `outcome` is `completed`, `failed`, or `wedged_timeout`
+  (the reconciler detected a restart running past its hard timeout; the
+  attempt itself may still return later and also count `completed` or
+  `failed`, so the outcomes are signals, not a partition of attempts).
+  `crux.watchdog.escalations` has no attributes: each count is one crash-loop
+  pause the watchdog actually took — observe mode reports a would-be pause
+  without counting it. Liveness `from` and `to` are pane classes (`ready`,
+  `shell-prompt`, `auth-required`, `stuck-overlay`, `no-output`,
+  `no-session`, `unknown`); an agent's first classification is a baseline,
+  not a transition, so it is logged but not counted.
 - Callback `capability` is `tokens`, `github_rest`, `usage`, `canary`,
   `text`, `conditions`, `linear`, `pulls`, `policy`, `inference_routes`,
   `inference_activity`, `effects`, `agent_mint`, `bob`, `knowledge_advise`,
@@ -88,6 +101,7 @@ ratios, not SLOs or alert thresholds.
 | Serve errors | `crux.serve.requests` with `status_class=5xx` / all `crux.serve.requests`; group by `route` or `method` to localize. | [Is the server up?](agent-not-working.md#1-is-the-server-up) |
 | Serve authentication rejections | `crux.serve.auth.rejections` / (all `crux.serve.requests` + all `crux.serve.auth.rejections`); inspect `reason`. Rejected 401s never reach the request counter, so the 5xx ratio excludes them. | [Is the server up?](agent-not-working.md#1-is-the-server-up) |
 | Kick errors | `crux.agent.kick.outcomes` with `outcome=error` / all kick outcomes; group by `agent.role`. Track `cancelled` separately: it is work dropped by an agent restart or an operator pause or stop, not a delivery error. | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
+| Watchdog actions | `crux.watchdog.restarts` by `outcome` and `crux.watchdog.escalations` are event counts, not failure ratios: a restart is the watchdog already reacting, and any escalation means an agent hit the crash-loop cap and is paused until an operator resumes it. A rising `wedged_timeout` or `failed` rate means the restart path itself is suspect. `crux.watchdog.liveness.transitions` shows which classes agents are falling from and to; flapping (repeated transitions on one agent) shows as a high transition rate. | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
 | Callback failures | `crux.callback.requests` with `status_class=5xx` / all callback requests; inspect `capability` and `code`, and review 4xx refusals separately. Requests that never reach the callback server are not counted. | [Is the hive callback reachable?](agent-not-working.md#2-is-the-hive-callback-reachable) |
 | Substrate kick failures | `crux.substratebridge.requests` with `status_class=5xx` / all bridge requests, and the same ratio for `crux.substratebroker.requests`; group by `route` and `code`. Review broker `forbidden` and `unprocessable` separately: they are usually writes the broker refused, but a sudden rise in `forbidden` across all routes can mean the egress gateway path is broken. | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
 | Inference failures | `crux.proxy.inference.requests` with `status_class=5xx` / all inference requests; inspect `outcome` and 4xx separately. | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
