@@ -263,9 +263,10 @@ over HTTP. The third is what crux asks the host for in return.
 
 ### 1. `crux.Runtime`, the Go interface
 
-`crux.Runtime` lives in [`runtime.go`](runtime.go). Today it runs in the
-same process as the host. After stage 5 of the sidecar work it can also be
-backed by the API in layer 2, with no change to the caller. It is made of
+`crux.Runtime` lives in [`runtime.go`](runtime.go). It runs in the same
+process as the host by default, and can also be backed by the API in
+layer 2 (`CRUX_MODE=sidecar`, where `runtime.New` returns a
+`client.Runtime`), with no change to the caller. It is made of
 eleven smaller interfaces, one per job:
 
 | Role | Methods |

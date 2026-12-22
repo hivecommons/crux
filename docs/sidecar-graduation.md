@@ -40,7 +40,11 @@ way.
 - [x] `TestEveryMethodReachesTheRuntime` (`api/client/client_test.go`)
   drives each `crux.Runtime` method through `client.Runtime` into a
   `serve.Server` over HTTP and checks the same call was recorded on the far
-  side. The serve package's per-family route tests and the `crux serve`
+  side. One exemption, named by the test's `localOnly` set: the five
+  `Start*` Background loops and `SetKickObserver` never cross the wire (the
+  loops run in the serving process; the observer subscribes to the event
+  stream), and the test asserts the Background loops were not recorded.
+  The serve package's per-family route tests and the `crux serve`
   smoke in CI cover the server half. This proves the call crosses the wire
   with its arguments intact — not that the behaviour behind it matches the
   in-process runtime, which is G3.
@@ -70,12 +74,20 @@ way.
 ### G5. Supervision and shared facilities
 
 - [ ] `config.Supervision` names who keeps `crux serve` alive
-  (`CRUX_SUPERVISE`: `child` or `external`), but nothing implements child
-  supervision — `runtime.New` in sidecar mode only constructs the client
-  (`runtime/runtime.go`, `newSidecar`), so the host runs the server itself.
-  Either implement `SuperviseChild` (spawn, health-wait, backoff restart)
-  or record here that graduation is external-supervision-only, with the
-  runbook steps an operator follows.
+  (`CRUX_SUPERVISE`: `child` or `external`). Child supervision already
+  exists: `runtime.Supervisor` (`runtime/supervise.go`) spawns the
+  `crux serve` binary, waits for its health route (bounded by
+  `ReadyTimeout`, killing a child that never answers) and restarts it with
+  a backoff that doubles up to `MaxBackoff`; it is tested in
+  `runtime/supervise_test.go`, documented in `docs/MODULE.md`, `child` is
+  the sidecar default (`config/mode.go`), and Hive constructs and runs it
+  host-side today. The open item is the wiring: `newSidecar`
+  (`runtime/runtime.go`) only constructs the client and never consults
+  `cfg.Supervise`, so `runtime.New` itself supervises nothing. Either wire
+  `cfg.Supervise` into `runtime.New` (under `child`, run the existing
+  `runtime.Supervisor`) or record here that graduation keeps supervision
+  host-side — the host constructs and runs `runtime.Supervisor` itself, as
+  Hive does today — with the runbook steps an operator follows.
 - [ ] `WithSharedSessionPool` refuses sidecar mode (`runtime/runtime.go`):
   the Hub's session-slot lease contract has no sidecar form. Record whether
   Hive needs it in sidecar mode, or implement the same lease contract.
