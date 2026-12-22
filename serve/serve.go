@@ -187,7 +187,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerSteps(mux)
 	s.registerGates(mux)
 	s.registerSignals(mux)
-	return s.laneHandler(s.authenticate(instrument(mux)))
+	return s.laneHandler(s.authenticate(instrument(mux, s.Logger)))
 }
 
 // agentNamePattern is the CLI's definition-name gate (cmd/crux
@@ -394,9 +394,11 @@ func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	}
 	status := http.StatusOK
 	if path, err := tmux.LookPath(); err != nil {
-		// The body doubles as an api.Error so api.Client reports the cause.
+		// The body doubles as an api.Error so api.Client reports the cause:
+		// the session program is missing, or CRUX_SESSION_BACKEND names
+		// none; LookPath's text says which.
 		status = http.StatusServiceUnavailable
-		h.Error = fmt.Sprintf("tmux not found on PATH: %v", err)
+		h.Error = err.Error()
 		h.Code = api.CodeUnavailable
 	} else {
 		h.Tmux = path
@@ -755,6 +757,14 @@ func (s *Server) writeJSON(w http.ResponseWriter, status int, v any) {
 }
 
 func (s *Server) writeError(w http.ResponseWriter, status int, code, msg string) {
+	if status >= http.StatusInternalServerError {
+		// Leave the cause with the request's recorder so instrument's 5xx
+		// log line carries what the client was told; on a writer instrument
+		// did not wrap (tests, the lane surface's own mux) this is a no-op.
+		if rec, ok := w.(serverErrorRecorder); ok {
+			rec.recordServerError(msg)
+		}
+	}
 	s.writeJSON(w, status, api.Error{Error: msg, Code: code})
 }
 

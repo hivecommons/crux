@@ -18,9 +18,12 @@ curl --unix-socket "$CRUX_SOCKET" http://localhost/v1/health
 
 `/v1/health` returns `version`, `agents`, `started_at` and `uptime_seconds`,
 plus `background` (the in-process loops the server runs) and `hive_callback`
-when configured, and `tmux` (where tmux resolves on PATH). When tmux cannot be
-found the endpoint answers 503 with `error` and `code` set, so a failing
-health check can mean agents cannot start.
+when configured, and `tmux` (where the program that hosts agent sessions
+resolves on PATH: `tmux`, or `crux-tmux` when `CRUX_SESSION_BACKEND` selects
+the libghostty backend, see `docs/crux-tmux.md`). When that program cannot be
+found, or `CRUX_SESSION_BACKEND` names a backend the server does not know, the
+endpoint answers 503 with `error` and `code` set, so a failing health check
+can mean agents cannot start.
 
 | Observation | Meaning | Action |
 | --- | --- | --- |
@@ -28,7 +31,8 @@ health check can mean agents cannot start.
 | `uptime_seconds` keeps resetting | The supervisor is restart-looping the server | Read the server's stderr; fix the config it reports; do not just keep restarting |
 | `agents` lower than expected | The `--config` file defines fewer agents than you think | Check the file and `CRUX_SOCKET`: you may be talking to a different server |
 | `background` missing or empty on a server meant to run it | The credential and session refresh loops (`StartAgentTokenRefresh`, `StartCredentialWatchdog`, `StartCopilotSessionRefresh`, `StartTranscriptActivityRefresh`) are not running, so agent credentials will not be refreshed | The host embedding the server must set `Server.Background`; do not treat a 200 from `/v1/health` as proof they are running |
-| `/v1/health` returns 503 with an `error` starting with `tmux not found on PATH:` and an empty `tmux` field | tmux is missing from the server's PATH, so no agent can start | Install tmux or fix the PATH the server runs with, then restart it |
+| `/v1/health` returns 503 with an `error` starting with `tmux not found on PATH:` or `crux-tmux not found on PATH:` and an empty `tmux` field | The program that hosts agent sessions (`tmux`, or `crux-tmux` under `CRUX_SESSION_BACKEND=libghostty`) is missing from the server's PATH, so no agent can start | Install the program the error names, or fix the PATH the server runs with, then restart it; for the libghostty backend see `docs/crux-tmux.md` |
+| `/v1/health` returns 503 with an `error` naming `CRUX_SESSION_BACKEND` | `CRUX_SESSION_BACKEND` is set to a value other than `tmux` or `libghostty`, so the server cannot tell what to run sessions on | Fix or unset `CRUX_SESSION_BACKEND` in the server's environment, then restart it |
 | 401 / 403 | Missing or wrong bearer token | Pass the token the server was started with |
 
 ## 2. Is the hive callback reachable?

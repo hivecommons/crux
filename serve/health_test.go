@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hivecommons/crux/agent/tmux"
 	"github.com/hivecommons/crux/api"
 )
 
@@ -32,6 +33,21 @@ func TestHealthTmuxMissingIs503(t *testing.T) {
 	// The body is also an api.Error, so api.Client callers see the cause.
 	if h.Code != api.CodeUnavailable || !strings.Contains(h.Error, "tmux not found on PATH") {
 		t.Fatalf("health error: %+v", h)
+	}
+}
+
+// An unknown CRUX_SESSION_BACKEND is its own cause: the error names the
+// variable, not a program missing from PATH.
+func TestHealthUnknownBackendIs503(t *testing.T) {
+	t.Setenv("PATH", fakeTmuxDir(t))
+	t.Setenv(tmux.BackendEnv, "screen")
+	var h api.Health
+	newFamServer(t).expect(http.MethodGet, api.PathHealth, nil, http.StatusServiceUnavailable, &h)
+	if h.Tmux != "" || h.Code != api.CodeUnavailable || !strings.Contains(h.Error, "unknown "+tmux.BackendEnv) {
+		t.Fatalf("health: %+v", h)
+	}
+	if strings.Contains(h.Error, "not found on PATH") {
+		t.Fatalf("a backend-value error misread as a missing binary: %s", h.Error)
 	}
 }
 
