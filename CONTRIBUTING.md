@@ -21,11 +21,43 @@ here. (Until 2026-12-14 this repository was a published copy of Hive's
    coverage floors in `.github/scripts/coverage-floors.sh`, golangci-lint,
    govulncheck, gosec, action-pin resolution, the Go file-size ratchet in
    `.github/go-file-size-ratchet.txt` (split a file rather than raising its
-   entry) and a `crux serve` smoke.
+   entry), the mechanism genericity gates in
+   `.github/scripts/check-neutral-vocabulary.sh` and
+   `.github/scripts/check-mechanism-deps.sh` (see "The mechanism contract"
+   below) and a `crux serve` smoke.
 
 The module stays standalone: it must never import
 `github.com/hivecommons/hive`. Host-specific behaviour belongs behind the
 interfaces a host wires (see "What crux exposes" in the README).
+
+## The mechanism contract
+
+`effectledger`, `audit`, `gate` and the `Profile` types in
+`sandbox/profile.go` are Crux's domain-neutral mechanisms
+(runbooks/ROADMAP.md, "Genericity rules as enforceable policy"). Two CI
+gates keep them neutral:
+
+- **Vocabulary** (`.github/scripts/check-neutral-vocabulary.sh`): the
+  non-test source of the mechanism packages, `sandbox/profile.go` and
+  `examples/effectdemo` contains none of the words `kick`, `clank`, `acmm`,
+  `lane`, `stage`, `spoke`, `hive` — matched case-insensitively as
+  substrings, so compounds like `HiveConfig` fail too. Comment lines and
+  lines naming this module's own import path are exempt.
+- **Dependencies** (`.github/scripts/check-mechanism-deps.sh`):
+  `effectledger`, `audit` and `gate` depend only on the Go standard library
+  (and this module); `examples/effectdemo` additionally imports only the
+  mechanism packages; the import block of `sandbox/profile.go` is standard
+  library only.
+
+Their public contract is additive only within a minor release: new fields,
+new concrete methods, new optional interfaces and new packages may be
+added, but no exported symbol is removed or changed in place, and no method
+is added to an existing exported interface — ship new capabilities as a
+separate optional interface callers type-assert. A deprecated symbol keeps
+its `// Deprecated:` comment (naming its replacement) for at least two
+minor releases and 90 days, whichever is longer, and is removed only in a
+major release with every removal listed in the release notes. This part of
+the contract is enforced in review, not by CI.
 
 ## Releases
 

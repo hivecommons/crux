@@ -373,6 +373,32 @@ jobs:
       - name: Check non-test Go file sizes against the baseline
         run: bash .github/scripts/check-file-size-ratchet.sh
 
+  genericity:
+    # crux#225: the roadmap's genericity rules, adapted to the as-shipped
+    # mechanism layout (root packages, sandbox scoped to profile.go). The
+    # vocabulary gate bans Hive words from the mechanisms' non-test source;
+    # the dependency gate keeps effectledger, audit and gate stdlib-only,
+    # the example consumer mechanism-only, and profile.go's imports
+    # standard library. Self-tests first, as with the other gates.
+    name: genericity (vocabulary + deps)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Vocabulary gate self-test
+        run: bash .github/scripts/test-check-neutral-vocabulary.sh
+      - name: Dependency gate self-test
+        run: bash .github/scripts/test-check-mechanism-deps.sh
+      - name: Mechanism API vocabulary
+        run: bash .github/scripts/check-neutral-vocabulary.sh
+      - name: Mechanism dependency neutrality
+        run: bash .github/scripts/check-mechanism-deps.sh
+
   smoke:
     name: smoke crux serve (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
