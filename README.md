@@ -273,7 +273,11 @@ What is not there yet:
   long-lived GitHub key and asks Hive for short, scoped tokens instead.
 - The per-task sandbox is opt-in and only exists as a rootless Podman
   container or a Kubernetes Job. Stronger sandboxes are under evaluation.
-- No tenancy, quotas or multi-user auth. One runtime, one owner.
+- No tenancy, quotas or multi-user auth: one runtime, one owner. This is a
+  recorded non-goal, not pending work (see
+  [`runbooks/ROADMAP.md`](runbooks/ROADMAP.md#non-goals)). The opt-in
+  [lane routes](#opt-in-lane-routes) draw the one boundary Crux does keep:
+  a per-project credential, separate from the admin socket and token.
 - Standalone `crux run` does not set up the proxy, tool approval or
   sandbox for you. The governance crux does ship standalone is the four Go
   packages in [Governance without Hive](#governance-without-hive), not

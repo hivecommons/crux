@@ -626,6 +626,16 @@ particular system is run, and they stay in Hive or in another control plane.
   trust tiers, contributor roles, approval rules, ownership files and
   co-maintenance workflow are out of scope, even when they are expressed as
   data.
+- **Tenancy, quotas and multi-user auth.** One runtime has one owner. Crux
+  has no tenants, per-caller identity on the admin socket or token, or
+  per-caller quotas. A single-owner runtime keeps the auth surface small
+  and auditable. Isolating tenants from each other is the job of a control
+  plane such as Hive, which can run one Crux per owner. The one boundary
+  Crux does draw inside a runtime is the `/v1/lanes` project credential:
+  each lane request is authenticated against its project, and neither the
+  unix socket nor the admin token grants lane access. That separates
+  projects that share an owner's runtime. It is not multi-user auth, and it
+  carries no quotas.
 
 Crux may host a caller's policy as a Hook, a Reconciler, a SecretProvider or
 a Launcher. It does not ship those policies as named concepts, and it does
