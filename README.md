@@ -104,7 +104,58 @@ cosign verify ghcr.io/hivecommons/crux:0.5.0 \
 
 The agent CLIs themselves (for example `copilot` or `claude`) are not
 included. Install and log in to the one you want to run first, and make
-sure `tmux` is on your PATH.
+sure `tmux` is on your PATH. If you have neither yet, the section below
+exercises crux without them.
+
+## Try crux without an agent CLI
+
+Every one of crux's backends launches a real agent CLI, so the full trial
+in the next section needs `tmux` plus an installed and logged-in vendor
+CLI. The official dependency-free evaluation path is an empty runtime
+behind `crux serve`: the same serving process a host drives in production,
+started with no definitions and reached over its API in the CLI's remote
+mode. It needs no agent CLI, no tmux and no network, and
+[`scripts/smoke.sh`](scripts/smoke.sh) runs this exact trial in CI on
+every push.
+
+```sh
+# Terminal 1: serve an empty runtime on a private socket you own.
+mkdir -p /tmp/crux-trial
+crux serve --socket /tmp/crux-trial/crux.sock
+# serving 0 agent definition(s) on unix:///tmp/crux-trial/crux.sock
+
+# Terminal 2: drive it in remote mode. No agents are defined, so the
+# table is just its header and the JSON form is [].
+crux --server /tmp/crux-trial/crux.sock ps
+crux --server /tmp/crux-trial/crux.sock ps --json
+
+# The health route, read directly over the socket. A unix socket is a
+# file on disk that two programs on the same machine use to talk to each
+# other; curl reaches it with --unix-socket.
+curl --unix-socket /tmp/crux-trial/crux.sock http://crux/v1/health
+```
+
+Stop the server with Ctrl-C in terminal 1; it prints `serve stopped` and
+removes the socket.
+
+What this trial exercises, stated honestly: the serving runtime staying
+up, the HTTP+JSON API under `/v1` (route tables in
+[What crux exposes](#what-crux-exposes)), the CLI in remote mode and a
+clean shutdown. What it does not: it runs zero agents. Starting a session
+(`crux run`), sending work (`crux kick`), reading pane output and watching
+the watchdog restart a crashed agent all need tmux plus a vendor CLI —
+that is the next section.
+
+A stub backend that fakes an agent so the supervision loop itself could
+be driven without vendor credentials is deliberately not built: it would
+be runtime-level surface with no second consumer, the same admission-test
+reasoning that keeps the governed standalone preset out (recorded in
+[#224](https://github.com/hivecommons/crux/issues/224)). If being able to
+exercise `run`, `kick`, `logs` and a watchdog recovery without vendor
+credentials would move your adoption decision, open an issue and say so:
+that tracked commitment is what would turn a stub backend into a work
+item. The decision and its reasoning are recorded in
+[#278](https://github.com/hivecommons/crux/issues/278).
 
 ## Run your first agent
 
