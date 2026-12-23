@@ -78,10 +78,10 @@ func collectTunnelPoints(t *testing.T, reader *sdkmetric.ManualReader) []tunnelP
 
 func tunnelAttrsOf(set attribute.Set) map[string]string {
 	out := map[string]string{}
-	set.ForEach(func(kv attribute.KeyValue) bool {
+	for iter := set.Iter(); iter.Next(); {
+		kv := iter.Attribute()
 		out[string(kv.Key)] = kv.Value.AsString()
-		return true
-	})
+	}
 	return out
 }
 
