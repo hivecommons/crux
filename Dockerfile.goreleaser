@@ -1,7 +1,7 @@
 # Used only by goreleaser (.goreleaser.yaml), which copies in the binary it
 # already cross-compiled for the target platform. Keep the runtime layer in
 # step with Dockerfile.
-FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 RUN apk add --no-cache tmux ca-certificates git openssh-client bash \
  && adduser -D -u 1000 crux
 COPY crux /usr/local/bin/crux
