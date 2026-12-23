@@ -50,11 +50,14 @@ func TestHealthReportsServerBuild(t *testing.T) {
 	if h.Build != "v1.2.3" {
 		t.Fatalf("health build: %+v", h)
 	}
-	// A server that was told no version reports none.
+	// A server that was told no version reports none. Decode into a fresh
+	// value: build is omitempty, so an absent field leaves a reused struct's
+	// stale value in place.
 	f.srv.Version = ""
-	f.expect(http.MethodGet, api.PathHealth, nil, http.StatusServiceUnavailable, &h)
-	if h.Build != "" {
-		t.Fatalf("health build after reset: %+v", h)
+	var reset api.Health
+	f.expect(http.MethodGet, api.PathHealth, nil, http.StatusServiceUnavailable, &reset)
+	if reset.Build != "" {
+		t.Fatalf("health build after reset: %+v", reset)
 	}
 }
 
