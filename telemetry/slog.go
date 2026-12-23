@@ -132,11 +132,16 @@ func slogAttr(a slog.Attr, prefix string) []attribute.KeyValue {
 	}
 	switch a.Value.Kind() {
 	case slog.KindGroup:
-		// A group with an empty key inlines its children unchanged.
+		// A group with an empty key inlines its children at the enclosing
+		// prefix, as the text handler does.
+		childPrefix := key
+		if a.Key == "" {
+			childPrefix = prefix
+		}
 		attrs := a.Value.Group()
 		out := make([]attribute.KeyValue, 0, len(attrs))
 		for _, ga := range attrs {
-			out = append(out, slogAttr(ga, key)...)
+			out = append(out, slogAttr(ga, childPrefix)...)
 		}
 		return out
 	case slog.KindString:

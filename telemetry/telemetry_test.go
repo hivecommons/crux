@@ -350,6 +350,8 @@ func TestSlogAttr(t *testing.T) {
 		{"prefix", slog.String("k", "v"), "pre", []attribute.KeyValue{attribute.String("pre.k", "v")}},
 		{"group under prefix", slog.Attr{Key: "g", Value: slog.GroupValue(slog.String("a", "1"))}, "pre",
 			[]attribute.KeyValue{attribute.String("pre.g.a", "1")}},
+		{"empty-key group keeps prefix", slog.Attr{Key: "", Value: slog.GroupValue(slog.String("a", "1"))}, "pre",
+			[]attribute.KeyValue{attribute.String("pre.a", "1")}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
