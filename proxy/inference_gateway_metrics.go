@@ -36,7 +36,10 @@ const (
 	gatewayNameUnknown = "unknown"
 )
 
-var attrGateway = attribute.Key("gateway")
+var (
+	attrGateway    = attribute.Key("gateway")
+	attrErrorClass = attribute.Key("error_class")
+)
 
 type gatewayMetrics struct {
 	errors  metric.Int64Counter
