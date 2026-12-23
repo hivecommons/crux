@@ -71,10 +71,14 @@ jobs:
         # because it alone takes ~7 minutes of test time.
         #
         # -cover and the log capture feed the coverage job below, which
-        # applies hive's per-package floors to the combined logs.
+        # applies hive's per-package floors to the combined logs. -v keeps the
+        # package-level ok/coverage lines identical (the floors gate parses
+        # them unchanged) and puts the --- SKIP markers in the log, which the
+        # skip-accounting gate in the coverage job diffs against its baseline
+        # (#248): a test that never runs must not read as green.
         run: |
           # shellcheck disable=SC2046
-          go test -short -race -count=1 -timeout 20m -cover $(go list ./... | grep -v '/agent$') 2>&1 | tee test-rest.log
+          go test -short -race -count=1 -timeout 20m -cover -v $(go list ./... | grep -v '/agent$') 2>&1 | tee test-rest.log
           exit "${PIPESTATUS[0]}"
       - name: Upload test log for the coverage gate
         if: ${{ always() && runner.os == 'Linux' }}
@@ -140,11 +144,12 @@ jobs:
         # runner lacks a capability — and the coverage-floors gate no longer
         # stays green while behavioural tests quietly stop running. The
         # tmuxAvailable capability gate stays permissive by design; only
-        # setup failures become fatal.
+        # setup failures become fatal. -v feeds the skip-accounting gate in
+        # the coverage job (#248) without changing the coverage lines.
         env:
           HIVE_TEST_REQUIRE_BEHAVIOURAL: '1'
         run: |
-          go test -short -race -count=1 -timeout 35m -cover ./agent/... 2>&1 | tee test-agent.log
+          go test -short -race -count=1 -timeout 35m -cover -v ./agent/... 2>&1 | tee test-agent.log
           exit "${PIPESTATUS[0]}"
       - name: Upload test log for the coverage gate
         if: ${{ always() }}
@@ -360,6 +365,8 @@ jobs:
     # denominator that includes them (crux#274). A package reported in more
     # than one log is scored on the worst state and lowest figure, so
     # sessionbackend is scored conservatively across both denominators.
+    # The same downloaded logs also feed the test-skip gate (#248): a skip reads
+    # as ok to the floors, so skips are diffed against .github/test-skip-baseline.txt.
     name: coverage floors
     needs: [build, test-agent, libghostty]
     if: ${{ !cancelled() }}
@@ -381,6 +388,16 @@ jobs:
         run: bash .github/scripts/test-coverage-floors.sh
       - name: Check per-package coverage against hive's floors
         run: bash .github/scripts/coverage-floors.sh logs/test-rest.log logs/test-agent.log logs/test-libghostty.log
+      - name: Test-skip gate self-test
+        run: bash .github/scripts/test-check-test-skips.sh
+      - name: Check test skips against the baseline
+        # #248: a skipped test reads exactly like a passing one to the floors
+        # gate above (the package still reports ok with coverage), so skips
+        # are accounted for separately: every --- SKIP in the two verbose
+        # lane logs must have a justified entry in the checked-in baseline,
+        # and a skip nobody baselined fails here. Stale baseline entries are
+        # reported as cleanup hints, not failures.
+        run: bash .github/scripts/check-test-skips.sh logs/test-rest.log logs/test-agent.log
 
   lint:
     name: golangci-lint

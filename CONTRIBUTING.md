@@ -18,10 +18,13 @@ here. (Until 2026-12-14 this repository was a published copy of Hive's
    ⚠️ breaking. Say why the change is needed and how you checked it, and
    link the issue (`Fixes #n` or `Refs #n`).
 5. CI is the gate: build, vet, `go test -short -race`, the per-package
-   coverage floors in `.github/scripts/coverage-floors.sh`, golangci-lint,
-   govulncheck, gosec, action-pin resolution, the Go file-size ratchet in
-   `.github/go-file-size-ratchet.txt` (split a file rather than raising its
-   entry), the mechanism genericity gates in
+   coverage floors in `.github/scripts/coverage-floors.sh`, the test-skip
+   accounting in `.github/scripts/check-test-skips.sh` (a test that skips
+   in a lane needs a justified entry in
+   `.github/test-skip-baseline.txt` — fix the skip rather than baselining
+   it), golangci-lint, govulncheck, gosec, action-pin resolution, the Go
+   file-size ratchet in `.github/go-file-size-ratchet.txt` (split a file
+   rather than raising its entry), the mechanism genericity gates in
    `.github/scripts/check-neutral-vocabulary.sh` and
    `.github/scripts/check-mechanism-deps.sh` (see "The mechanism contract"
    below), shellcheck over the bash gate scripts (`.github/scripts/*.sh`

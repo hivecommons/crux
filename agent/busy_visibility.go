@@ -548,17 +548,23 @@ func (m *Manager) StartTranscriptActivityRefresh(ctx context.Context) {
 
 // runTranscriptActivityRefresh is StartTranscriptActivityRefresh with the
 // tick source and clock injected. It scans once immediately, then once per
-// tick; scans never overlap because they run on this goroutine alone.
+// tick; scans never overlap because they run on this goroutine alone. Each
+// completed pass records a loop heartbeat, so a scan that overruns its
+// interval shows up in Health as a stale loop rather than only the Warn
+// below (#260).
 func (m *Manager) runTranscriptActivityRefresh(ctx context.Context, ticks <-chan time.Time, now func() time.Time) {
+	m.loopBeats.track(loopTranscriptActivityRefresh, transcriptLivenessScanInterval)
 	caches := map[string]*transcriptSessionCache{}
 	pace := &transcriptScanPace{}
 	m.refreshTranscriptActivity(caches, now, pace)
+	m.loopBeats.note(loopTranscriptActivityRefresh)
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticks:
 			m.refreshTranscriptActivity(caches, now, pace)
+			m.loopBeats.note(loopTranscriptActivityRefresh)
 		}
 	}
 }
