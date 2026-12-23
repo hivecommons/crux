@@ -1,0 +1,41 @@
+# Test-skip baseline for .github/scripts/check-test-skips.sh (crux#248).
+#
+# One entry per test that skips in a gated CI lane, as
+#   <TestName> <import-path> # <why this skip is acceptable>
+# keyed by the top-level test function (a subtest skip counts as its
+# parent). A skip that is not listed here fails the skip-accounting step in
+# the coverage job; an entry that stops skipping is reported as a cleanup
+# hint. Fix a skip rather than baselining it whenever you can, and keep the
+# entries sorted by name.
+#
+# The skip classes represented here, and the issues that track fixing them:
+#   - hive-tree files a standalone crux checkout does not ship (#232 class;
+#     the six tests issue #232 named were dropped in #240, these remain)
+#   - -short-gated tests with no unshortened lane to run them (#233)
+#   - opt-in or build-tag-gated lanes (A/B measurement, libghostty)
+#   - privileges or live services CI deliberately does not provide
+
+TestAB github.com/hivecommons/crux/agent/sessionbackend # A/B measurement, not a check: opt-in via CRUX_SB_AB=1 (docs/tmux-vs-libghostty-ab.md)
+TestABDriver github.com/hivecommons/crux/agent/sessionbackend # helper child process for the A/B crash test; runs only when spawned by TestAB
+TestABSmoke github.com/hivecommons/crux/agent/sessionbackend # libghostty arm skips without -tags libghostty; the libghostty CI job runs it with the tag
+TestAgentLaunchScriptScrubsBackendStderr github.com/hivecommons/crux/agent # bin/agent-launch.sh is a hive-tree file, absent from a standalone crux checkout (#232 class)
+TestAgentLaunchScriptScrubsDirectExecStderr github.com/hivecommons/crux/agent # bin/agent-launch.sh is a hive-tree file, absent from a standalone crux checkout (#232 class)
+TestBobLaunchCmdRunsBehindEnvPrefix github.com/hivecommons/crux/agent # config/backends.conf is a hive-tree file, absent from a standalone crux checkout (#232 class)
+TestContributorBobKeyCompatibility github.com/hivecommons/crux/agent # bin/contributor-agent.sh is a hive-tree file, absent from a standalone crux checkout (#232 class)
+TestControlSocket github.com/hivecommons/crux/agent/sessionbackend # libghostty subtest skips without -tags libghostty; the tmux subtest runs, and the libghostty CI job runs both
+TestCopyAdmissionPolicyCEL github.com/hivecommons/crux/kubejob # deploy/k8s/sandbox-job-copy-admission.yaml is a hive-tree file, absent from a standalone crux checkout (#232 class)
+TestEnsureClaudeRemoteControlDefault_ReplacesForeignOwnedSettings github.com/hivecommons/crux/agent # fixture chown to a foreign uid requires root; CI runs unprivileged (owner check covered by TestUntrustedSharedClaudeSettingsReason)
+TestFixEntrySkipsEntriesOwnedByOtherUsers github.com/hivecommons/crux/agent # skip arm is unreachable when the runner user IS DevUID (the CI runner's uid); the arm runs on any other uid
+TestLibghosttyParity github.com/hivecommons/crux/agent/sessionbackend # skips without -tags libghostty; the libghostty CI job runs it with the tag
+TestLibghosttySelection github.com/hivecommons/crux/agent/sessionbackend # skips without -tags libghostty; the libghostty CI job runs the shared conformance suite with the tag
+TestManagerOnLibghostty github.com/hivecommons/crux/agent # needs a crux-tmux built with -tags libghostty on PATH; the libghostty CI job provides one and runs it
+TestOpenShellIntegration github.com/hivecommons/crux/sandbox # live-gateway test: needs OPENSHELL_GATEWAY_URL, deliberately unset in CI
+TestPaneClassifiers_AgreeWithSharedGoldenFixtures github.com/hivecommons/crux/agent # shared pane fixtures (bin/testdata/pane-fixtures) are hive-tree files, absent from a standalone crux checkout (#232 class)
+TestPaneShowsAgentWorking_OMPMidTurn github.com/hivecommons/crux/agent # shared pane fixture (bin/testdata/pane-fixtures) is a hive-tree path, absent from a standalone crux checkout (#232 class)
+TestPaneTail_MatchesSharedGoldenFixtures github.com/hivecommons/crux/agent # shared pane fixtures (bin/testdata/pane-fixtures) are hive-tree files, absent from a standalone crux checkout (#232 class)
+TestPodmanRunIntegration github.com/hivecommons/crux/sandbox # -short by design: needs a configured rootless podman host; run unshortened with -run Integration locally
+TestRelayDockerfileInstallsEveryRelay github.com/hivecommons/crux/kubejob # src/Dockerfile.relays is a hive-tree file, not part of the published crux module (#232 class)
+TestRepeatFailureBashEnv_Overhead github.com/hivecommons/crux/agent # benchmark-style C-AC15 check, skips under -short; no unshortened lane exists yet (#233)
+TestSpawnPluk github.com/hivecommons/crux/agent/sessionbackend # libghostty subtest skips without -tags libghostty; the tmux subtest runs, and the libghostty CI job runs both
+TestTmuxParity github.com/hivecommons/crux/agent/sessionbackend # one parity subtest skips because tmux can drop the output of a pane that just died (parity_test.go); the rest run
+TestUserSessionVendorsMatchKnownBackends github.com/hivecommons/crux/agent # config/backends.conf is a hive-tree file, absent from a standalone crux checkout (#232 class)

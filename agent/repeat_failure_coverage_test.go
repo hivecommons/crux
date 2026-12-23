@@ -95,3 +95,37 @@ func TestRepeatFailureCoverageRowsAreHonest(t *testing.T) {
 		t.Error("an unknown backend must not be covered")
 	}
 }
+
+// TestRepeatFailureCoverageDocsMatchCode is C13/C-AC11: the repeated-failure
+// table in docs/backend-support-tiers.md is exactly the rendered code table,
+// so a row changed only in the docs fails here. The doc is part of the module
+// (moved home from the hive tree, #271), so a missing file is a failure, not
+// a skip — the version of this test that read the hive-tree copy skipped on
+// every standalone checkout and guarded nothing (#232).
+func TestRepeatFailureCoverageDocsMatchCode(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "docs", "backend-support-tiers.md"))
+	if err != nil {
+		t.Fatalf("docs/backend-support-tiers.md is part of this module and must exist: %v", err)
+	}
+	doc := string(raw)
+	const heading = "## Repeated-failure check"
+	start := strings.Index(doc, heading)
+	if start < 0 {
+		t.Fatalf("backend-support-tiers.md has no %q section", heading)
+	}
+	section := doc[start+len(heading):]
+	if end := strings.Index(section, "\n## "); end >= 0 {
+		section = section[:end]
+	}
+	var got []string
+	for _, line := range strings.Split(section, "\n") {
+		if strings.HasPrefix(line, "| `") {
+			got = append(got, line)
+		}
+	}
+	want := RepeatFailureCoverageMarkdownRows()
+	if !slices.Equal(got, want) {
+		t.Errorf("docs repeated-failure table differs from the code table (agent/repeat_failure_coverage.go).\nwant rows:\n%s\n\ngot rows:\n%s",
+			strings.Join(want, "\n"), strings.Join(got, "\n"))
+	}
+}

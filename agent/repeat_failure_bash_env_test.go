@@ -87,6 +87,30 @@ func readRFRecords(t *testing.T, path string) []RepeatFailureRecord {
 	return recs
 }
 
+// TestRepeatFailureBashEnv_ParsesOnBash32 guards the route for macOS
+// (issue #337): /bin/bash there is Apple's last GPLv2 3.2.57 build, and the
+// hook runs under `2>/dev/null || :`, so a construct bash 3.2 cannot parse
+// kills the script mid-way and the route silently records nothing on every
+// macOS host. The hosts running this test have a newer bash, where such a
+// script keeps passing, so this checks the constructs by content: the
+// %(fmt)T printf format needs bash 4.2 and {var} fd allocation needs 4.1.
+func TestRepeatFailureBashEnv_ParsesOnBash32(t *testing.T) {
+	fx := newRFFixture(t, "")
+	data, err := os.ReadFile(fx.script)
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := string(data)
+	for _, banned := range []string{"%(", "exec {"} {
+		if strings.Contains(script, banned) {
+			t.Errorf("script uses %q, which /bin/bash 3.2 (macOS) cannot parse:\n%s", banned, script)
+		}
+	}
+	if !strings.Contains(script, `date +%Y-%m-%dT%H:%M:%S%z`) {
+		t.Errorf("timestamp must come from date, the one source every bash shares:\n%s", script)
+	}
+}
+
 func TestRepeatFailureBashEnv_RecordsOnlyTheAgentsCommand(t *testing.T) {
 	requireBash(t)
 	cases := []struct {

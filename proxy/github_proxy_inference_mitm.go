@@ -133,9 +133,7 @@ func (p *GitHubProxy) handleInferenceRequest(conn net.Conn, req *http.Request, a
 	if err != nil {
 		noteInferenceSendError(p.logger, agentName, route, err)
 		p.logger.Error("inference upstream failed", "agent", agentName, "url", upstreamURL, "error", err)
-		if p.gatewayHealth != nil {
-			p.gatewayHealth.RecordEndpointError(route.Backend, route.Endpoint, err, time.Now())
-		}
+		p.recordGatewayFault(route.Backend, route.Endpoint, err, time.Now())
 		unreachableMsg := inferenceBackendUnreachableMessage(err, upstreamURL)
 		p.recordAgentInferenceError(agentName, unreachableMsg, 0)
 		if stream != nil {
