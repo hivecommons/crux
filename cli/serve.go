@@ -88,7 +88,7 @@ func (e *Env) cmdServe(ctx context.Context, opts globalOptions, args []string) i
 		operatorName = os.Getenv(config.ServeOperatorNameEnvVar)
 	}
 	srv.OperatorName = operatorName
-	srv.Logger = slog.New(slog.NewTextHandler(e.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	srv.Logger = e.stderrLogger()
 	if laneConfig == "" {
 		laneConfig = os.Getenv("CRUX_LANES_CONFIG")
 	}

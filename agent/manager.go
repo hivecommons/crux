@@ -612,7 +612,11 @@ type Manager struct {
 	// consentWedges records consent-screen restarts for the heartbeat's
 	// ConsentWedged signal (#5577). Own mutex, NEVER m.mu — the recording
 	// sites can run with m.mu held. Zero value ready.
-	consentWedges                 consentWedgeTracker
+	consentWedges consentWedgeTracker
+	// loopBeats records each Background loop's last progress for
+	// BackgroundLoopStatuses, the Health liveness report (#260). Own mutex,
+	// NEVER m.mu — the loops tick on their own goroutines. Zero value ready.
+	loopBeats                     loopHeartbeats
 	logger                        *slog.Logger
 	workDir                       string
 	project                       ProjectContext
@@ -1292,14 +1296,6 @@ func (m *Manager) Start(ctx context.Context, name string) error {
 		}
 	}
 	return err
-}
-
-func (m *Manager) startSharedPoolLeaseWatcherLocked(agent *AgentProcess, name, leaseID string) {
-	if agent.poolLeaseCancel == nil {
-		leaseCtx, cancel := context.WithCancel(context.Background())
-		agent.poolLeaseCancel = cancel
-		go m.watchSharedPoolLease(leaseCtx, name, leaseID)
-	}
 }
 
 // kickOutcomePollEvery throttles the post-kick turn-ended check to one visible
