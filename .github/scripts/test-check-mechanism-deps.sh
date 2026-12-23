@@ -216,6 +216,36 @@ assert_exit 1 "$rc" "a direct import of the baggage fails"
 assert_contains "$out" "::error::ex: non-mechanism import example.com/m/other in ex/main.go" "names the import"
 assert_not_contains "$out" "non-mechanism dependency" "the closure itself is not named"
 
+echo "case: a renamed single-line import of the baggage fails too"
+case_dir="$TMP/renamed"; riding_module "$case_dir" example.com/m
+cat >"$case_dir/ex/main.go" <<EOF
+package main
+
+import "fmt"
+import "example.com/m/allow"
+import o "example.com/m/other"
+
+func main() { fmt.Println(allow.Upper("x"), o.Name()) }
+EOF
+run "${ENV_DEFAULTS[@]}"
+assert_exit 1 "$rc" "a renamed single-line import of the baggage fails"
+assert_contains "$out" "::error::ex: non-mechanism import example.com/m/other in ex/main.go" "names the renamed import"
+
+echo "case: a blank single-line import of the baggage fails too"
+case_dir="$TMP/blank"; riding_module "$case_dir" example.com/m
+cat >"$case_dir/ex/main.go" <<EOF
+package main
+
+import "fmt"
+import "example.com/m/allow"
+import _ "example.com/m/other"
+
+func main() { fmt.Println(allow.Upper("x")) }
+EOF
+run "${ENV_DEFAULTS[@]}"
+assert_exit 1 "$rc" "a blank single-line import of the baggage fails"
+assert_contains "$out" "::error::ex: non-mechanism import example.com/m/other in ex/main.go" "names the blank import"
+
 echo "case: a non-stdlib import in the mechanism file fails"
 case_dir="$TMP/mechfile"; new_module "$case_dir" example.com/m
 cat >"$case_dir/mech.go" <<EOF
