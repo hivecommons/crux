@@ -1,0 +1,151 @@
+# Backend support tiers
+
+This is crux's policy for what "supported" means for an agent backend: which
+canonical list a backend belongs to, what launch integration it gets, and what
+evidence is required before a support claim is made. It exists so a backend PR
+can point at the criterion it satisfies instead of restating the argument
+every time. Nothing here changes runtime behavior.
+
+Until 2026-12-14 this policy lived in the Hive repository's tree
+(`src/docs/backend-support-tiers.md`), where it stopped developing when Hive
+retired its crux mirror (hivecommons/hive#23890) and made this repository the
+source of truth. It moved here (#271) so the policy and the code it governs
+change together. The repeated-failure table below is the rendered output of
+the code table in `agent/repeat_failure_coverage.go` and is kept in agreement
+with it by `TestRepeatFailureCoverageDocsMatchCode`
+(`agent/repeat_failure_coverage_test.go`).
+
+## The canonical lists
+
+Two lists in the `config` package are the source of truth for backend names:
+
+- `config.CLIBackends` (`config/agent_runtime.go`): the agentic CLIs —
+  backends that launch a real coding-CLI binary. Twenty-four today.
+- `config.InferenceBackends`: the model-gateway backends (`vllm`, `llm-d`,
+  `litellm`, `watsonx`). These are not CLIs; each names a model endpoint that
+  is driven through the OpenAI-compatible translator with the `claude` CLI in
+  bare mode, authenticated by config-supplied keys rather than an interactive
+  login.
+
+The lists exist so the config validator and the launcher dispatch on one list
+instead of drifting: the comment on `CLIBackends` records the
+accepted-at-config-time, failed-at-kick-time drift they exist to prevent.
+Anything that enumerates backends reads these lists rather than repeating the
+members inline; the README names the backends once for readers and defers to
+the lists.
+
+## The launch tiers
+
+The CLI backends fall into three classes, enforced in code:
+
+| Tier | Meaning | Backends today | Enforcement point |
+| --- | --- | --- | --- |
+| **Dedicated launch integration** | The launcher builds a backend-specific command: model-flag shape, reasoning-effort flag, deny patterns, unattended approval posture | `claude`, `copilot`, `gemini`, `agy`, `pi`, `goose`, `bob`, `codex`, `omp`, `opencode`, `cline` | the by-name cases in `agent/backend_launch_cmd.go` |
+| **Bare-binary passthrough** | Launched as the bare binary; no per-backend wiring, so a configured model or effort may not reach the CLI | `aider`, `kilo`, `muse`, `openhands`, `omnigent`, `qwen`, `crush`, `droid`, `codewhale`, `kiro`, `grok`, `hermes`, `openclaw` | the `default` branches of the same switches |
+| **Model gateway** | Not a CLI at all; routes model calls for the `claude` CLI | `vllm`, `llm-d`, `litellm`, `watsonx` | `config.InferenceBackends` and the inference-route plumbing |
+
+The launch helpers are deliberately pure — no Manager, no tmux, no process —
+so each backend's flag contract can be asserted directly in tests instead of
+by polling a live pane. Whether a backend is *repeat-failure covered* is a
+separate, evidence-gated axis that cuts across the launch tiers; see
+[Repeated-failure check](#repeated-failure-check) below.
+
+## Adding a backend
+
+A PR adding backend `<name>`:
+
+1. **List parity.** Adds `<name>` to `config.CLIBackends` in the same PR as
+   any launch wiring. A backend wired in the launcher but missing from the
+   list (or the reverse) is a visible omission, not a silent one.
+2. **Launch tier.** Either relies on the bare-binary default, or adds a
+   by-name case to both switches in `agent/backend_launch_cmd.go`
+   (`toolRulesToLaunchCmdWithBobSession` when a `ToolsConfig` is set,
+   `backendLaunchCmdWithBobSession` on the default path), with tests
+   asserting the exact command. The model flag must reach the CLI in the
+   shape it accepts — the `pi` and `codex` cases record what happens when it
+   does not.
+3. **Coverage row.** Adds exactly one row to the coverage table in
+   `agent/repeat_failure_coverage.go`.
+   `TestRepeatFailureCoverageListsEveryBackend` fails for a backend without
+   one, and `TestRepeatFailureCoverageRowsAreHonest` fails a row that claims
+   coverage without committed real-run evidence. A new backend starts
+   *not covered*, with a reason and a follow-up issue.
+4. **Docs.** Updates the README's backend bullet and this page, regenerating
+   the repeated-failure table below from the code table
+   (`RepeatFailureCoverageMarkdownRows` renders it).
+5. **Coverage is earned, not declared.** A backend moves to "Covered" only
+   when a committed, re-runnable harness made its real CLI produce a correct
+   command record, with the CLI's own `--version` output in the evidence.
+   Hand-written test data does not count.
+
+## Tier movement
+
+Promotion (bare-binary to dedicated integration, not-covered to covered) is a
+normal PR that supplies the missing criterion — the integration case or the
+committed harness evidence — at the same bar as initial acceptance.
+
+Demotion and removal happen when an upstream CLI breaks the contract or dies.
+The standing example is `gemini`: the Gemini CLI stopped serving personal and
+Google AI Pro accounts on 2026-06-18, and the entry is retained only for paid
+Gemini Code Assist licence holders (the `CLIBackends` comment records this). A
+backend whose CLI dies is first documented as legacy on this page and in the
+README, then removed in one PR that drops it from `config.CLIBackends`, the
+coverage table, the README bullet and this page together, citing the breakage
+evidence and stating the replacement path for operators.
+
+## Repeated-failure check
+
+The repeated-failure check (hivecommons/hive#14550) records each shell
+command an agent runs and surfaces when the same command keeps failing the
+same way. It is monitor-only — it never pauses the agent — and off by default
+(`repeat_failure.enabled`). Crux needs a way to see each backend's commands,
+so support is per backend: the routes live in `agent/repeat_failure_*.go`
+(the neutral BASH_ENV route in `repeat_failure_bash_env.go`, with the
+per-backend readers beside it).
+
+A backend is **covered** only when a committed, re-runnable harness made its
+real CLI produce a correct command record, and the evidence includes the
+CLI's own `--version` output. Hand-written test data does not count. Every
+other backend is **not covered**: with the check on, its agent rows report
+the check as not available for that backend. The shell-activity signal is
+what the not-receiving-data safeguard watches for a covered backend, or
+"safeguard unavailable" where the backend has none.
+
+This table is generated from the code table in
+`agent/repeat_failure_coverage.go`;
+`TestRepeatFailureCoverageDocsMatchCode` fails when a backend is missing or a
+row here differs from the code.
+
+| Backend | Route | Status | Evidence | Shell-activity signal | Follow-up issue |
+| --- | --- | --- | --- | --- | --- |
+| `claude` | BASH_ENV (neutral), unwraps `eval '…'` | Not covered: BASH_ENV route installed while the check is on, but no committed real-run harness evidence yet (C4) | None | n/a | [#14559](https://github.com/hivecommons/hive/issues/14559) |
+| `copilot` | Hive reads `events.jsonl`: shell `tool.execution_complete` (`shellExecution.exitCode`) | Covered | real-run `events.jsonl` (`record.sh`), `copilot --version`: GitHub Copilot CLI 1.0.91 | shell `tool.execution_start` / `tool.execution_complete` | — |
+| `goose` | BASH_ENV (neutral) | Not covered: BASH_ENV route installed while the check is on, but no committed real-run harness evidence yet (C4) | None | n/a | [#14559](https://github.com/hivecommons/hive/issues/14559) |
+| `codex` | BASH_ENV (neutral), one record across `exec /bin/bash -c` | Not covered: BASH_ENV route installed while the check is on, but no committed real-run harness evidence yet (C4) | None | n/a | [#14559](https://github.com/hivecommons/hive/issues/14559) |
+| `pi` | BASH_ENV (neutral) | Not covered: BASH_ENV route installed while the check is on, but no committed real-run harness evidence yet (C4) | None | n/a | [#14559](https://github.com/hivecommons/hive/issues/14559) |
+| `bob` | BASH_ENV (neutral) with `SHELL=/bin/bash` (documented shell change: dash → bash) | Not covered: BASH_ENV route installed while the check is on, but no committed real-run harness evidence yet (C4) | None | n/a | [#14559](https://github.com/hivecommons/hive/issues/14559) |
+| `aider` | guarded `~/.bashrc` line (`aider_bashrc`) sourcing the BASH_ENV script, Hive-managed homes only, with `SHELL=/bin/bash`; the no-tty `/bin/sh -c` path reads no rc file and is not covered | Not covered: interactive `$SHELL -i -c` ignores BASH_ENV; `aider_bashrc` route installed while the check is on, but no committed real-run harness evidence yet (C4) | None | n/a | [#14559](https://github.com/hivecommons/hive/issues/14559) |
+| `gemini` | BASH_ENV (neutral), unwraps the `{ …; }; __code=$?` wrapper | Not covered: BASH_ENV route installed while the check is on, but no committed real-run harness evidence yet (C4) | None | n/a | [#14559](https://github.com/hivecommons/hive/issues/14559) |
+| `agy` | `agy-turn` `run_command` steps (headless launch only; the TUI launch has none) | Not covered: route built, but no committed real-run harness evidence yet (C4): agy 1.4.0 needs a Google login no harness can provide (tried 2026-10-27: `authentication required`) and takes no stub model provider | None | n/a | [#14559](https://github.com/hivecommons/hive/issues/14559) |
+| `cline` | none yet; planned: `cline-turn` command-result records | Not covered: `cline-turn` is not wired to the repeat-failure recorder and has no committed real-run harness evidence (C4) | None | n/a | [#14559](https://github.com/hivecommons/hive/issues/14559) |
+| `opencode` | BASH_ENV (neutral) with `SHELL=/bin/bash` | Not covered: BASH_ENV route installed while the check is on, but no committed real-run harness evidence yet (C4) | None | n/a | [#14559](https://github.com/hivecommons/hive/issues/14559) |
+| `kilo` | BASH_ENV (neutral) with `SHELL=/bin/bash` | Not covered: BASH_ENV route installed while the check is on, but no committed real-run harness evidence yet (C4) | None | n/a | [#14559](https://github.com/hivecommons/hive/issues/14559) |
+| `muse` | Hive reads the session logs (`$XDG_DATA_HOME/muse/sessions/*/*/*/*/session.jsonl`): `bash` call in `assistant_tool_calls_committed`, `exit_code` in its `tool_result_batch_committed` result | Covered | real-run `session.jsonl` (`run.sh`, stub provider), `muse --version`: Muse Code 1.4.1 (1.4.1-R4503.1) | `bash` `assistant_tool_calls_committed` / `tool_result_batch_committed` | — |
+| `omp` | Hive-owned `tool_result` extension (`--extension`), `details.exitCode` | Covered | stub-provider harness `run.sh`, `omp --version`: omp/18.13.1 | safeguard unavailable | — |
+| `openhands` | Hive reads the saved conversation events (`~/.openhands/conversations/*/events`): `terminal` `ObservationEvent` (`observation.exit_code`) | Covered | real-run saved events (`run.sh`, stub provider), `openhands --version`: OpenHands CLI 1.16.0 | `terminal` `ActionEvent` / `ObservationEvent` | — |
+| `omnigent` | none yet; planned: tool-call policy checkpoint (`ALLOW`/`DENY` verdicts) or saved session events | Not covered: meta-harness driving Claude Code, Codex or Pi through its own policy engine; commands never reach the BASH_ENV route and the backend-specific route is not built yet | None | n/a | [#14559](https://github.com/hivecommons/hive/issues/14559) |
+| `qwen` | none yet; planned: headless turn records | Not covered: headless-only backend with no committed real-run harness evidence yet (C4) | None | n/a | [#14559](https://github.com/hivecommons/hive/issues/14559) |
+| `crush` | none yet; planned: headless turn records | Not covered: headless-only backend with no committed real-run harness evidence yet (C4) | None | n/a | [#14559](https://github.com/hivecommons/hive/issues/14559) |
+| `droid` | none yet; planned: headless turn records | Not covered: headless-only backend with no committed real-run harness evidence yet (C4) | None | n/a | [#14559](https://github.com/hivecommons/hive/issues/14559) |
+| `codewhale` | none yet; planned: headless turn records | Not covered: headless-only backend with no committed real-run harness evidence yet (C4) | None | n/a | [#14559](https://github.com/hivecommons/hive/issues/14559) |
+| `kiro` | none yet; planned: headless turn records | Not covered: headless-only backend with no committed real-run harness evidence yet (C4) | None | n/a | [#14559](https://github.com/hivecommons/hive/issues/14559) |
+| `grok` | none yet; planned: headless turn records | Not covered: headless-only backend with no committed real-run harness evidence yet (C4) | None | n/a | [#14559](https://github.com/hivecommons/hive/issues/14559) |
+| `hermes` | none yet; planned: headless turn records | Not covered: headless-only backend with no committed real-run harness evidence yet (C4) | None | n/a | [#14559](https://github.com/hivecommons/hive/issues/14559) |
+| `openclaw` | none yet; planned: headless turn records | Not covered: headless-only backend with no committed real-run harness evidence yet (C4) | None | n/a | [#14559](https://github.com/hivecommons/hive/issues/14559) |
+| `vllm` | follows `claude` (drives Claude Code) | Not covered: follows `claude`, which is not covered | None | n/a | [#14559](https://github.com/hivecommons/hive/issues/14559) |
+| `llm-d` | follows `claude` (drives Claude Code) | Not covered: follows `claude`, which is not covered | None | n/a | [#14559](https://github.com/hivecommons/hive/issues/14559) |
+| `litellm` | follows `claude` (drives Claude Code) | Not covered: follows `claude`, which is not covered | None | n/a | [#14559](https://github.com/hivecommons/hive/issues/14559) |
+| `watsonx` | follows `claude` (drives Claude Code) | Not covered: follows `claude`, which is not covered | None | n/a | [#14559](https://github.com/hivecommons/hive/issues/14559) |
+
+A backend moves to "Covered" only together with its committed harness
+evidence, under `agent/testdata/repeat_failure/<backend>/`.

@@ -24,6 +24,7 @@ TestBobLaunchCmdRunsBehindEnvPrefix github.com/hivecommons/crux/agent # config/b
 TestContributorBobKeyCompatibility github.com/hivecommons/crux/agent # bin/contributor-agent.sh is a hive-tree file, absent from a standalone crux checkout (#232 class)
 TestCopyAdmissionPolicyCEL github.com/hivecommons/crux/kubejob # deploy/k8s/sandbox-job-copy-admission.yaml is a hive-tree file, absent from a standalone crux checkout (#232 class)
 TestEnsureClaudeRemoteControlDefault_ReplacesForeignOwnedSettings github.com/hivecommons/crux/agent # fixture chown to a foreign uid requires root; CI runs unprivileged (owner check covered by TestUntrustedSharedClaudeSettingsReason)
+TestFixEntrySkipsEntriesOwnedByOtherUsers github.com/hivecommons/crux/agent # skip arm is unreachable when the runner user IS DevUID (the CI runner's uid); the arm runs on any other uid
 TestLibghosttySelection github.com/hivecommons/crux/agent/sessionbackend # skips without -tags libghostty; the libghostty CI job runs the shared conformance suite with the tag
 TestOpenShellIntegration github.com/hivecommons/crux/sandbox # live-gateway test: needs OPENSHELL_GATEWAY_URL, deliberately unset in CI
 TestPaneClassifiers_AgreeWithSharedGoldenFixtures github.com/hivecommons/crux/agent # shared pane fixtures (bin/testdata/pane-fixtures) are hive-tree files, absent from a standalone crux checkout (#232 class)
