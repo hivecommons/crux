@@ -41,6 +41,16 @@ func newFamServer(t *testing.T) *famServer {
 	return &famServer{t: t, rt: rt, srv: srv, ts: ts}
 }
 
+// newFamServerFor serves an already-constructed server the way newFamServer
+// serves a fresh one, for tests that need their own runtime or clock on it.
+func newFamServerFor(t *testing.T, srv *Server) *famServer {
+	t.Helper()
+	srv.Token = famToken
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+	return &famServer{t: t, srv: srv, ts: ts}
+}
+
 // famToken is the bearer token handler tests use; httptest serves over TCP,
 // which the server refuses without one.
 const famToken = "fam-token"

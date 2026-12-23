@@ -9,12 +9,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"time"
 
 	"github.com/hivecommons/crux/api"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/metric"
 )
 
 type Broker struct {
@@ -26,6 +29,10 @@ type Broker struct {
 	streams  map[string]jetstream.Stream
 	registry map[string]api.Lane
 	now      func() time.Time
+	metrics  laneMetrics
+	// pendingGauge unregisters the per-lane pending-lease gauge callback
+	// when the broker closes, so a closed broker stops collecting.
+	pendingGauge metric.Registration
 }
 
 // Open owns a bounded NATS connection. The caller owns Close. Existing broker
@@ -42,6 +49,8 @@ func Open(ctx context.Context, cfg Config, options ...nats.Option) (*Broker, err
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	// Connection-event logging goes first so a caller option can replace it.
+	options = append(connectionHandlers(slog.Default()), options...)
 	options = append(options, nats.Name("crux-lanes"), nats.Timeout(cfg.Timeout),
 		nats.MaxReconnects(-1), nats.ReconnectWait(time.Second), nats.ReconnectBufSize(0))
 	nc, err := nats.Connect(cfg.URL, options...)
@@ -53,16 +62,37 @@ func Open(ctx context.Context, cfg Config, options ...nats.Option) (*Broker, err
 		nc.Close()
 		return nil, ErrUnavailable
 	}
-	b := &Broker{cfg: cfg, nc: nc, js: js, streams: map[string]jetstream.Stream{}, registry: map[string]api.Lane{}, now: time.Now}
+	b := &Broker{cfg: cfg, nc: nc, js: js, streams: map[string]jetstream.Stream{}, registry: map[string]api.Lane{}, now: time.Now,
+		metrics: globalLaneMetrics()}
 	if err := b.initialize(ctx); err != nil {
 		nc.Close()
 		return nil, err
 	}
+	// The pending-lease gauge reads live group state in its callback; the
+	// global meter is a delegating no-op until a host registers a provider.
+	b.registerPendingGauge(otel.Meter(instrumentationName))
 	return b, nil
 }
 
-func (b *Broker) Close()         { b.nc.Close() }
+func (b *Broker) Close() {
+	if b.pendingGauge != nil {
+		b.pendingGauge.Unregister()
+	}
+	b.nc.Close()
+}
 func (b *Broker) Config() Config { return b.cfg.clone() }
+
+// Connected reports whether the broker's NATS connection is currently live.
+// Open reconnects forever (MaxReconnects(-1)), so a permanently unreachable
+// NATS server is a steady state the process sits in while every lane
+// operation fails; this is the signal a health check needs. A nil broker
+// reports false, like the rest of the package's nil handling.
+func (b *Broker) Connected() bool {
+	if b == nil || b.nc == nil {
+		return false
+	}
+	return b.nc.Status() == nats.CONNECTED
+}
 
 func backend(err error) error {
 	if err == nil {
@@ -186,7 +216,8 @@ type publishReservation struct {
 	Generation string    `json:"generation"`
 }
 
-func (b *Broker) Publish(ctx context.Context, project, lane string, in api.LanePublish) (api.LanePublished, error) {
+func (b *Broker) Publish(ctx context.Context, project, lane string, in api.LanePublish) (_ api.LanePublished, err error) {
+	defer b.observe(opPublish, lane, time.Now(), &err)
 	ctx, cancel := context.WithTimeout(ctx, b.cfg.Timeout)
 	defer cancel()
 	if _, err := b.authorize(project, lane, "publish", ""); err != nil {
@@ -335,7 +366,8 @@ func (b *Broker) verifyReservation(ctx context.Context, key string, expected pub
 	return nil
 }
 
-func (b *Broker) Replay(ctx context.Context, project, lane string, cursor uint64, limit int) (api.LaneReplay, error) {
+func (b *Broker) Replay(ctx context.Context, project, lane string, cursor uint64, limit int) (_ api.LaneReplay, err error) {
+	defer b.observe(opReplay, lane, time.Now(), &err)
 	ctx, cancel := context.WithTimeout(ctx, b.cfg.Timeout)
 	defer cancel()
 	if _, err := b.authorize(project, lane, "subscribe", ""); err != nil {

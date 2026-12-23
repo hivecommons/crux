@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/hivecommons/crux"
 	"github.com/hivecommons/crux/api"
@@ -1035,4 +1036,30 @@ func (s *Server) startBackground(ctx context.Context) {
 	s.mu.Lock()
 	s.background = append([]string(nil), backgroundLoops...)
 	s.mu.Unlock()
+}
+
+// backgroundLoopStaleFactor is how many intervals a background loop's last
+// recorded progress may age before Health reports it stale: one missed tick
+// is noise (a slow scan, a retry backoff), three in a row is a loop that has
+// wedged or died (#260).
+const backgroundLoopStaleFactor = 3
+
+// loopLiveness converts runtime loop statuses into the Health wire form,
+// judging each loop stale when its last recorded progress is older than
+// backgroundLoopStaleFactor intervals. A loop whose interval the runtime does
+// not know (zero) is reported with its timestamps but never stale.
+func loopLiveness(statuses []crux.BackgroundLoopStatus, now time.Time) []api.BackgroundLoop {
+	out := make([]api.BackgroundLoop, 0, len(statuses))
+	for _, st := range statuses {
+		age := now.Sub(st.LastTick)
+		out = append(out, api.BackgroundLoop{
+			Name:            st.Name,
+			LastTick:        st.LastTick,
+			AgeSeconds:      age.Seconds(),
+			IntervalSeconds: st.Interval.Seconds(),
+			Stale:           st.Interval > 0 && age > backgroundLoopStaleFactor*st.Interval,
+		})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
 }

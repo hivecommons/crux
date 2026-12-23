@@ -13,10 +13,12 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/propagation"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace"
 )
 
 func TestTranslatorMetricsBoundedAttributes(t *testing.T) {
@@ -120,5 +122,59 @@ func TestTranslatorServerErrorMarksSpanError(t *testing.T) {
 	}
 	if spans[1].Status.Code != codes.Unset {
 		t.Errorf("400 span status = %v, want unset", spans[1].Status.Code)
+	}
+}
+
+// A tracing-enabled caller fronting the translator correlates with it: an
+// inbound traceparent makes the server span a child of the caller's span, in
+// the caller's trace. Without the header the span stays a root span, exactly
+// as before (hivecommons/crux#239).
+func TestTranslatorSpanContinuesCallerTrace(t *testing.T) {
+	exp := tracetest.NewInMemoryExporter()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exp))
+	prevTP := otel.GetTracerProvider()
+	otel.SetTracerProvider(tp)
+	prevProp := otel.GetTextMapPropagator()
+	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}, propagation.Baggage{}))
+	t.Cleanup(func() {
+		otel.SetTracerProvider(prevTP)
+		otel.SetTextMapPropagator(prevProp)
+		_ = tp.Shutdown(context.Background())
+	})
+	h := instrumentTranslator(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	remote := trace.NewSpanContext(trace.SpanContextConfig{
+		TraceID:    trace.TraceID{0x4c, 0xa1, 0x1e, 0x72, 0xba, 0xc0, 0x0f, 0xe5, 0x38, 0xd9, 0x47, 0x21, 0x9b, 0x6e, 0x10, 0x33},
+		SpanID:     trace.SpanID{0x51, 0x2f, 0x84, 0x36, 0x9c, 0x1d, 0x27, 0xd8},
+		TraceFlags: trace.FlagsSampled,
+		Remote:     true,
+	})
+	req := httptest.NewRequest(http.MethodPost, "/", nil)
+	otel.GetTextMapPropagator().Inject(trace.ContextWithRemoteSpanContext(context.Background(), remote), propagation.HeaderCarrier(req.Header))
+	h.ServeHTTP(httptest.NewRecorder(), req)
+
+	spans := exp.GetSpans()
+	if len(spans) != 1 {
+		t.Fatalf("spans = %d, want 1", len(spans))
+	}
+	if got := spans[0].SpanContext.TraceID(); got != remote.TraceID() {
+		t.Errorf("span trace ID = %s, want the caller's %s", got, remote.TraceID())
+	}
+	if got := spans[0].Parent.SpanID(); got != remote.SpanID() {
+		t.Errorf("span parent = %s, want the caller's %s", got, remote.SpanID())
+	}
+
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/", nil))
+	spans = exp.GetSpans()
+	if len(spans) != 2 {
+		t.Fatalf("spans = %d, want 2", len(spans))
+	}
+	if spans[1].Parent.IsValid() {
+		t.Errorf("span without traceparent has parent %s, want a root span", spans[1].Parent.SpanID())
+	}
+	if spans[1].SpanContext.TraceID() == remote.TraceID() {
+		t.Error("span without traceparent shares the caller's trace, want its own root trace")
 	}
 }
