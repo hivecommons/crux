@@ -4,7 +4,8 @@ Use these signals to locate user impact, then follow the linked incident steps.
 The `crux` binary exports metrics over OTLP/HTTP when an OTLP endpoint is
 configured and metrics are enabled. Without an SDK provider, instruments are
 no-ops. Hive running Crux in-process installs its own telemetry provider; the
-callback instruments are recorded by the process serving the callback API.
+callback instruments are recorded by the process serving the callback API,
+and the contained-run instruments by the process serving `/v1/runs`.
 Server spans (serve, callback, inference translator) continue an inbound W3C
 trace context: when a caller sends `traceparent`, the span joins the caller's
 trace; without it each span is its own root trace.
@@ -26,6 +27,8 @@ in a row have the same attributes.
 | `crux.serve.logs.follow.gaps` | Counter | `cause` |
 | `crux.agent.kick.outcomes` | Counter | `agent.role`, `outcome` |
 | `crux.agent.kick.duration` | Histogram | `agent.role`, `outcome` |
+| `crux.runs.outcomes` | Counter | `outcome` |
+| `crux.runs.duration` | Histogram | `outcome` |
 | `crux.watchdog.restarts` | Counter | `outcome` |
 | `crux.watchdog.escalations` | Counter | (none) |
 | `crux.watchdog.liveness.transitions` | Counter | `from`, `to` |
@@ -57,6 +60,17 @@ Attribute domains:
   dropped by an agent restart or by an operator pause or stop while delivery
   was in flight, not a delivery error; `ok` can include a
   deferred kick, not just immediate delivery.
+- Run `outcome` is a contained run's terminal status: `completed`, `failed`,
+  `cancelled`, or `unfinished`. `completed` means the command ran to its own
+  end — a non-zero exit is still `completed`; `failed` means the runtime
+  ended the run around the command (worktree provisioning refused, launch
+  refused, timeout, teardown); `cancelled` is the caller's own cancel;
+  `unfinished` means the exit was never learned, including a run still in
+  flight when the serving process stopped, which the next boot marks
+  `unfinished`. A reconciled run is counted without a duration point: its
+  true duration ended with the previous process and is not knowable. Each
+  failed or unfinished run also writes a Warn line naming the run and the
+  scrubbed reason to the serving process's log.
 - Watchdog restart `outcome` is `completed`, `failed`, or `wedged_timeout`
   (the reconciler detected a restart running past its hard timeout; the
   attempt itself may still return later and also count `completed` or
@@ -129,6 +143,7 @@ ratios, not SLOs or alert thresholds.
 | Serve authentication rejections | `crux.serve.auth.rejections` / (all `crux.serve.requests` + all `crux.serve.auth.rejections`); inspect `reason`. Rejected 401s never reach the request counter, so the 5xx ratio excludes them. | [Is the server up?](agent-not-working.md#1-is-the-server-up) |
 | Log follow gaps | `crux.serve.logs.follow.gaps` increments; inspect `cause`. `ring_wrapped` means a follower fell more than the agent's ring buffer behind the writer; `window_overlap_lost` means a runtime without by-position reads produced more than one polled window between polls, or the agent's output was replaced (an agent restart, or a switch from its pane to its ring buffer), so the new window shares no line with the last; in the replaced case nothing was lost and there is no slow consumer to chase. It can also fire once with nothing lost when exactly one window's worth of new lines arrives between polls. Each gap is also a `Warn` log naming the agent and the skipped line count, and the next `agent.log` chunk carries a `gap` field; `crux logs -f` and `crux run` print it on stderr as `crux: output NAME: log stream skipped …`. | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
 | Kick errors | `crux.agent.kick.outcomes` with `outcome=error` / all kick outcomes; group by `agent.role`. Track `cancelled` separately: it is work dropped by an agent restart or an operator pause or stop, not a delivery error. | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
+| Run failures | `crux.runs.outcomes` with `outcome=failed` or `outcome=unfinished` / all run outcomes. `failed` covers provisioning, launch, timeout and teardown failures; `unfinished` means the exit was never learned, so a spike usually coincides with `crux serve` restarts — check `uptime_seconds`. Each failed or unfinished run also logs a Warn line naming the run and the scrubbed reason to the server's stderr. | [Is the server up?](agent-not-working.md#1-is-the-server-up) |
 | Watchdog actions | `crux.watchdog.restarts` by `outcome` and `crux.watchdog.escalations` are event counts, not failure ratios: a restart is the watchdog already reacting, and any escalation means an agent hit the crash-loop cap and is paused until an operator resumes it. A rising `wedged_timeout` or `failed` rate means the restart path itself is suspect. `crux.watchdog.liveness.transitions` shows which classes agents are falling from and to; flapping (repeated transitions on one agent) shows as a high transition rate. | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
 | Callback failures | `crux.callback.requests` with `status_class=5xx` / all callback requests; inspect `capability` and `code`, and review 4xx refusals separately. Requests that never reach the callback server are not counted. | [Is the hive callback reachable?](agent-not-working.md#2-is-the-hive-callback-reachable) |
 | Substrate kick failures | `crux.substratebridge.requests` with `status_class=5xx` / all bridge requests, and the same ratio for `crux.substratebroker.requests`; group by `route` and `code`. Review broker `forbidden` and `unprocessable` separately: they are usually writes the broker refused, but a sudden rise in `forbidden` across all routes can mean the egress gateway path is broken. | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
