@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -95,7 +96,10 @@ func admit(ctx context.Context, p *gate.Pipeline, e effectledger.Effect) (denied
 // as ambiguous rather than failed.
 func runWriter(ctx context.Context, p sandbox.Profile, cmd sandbox.Command) error {
 	res, err := p.Run(ctx, cmd)
-	if err != nil {
+	// A non-zero exit reaches us as both a Result and an exec.ExitError; the
+	// exit code is the outcome to classify, not a launch failure to return.
+	var exitErr *exec.ExitError
+	if err != nil && !errors.As(err, &exitErr) {
 		return err
 	}
 	if res.ExitCode != 0 {
