@@ -78,9 +78,7 @@ type Server struct {
 	Runtime crux.Runtime
 	// Token, when non-empty, is required as a bearer token on every request.
 	Token string
-	// Version, when set, is the build the server reports on Health.Build
-	// (#279): what `crux --version` prints in this process. The zero value
-	// reports nothing, which clients read as "names no version".
+	// Version is the build reported on Health.Build (#279); empty names none.
 	Version string
 	// Logger receives request errors; nil discards.
 	Logger *slog.Logger
