@@ -70,7 +70,6 @@ log_line() { printf 'ok  \t%s\t0.1s\tcoverage: 90.0%% of statements\n' "$1"; }
 
 # A green package block: one passing test, one skipping test, summary last,
 # exactly as `go test -v` buffers and prints it.
-GREEN_PKGS='example.com/scratch/foo'
 green_log() {
   echo '=== RUN   TestPasses'
   echo '--- PASS: TestPasses (0.00s)'
