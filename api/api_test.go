@@ -171,3 +171,20 @@ func TestCheckVersion(t *testing.T) {
 		}
 	}
 }
+
+// A release binary reports its version without the leading "v"
+// (.goreleaser.yaml injects {{.Version}}); a host that links this module
+// reports the tag with it. Both name the same release.
+func TestCheckVersionSameReleaseIgnoresLeadingV(t *testing.T) {
+	for _, c := range []struct{ client, server string }{
+		{"v0.7.1", "0.7.1"},
+		{"0.7.1", "v0.7.1"},
+	} {
+		if err := CheckVersion(c.client, c.server); err != nil {
+			t.Errorf("CheckVersion(%q, %q) = %v, want nil", c.client, c.server, err)
+		}
+	}
+	if err := CheckVersion("v0.7.0", "0.7.1"); !errors.Is(err, ErrVersionMismatch) {
+		t.Errorf("CheckVersion(%q, %q) = %v, want a mismatch", "v0.7.0", "0.7.1", err)
+	}
+}
