@@ -388,6 +388,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	s.mu.Unlock()
 	now := s.now()
 	h := api.Health{Version: api.Version, Agents: len(s.Runtime.AllStatuses()), Background: background, StartedAt: s.started, UptimeSeconds: now.Sub(s.started).Seconds()}
+	h.BackgroundLoops = s.backgroundLoops(now)
 	if s.HiveCallback != nil {
 		hc := s.HiveCallback()
 		h.HiveCallback = &hc

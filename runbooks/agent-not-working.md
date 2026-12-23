@@ -17,8 +17,9 @@ curl --unix-socket "$CRUX_SOCKET" http://localhost/v1/health
 ```
 
 `/v1/health` returns `version`, `agents`, `started_at` and `uptime_seconds`,
-plus `background` (the in-process loops the server runs) and `hive_callback`
-when configured, and `tmux` (where the program that hosts agent sessions
+plus `background` (the in-process loops the server runs), `background_loops`
+(per loop: `name`, `last_tick`, `age_seconds`, `interval_seconds`, `stale`) and
+`hive_callback` when configured, and `tmux` (where the program that hosts agent sessions
 resolves on PATH: `tmux`, or `crux-tmux` when `CRUX_SESSION_BACKEND` selects
 the libghostty backend, see `docs/crux-tmux.md`). When that program cannot be
 found, or `CRUX_SESSION_BACKEND` names a backend the server does not know, the
@@ -32,7 +33,8 @@ broker's NATS connection is down.
 | Connection refused / no socket | `crux serve` is not running | Restart it; check its stderr for a config load error (`crux: ...`) |
 | `uptime_seconds` keeps resetting | The supervisor is restart-looping the server | Read the server's stderr; fix the config it reports; do not just keep restarting |
 | `agents` lower than expected | The `--config` file defines fewer agents than you think | Check the file and `CRUX_SOCKET`: you may be talking to a different server |
-| `background` missing or empty on a server meant to run it | The credential and session refresh loops (`StartAgentTokenRefresh`, `StartCredentialWatchdog`, `StartCopilotSessionRefresh`, `StartTranscriptActivityRefresh`) are not running, so agent credentials will not be refreshed | The host embedding the server must set `Server.Background`; do not treat a 200 from `/v1/health` as proof they are running |
+| `background` missing or empty on a server meant to run it | The credential and session refresh loops (`StartAgentTokenRefresh`, `StartCredentialWatchdog`, `StartCopilotSessionRefresh`, `StartTranscriptActivityRefresh`) are not running, so agent credentials will not be refreshed | The host embedding the server must set `Server.Background`; a 200 alone is not proof they are running; check `background_loops[].stale` |
+| a `background_loops` entry has `stale: true` | That loop has not completed a tick in over 3× its `interval_seconds`: it is wedged or dead, though health still answers 200 | Read the server log for that loop's last lines, then restart `crux serve`; `interval_seconds: 0` is never marked stale |
 | `/v1/health` returns 503 with an `error` starting with `tmux not found on PATH:` or `crux-tmux not found on PATH:` and an empty `tmux` field | The program that hosts agent sessions (`tmux`, or `crux-tmux` under `CRUX_SESSION_BACKEND=libghostty`) is missing from the server's PATH, so no agent can start | Install the program the error names, or fix the PATH the server runs with, then restart it; for the libghostty backend see `docs/crux-tmux.md` |
 | `/v1/health` returns 503 with an `error` naming `CRUX_SESSION_BACKEND` | `CRUX_SESSION_BACKEND` is set to a value other than `tmux` or `libghostty`, so the server cannot tell what to run sessions on | Fix or unset `CRUX_SESSION_BACKEND` in the server's environment, then restart it |
 | `/v1/health` returns 503 with `error` `lane broker unavailable` and `lanes.connected` false (only on a server configured for lanes) | The NATS server behind the lane broker is unreachable, so every lane route (publish, claim, ack/nack/renew, replay, recover) answers 503 | Restore the NATS server the broker URL points at; the connection retries forever and health returns to 200 on its own once NATS answers. The server log shows when it dropped (`lanes: broker connection lost; reconnecting`) and when it came back (`lanes: broker connection restored`) |

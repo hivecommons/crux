@@ -492,6 +492,7 @@ func agentTokenRefreshInterval() time.Duration {
 // Agents whose refresh fails are retried every agentTokenRefreshRetryDelay,
 // up to agentTokenRefreshMaxRetries times, without moving the regular tick.
 func (m *Manager) StartAgentTokenRefresh(ctx context.Context) {
+	m.loopBeats.track(loopAgentTokenRefresh, agentTokenRefreshInterval())
 	ticker := time.NewTicker(agentTokenRefreshInterval())
 	defer ticker.Stop()
 	var (
@@ -515,10 +516,12 @@ func (m *Manager) StartAgentTokenRefresh(ctx context.Context) {
 			stopRetry()
 			failed = m.refreshAgentTokens(ctx)
 			retries = 0
+			m.loopBeats.note(loopAgentTokenRefresh)
 		case <-retryC:
 			retryTimer, retryC = nil, nil
 			failed = m.refreshAgentTokensOnly(ctx, failed)
 			retries++
+			m.loopBeats.note(loopAgentTokenRefresh)
 		}
 		if len(failed) > 0 && retries < agentTokenRefreshMaxRetries && ctx.Err() == nil {
 			retryTimer = time.NewTimer(agentTokenRefreshRetryDelay)
@@ -568,8 +571,12 @@ func copilotSessionRefreshInterval() time.Duration {
 // store is EMPTY (or absent) — it never overwrites a token the CLI itself wrote
 // and is still using, so it can't clobber a live session.
 func (m *Manager) StartCopilotSessionRefresh(ctx context.Context) {
+	m.loopBeats.track(loopCopilotSessionRefresh, copilotSessionRefreshInterval())
 	configPath := sharedCopilotConfigPath
 	refresh := func() {
+		// The beat is recorded on completion (even of a gated-out no-op), so
+		// a refresh that hangs mid-sync stops looking alive (#260).
+		defer m.loopBeats.note(loopCopilotSessionRefresh)
 		if !m.backendInUse("copilot") {
 			return
 		}
