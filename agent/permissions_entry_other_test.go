@@ -64,7 +64,7 @@ func TestPinUnopenableEntry_PinsDirWithoutReadBit(t *testing.T) {
 	if err := os.Mkdir(entry, 0o700); err != nil {
 		t.Fatalf("mkdir entry: %v", err)
 	}
-	if err := os.Chmod(entry, 0o3000); err != nil {
+	if err := os.Chmod(entry, os.ModeSetgid|os.ModeSticky); err != nil {
 		t.Fatalf("chmod entry: %v", err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(entry, 0o700) })

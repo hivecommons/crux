@@ -180,8 +180,17 @@ func renderRepeatFailureBashEnv(agentName, backend, route, recordPath, chain str
 	// from date (printf's %(fmt)T format needs bash 4.2) and the record
 	// write uses the fixed fd 9 ({var} fd allocation needs bash 4.1); the
 	// fd is safe to clobber because the body is a subshell.
+	//
+	// Two more darwin facts (crux#302's macOS leg): bash 3.2 lets the last
+	// status of an EXIT trap replace the shell's exit status, so the trap
+	// saves `$?` before the subshell and ends in `exit $r`, which keeps the
+	// command's status on every bash; and where there is no /proc, the
+	// `-ef` identity check against /dev/fd/9 cannot be trusted (macOS stats
+	// the fdesc node), so the write falls back to "a regular file that is not
+	// a symlink", the guard that remains without /proc.
 	body := strings.Join([]string{
-		`( r=$?`,
+		`r=$?`,
+		`(`,
 		`set +euxEo pipefail`,
 		`trap - ERR`,
 		`umask 077`,
@@ -211,10 +220,11 @@ func renderRepeatFailureBashEnv(agentName, backend, route, recordPath, chain str
 		`for i in 1 2 3; do`,
 		`exec 9>>"$f" || exit`,
 		`command -v flock >/dev/null && flock -s 9`,
-		`if [[ /dev/fd/9 -ef $f ]]; then printf '%s\n' "$l" >&9; exit; fi`,
+		`if [[ /dev/fd/9 -ef $f || ( ! -e /proc/self/fd/9 && -f $f && ! -L $f ) ]]; then printf '%s\n' "$l" >&9; exit; fi`,
 		`exec 9>&-`,
 		`done`,
 		`) 2>/dev/null || :`,
+		`exit $r`,
 	}, "\n")
 
 	var b strings.Builder
