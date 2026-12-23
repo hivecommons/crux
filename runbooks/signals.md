@@ -2,8 +2,8 @@
 
 Use these signals to locate user impact, then follow the linked incident steps.
 The `crux` binary exports metrics (and, with a logs endpoint, its slog records)
-over OTLP/HTTP when an OTLP endpoint is configured and the signal is enabled. Without an SDK provider, instruments are
-no-ops. Hive running Crux in-process installs its own telemetry provider; the
+over OTLP/HTTP when an OTLP endpoint is configured and the signal is enabled.
+Without an SDK provider, instruments are no-ops. Hive running Crux in-process installs its own telemetry provider; the
 callback instruments are recorded by the process serving the callback API,
 and the contained-run instruments by the process serving `/v1/runs`.
 Server spans (serve, callback, inference translator) continue an inbound W3C

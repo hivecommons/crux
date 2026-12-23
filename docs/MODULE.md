@@ -159,8 +159,12 @@ over OTLP/HTTP only when the standard `OTEL_EXPORTER_OTLP_ENDPOINT` (or a
 per-signal `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` /
 `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` / `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`) is
 set; with none set nothing is installed and nothing is sent. Logs honor
-`OTEL_LOGS_EXPORTER=none` as an opt-out, and only records that pass
-`CRUX_LOG_LEVEL` (warn by default) reach the collector. There is no
+`OTEL_LOGS_EXPORTER=none` as an opt-out (alongside
+`OTEL_TRACES_EXPORTER=none` / `OTEL_METRICS_EXPORTER=none`), and
+`OTEL_EXPORTER_OTLP_LOGS_PROTOCOL` selects the logs transport. Only records
+that pass `CRUX_LOG_LEVEL` (warn by default) reach the collector, with
+credential-shaped text redacted; the manager runtime, `crux serve` and the runs
+service all log through the bridged handler. There is no
 `/metrics` endpoint: point crux at an OpenTelemetry Collector and export from
 there. Variables and instruments are listed in Hive's
 [`crux-cli.md`](https://github.com/hivecommons/hive/blob/v6/src/docs/crux-cli.md#telemetry).

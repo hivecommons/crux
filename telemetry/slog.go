@@ -5,7 +5,9 @@
 // reaches the collector alongside the traces and metrics from the same
 // process, without a new log call site or a second level knob: Enabled
 // stays the wrapped handler's decision, so stderr output (including its
-// CRUX_LOG_LEVEL filtering) is byte-for-byte what it was.
+// CRUX_LOG_LEVEL filtering) is byte-for-byte what it was. The copy sent to
+// the collector has credential-shaped substrings redacted (logscrub); the
+// stderr copy is unchanged.
 
 package telemetry
 
@@ -18,6 +20,8 @@ import (
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/log"
+
+	"github.com/hivecommons/crux/logscrub"
 )
 
 // SlogHandler returns a slog.Handler that emits every record through the OTel
@@ -62,10 +66,10 @@ func (b *slogBridge) Handle(ctx context.Context, r slog.Record) error {
 	rec.SetObservedTimestamp(time.Now())
 	rec.SetSeverity(otelSeverity(r.Level))
 	rec.SetSeverityText(r.Level.String())
-	rec.SetBody(attribute.StringValue(r.Message))
+	rec.SetBody(attribute.StringValue(logscrub.ScrubString(r.Message)))
 	rec.AddAttributes(b.attrs...)
 	r.Attrs(func(a slog.Attr) bool {
-		rec.AddAttributes(slogAttr(a, b.group)...)
+		rec.AddAttributes(scrubAttrs(slogAttr(a, b.group))...)
 		return true
 	})
 	b.logger.Emit(ctx, rec)
@@ -75,7 +79,7 @@ func (b *slogBridge) Handle(ctx context.Context, r slog.Record) error {
 func (b *slogBridge) WithAttrs(attrs []slog.Attr) slog.Handler {
 	captured := make([]attribute.KeyValue, 0, len(attrs))
 	for _, a := range attrs {
-		captured = append(captured, slogAttr(a, b.group)...)
+		captured = append(captured, scrubAttrs(slogAttr(a, b.group))...)
 	}
 	return &slogBridge{
 		next:   b.next.WithAttrs(attrs),
@@ -163,9 +167,22 @@ func slogAttr(a slog.Attr, prefix string) []attribute.KeyValue {
 	return []attribute.KeyValue{attribute.String(key, slogValueText(a.Value.Any()))}
 }
 
-// slogValueText renders a KindAny payload the way it would be stringified
-// for a text handler: errors and Stringers through their own methods, byte
-// slices as text, everything else through fmt.
+// scrubAttrs redacts credential-shaped substrings from the string values of
+// attrs before they leave the process. Only the OTel copy is scrubbed; the
+// record handed to the wrapped stderr handler is untouched.
+func scrubAttrs(attrs []attribute.KeyValue) []attribute.KeyValue {
+	for i, kv := range attrs {
+		if kv.Value.Type() == attribute.STRING {
+			attrs[i].Value = attribute.StringValue(logscrub.ScrubString(kv.Value.AsString()))
+		}
+	}
+	return attrs
+}
+
+// slogValueText renders a KindAny payload as text: errors and Stringers
+// through their own methods, byte slices as text, everything else through
+// fmt "%+v". It does not consult encoding.TextMarshaler, so it is not
+// identical to slog's TextHandler for such values.
 func slogValueText(v any) string {
 	switch v := v.(type) {
 	case nil:

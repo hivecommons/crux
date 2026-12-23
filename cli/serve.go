@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"os"
 	"strings"
 
@@ -213,10 +212,11 @@ func (e *Env) openRuns(workDir, path string) (*runs.Service, error) {
 		return nil, err
 	}
 	svc := runs.New(store, backend, cfg)
-	// The same Warn-level stderr logger serve uses, so a failing run fleet
-	// and a restart that orphaned in-flight runs are visible in
-	// `crux serve` logs (hivecommons/crux#280).
-	svc.Logger = slog.New(slog.NewTextHandler(e.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	// The same stderr logger serve uses (level from --log-level, bridged to
+	// the OTel logs signal), so a failing run fleet and a restart that
+	// orphaned in-flight runs are visible in `crux serve` logs and at the
+	// collector (hivecommons/crux#280, #254).
+	svc.Logger = e.stderrLogger()
 	// S4: every dispatched command is appended to <run dir>/commands.jsonl
 	// by the runner, with the default head/tail output policy. It is set
 	// before Reconcile so a command left in flight gets its ended line.
