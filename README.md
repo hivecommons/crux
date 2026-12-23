@@ -107,7 +107,59 @@ cosign verify ghcr.io/hivecommons/crux:0.5.0 \
 
 The agent CLIs themselves (for example `copilot` or `claude`) are not
 included. Install and log in to the one you want to run first, and make
-sure `tmux` is on your PATH.
+sure `tmux` is on your PATH. If you have neither yet, the section below
+exercises crux without them.
+
+## Try crux without an agent CLI
+
+Every one of crux's backends launches a real agent CLI, so the full trial
+in the next section needs `tmux` plus an installed and logged-in vendor
+CLI. The official dependency-free evaluation path is an empty runtime
+behind `crux serve`: the same serving process a host drives in production,
+started with no definitions and reached over its API in the CLI's remote
+mode. It needs no agent CLI and no network. Without `tmux` on PATH,
+`serve` and `ps` still work, but `/v1/health` answers 503 naming the
+missing session program. [`scripts/smoke.sh`](scripts/smoke.sh) runs this
+exact trial in CI on every push to main and every pull request.
+
+```sh
+# Terminal 1: serve an empty runtime on a private socket you own.
+mkdir -m 700 -p /tmp/crux-trial
+crux serve --socket /tmp/crux-trial/crux.sock
+# serving 0 agent definition(s) on unix:///tmp/crux-trial/crux.sock
+
+# Terminal 2: drive it in remote mode. No agents are defined, so the
+# table is just its header and the JSON form is [].
+crux --server /tmp/crux-trial/crux.sock ps
+crux --server /tmp/crux-trial/crux.sock ps --json
+
+# The health route, read directly over the socket. A unix socket is a
+# file on disk that two programs on the same machine use to talk to each
+# other; curl reaches it with --unix-socket.
+curl --unix-socket /tmp/crux-trial/crux.sock http://crux/v1/health
+```
+
+Stop the server with Ctrl-C in terminal 1; it prints `serve stopped` and
+removes the socket.
+
+What this trial exercises, stated honestly: the serving runtime staying
+up, the HTTP+JSON API under `/v1` (route tables in
+[What crux exposes](#what-crux-exposes)), the CLI in remote mode and a
+clean shutdown. What it does not: it runs zero agents. Starting a session
+(`crux run`), sending work (`crux kick`), reading pane output and watching
+the watchdog restart a crashed agent all need tmux plus a vendor CLI —
+that is the next section.
+
+A stub backend that fakes an agent so the supervision loop itself could
+be driven without vendor credentials is deliberately not built: it would
+be runtime-level surface with no second consumer, the same admission-test
+reasoning that keeps the governed standalone preset out (recorded in
+[#224](https://github.com/hivecommons/crux/issues/224)). If being able to
+exercise `run`, `kick`, `logs` and a watchdog recovery without vendor
+credentials would move your adoption decision, open an issue and say so:
+that tracked commitment is what would turn a stub backend into a work
+item. The decision and its reasoning are recorded in
+[#278](https://github.com/hivecommons/crux/issues/278).
 
 ## Run your first agent
 
@@ -317,6 +369,21 @@ decision and its reasoning are recorded in
 Each of `runs`, `gate`, `cmdlog`, `signal` and `step` prints its own flags
 with `crux <command> help`; `crux --help` covers `checkout`.
 
+Those commands plus `checkout` are the work services: the execution and
+evidence layer of the work-services RFC
+([#114](https://github.com/hivecommons/crux/issues/114)),
+built so a program other than Hive can run work through crux — pin a
+checkout, run it contained, hold it at a human gate, read the command log
+and turn signals, run schema-checked steps — and get saved records of
+what happened. The finish line the RFC set for them, a first end-to-end
+driver, is a tracked commitment: the Nous v2 session backend
+([#289](https://github.com/hivecommons/crux/issues/289)), sequenced after
+the release decision ([#256](https://github.com/hivecommons/crux/issues/256)).
+The [integration guide](docs/work-services-integration-guide.md) it wires up
+from is already in this repository. The work-card contracts companion spec
+stays parked behind that first product-to-product handoff, as the RFC
+already says.
+
 Global flags: `--workdir`, `--defs` (same as `--config`), `--socket`,
 `--local`, `--server`, `--token`, `--log-level` (the level the runtime's and
 `serve`'s stderr logs filter at: `debug`, `info`, `warn` or `error`; the
@@ -373,6 +440,10 @@ What is not there yet:
   or model routing for you. The governance crux does ship standalone is the
   four Go packages in [Governance without Hive](#governance-without-hive),
   not `crux run` features.
+- No consumer outside Hive drives the work services yet. The first
+  end-to-end driver — the Nous v2 session backend — is the tracked
+  commitment in [#289](https://github.com/hivecommons/crux/issues/289);
+  see [Commands](#commands) for its sequencing.
 
 The staged split was tracked in
 [hivecommons/hive#14138](https://github.com/hivecommons/hive/issues/14138),
@@ -423,7 +494,9 @@ and screen. `Kicker` sends them work. `Definitions` edits what they are.
 `Resumer` picks a past session back up. `Supervisor` is the crash, OOM and
 token-refresh loop, plus the telemetry and audit the host reads.
 `Restorer` reloads saved state after a restart. `Background` starts the
-long-running refresh loops. `Authorizer` says yes or no before an agent
+long-running refresh loops; a runtime may also implement the optional
+`BackgroundLoopReporter`, which `GET /v1/health` uses to report each loop's
+last tick and whether it has gone stale. `Authorizer` says yes or no before an agent
 opens a PR, pushes, opens an issue, merges, or asks for review.
 
 You get one from `agent.AsRuntime(agent.NewManager(...))`. See
