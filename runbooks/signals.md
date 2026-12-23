@@ -26,6 +26,10 @@ in a row have the same attributes.
 | `crux.serve.logs.follow.gaps` | Counter | `cause` |
 | `crux.agent.kick.outcomes` | Counter | `agent.role`, `outcome` |
 | `crux.agent.kick.duration` | Histogram | `agent.role`, `outcome` |
+| `crux.agent.kick_queue.outcomes` | Counter | `agent.role`, `outcome` |
+| `crux.agent.kick_queue.wait_time` | Histogram | `agent.role` |
+| `crux.agent.kick_queue.depth` | Gauge | `agent.role` |
+| `crux.agent.kick_queue.oldest_wait` | Gauge | `agent.role` |
 | `crux.watchdog.restarts` | Counter | `outcome` |
 | `crux.watchdog.escalations` | Counter | (none) |
 | `crux.watchdog.liveness.transitions` | Counter | `from`, `to` |
@@ -57,6 +61,16 @@ Attribute domains:
   dropped by an agent restart or by an operator pause or stop while delivery
   was in flight, not a delivery error; `ok` can include a
   deferred kick, not just immediate delivery.
+- Queued-kick (`crux.agent.kick_queue.*`) `agent.role` is a configured agent
+  name. On `crux.agent.kick_queue.outcomes`, `outcome` is how the kick left
+  the queue, not the kick `outcome` above: `delivered`, `completed`,
+  `queue_full`, `wait_timeout`, `turn_timeout`, or `deliver_error`. A kick
+  that is delivered and then finishes its turn counts once as `delivered`
+  and once as `completed`, so the values are events, not a partition of
+  kicks. `depth` is the number of kicks waiting undelivered and
+  `oldest_wait` is the age in seconds of the oldest one; an agent with
+  nothing waiting reports no point. `wait_time` is the time from enqueue to
+  delivery.
 - Watchdog restart `outcome` is `completed`, `failed`, or `wedged_timeout`
   (the reconciler detected a restart running past its hard timeout; the
   attempt itself may still return later and also count `completed` or
@@ -129,6 +143,7 @@ ratios, not SLOs or alert thresholds.
 | Serve authentication rejections | `crux.serve.auth.rejections` / (all `crux.serve.requests` + all `crux.serve.auth.rejections`); inspect `reason`. Rejected 401s never reach the request counter, so the 5xx ratio excludes them. | [Is the server up?](agent-not-working.md#1-is-the-server-up) |
 | Log follow gaps | `crux.serve.logs.follow.gaps` increments; inspect `cause`. `ring_wrapped` means a follower fell more than the agent's ring buffer behind the writer; `window_overlap_lost` means a runtime without by-position reads produced more than one polled window between polls, or the agent's output was replaced (an agent restart, or a switch from its pane to its ring buffer), so the new window shares no line with the last; in the replaced case nothing was lost and there is no slow consumer to chase. It can also fire once with nothing lost when exactly one window's worth of new lines arrives between polls. Each gap is also a `Warn` log naming the agent and the skipped line count, and the next `agent.log` chunk carries a `gap` field; `crux logs -f` and `crux run` print it on stderr as `crux: output NAME: log stream skipped …`. | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
 | Kick errors | `crux.agent.kick.outcomes` with `outcome=error` / all kick outcomes; group by `agent.role`. Track `cancelled` separately: it is work dropped by an agent restart or an operator pause or stop, not a delivery error. | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
+| Queued kick loss | `crux.agent.kick_queue.outcomes` with `outcome` `queue_full`, `wait_timeout`, `turn_timeout` or `deliver_error` are event counts, not a ratio: each one is a queued kick that was dropped. Group by `agent.role`. Each also writes a `Warn` log line that starts `queued kick rejected:` or `queued kick failed:` and names the agent. A `crux.agent.kick_queue.depth` or `crux.agent.kick_queue.oldest_wait` that keeps rising for one `agent.role` means that agent is not becoming idle. | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
 | Watchdog actions | `crux.watchdog.restarts` by `outcome` and `crux.watchdog.escalations` are event counts, not failure ratios: a restart is the watchdog already reacting, and any escalation means an agent hit the crash-loop cap and is paused until an operator resumes it. A rising `wedged_timeout` or `failed` rate means the restart path itself is suspect. `crux.watchdog.liveness.transitions` shows which classes agents are falling from and to; flapping (repeated transitions on one agent) shows as a high transition rate. | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
 | Callback failures | `crux.callback.requests` with `status_class=5xx` / all callback requests; inspect `capability` and `code`, and review 4xx refusals separately. Requests that never reach the callback server are not counted. | [Is the hive callback reachable?](agent-not-working.md#2-is-the-hive-callback-reachable) |
 | Substrate kick failures | `crux.substratebridge.requests` with `status_class=5xx` / all bridge requests, and the same ratio for `crux.substratebroker.requests`; group by `route` and `code`. Review broker `forbidden` and `unprocessable` separately: they are usually writes the broker refused, but a sudden rise in `forbidden` across all routes can mean the egress gateway path is broken. | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
