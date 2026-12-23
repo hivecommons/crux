@@ -94,23 +94,28 @@ var kickQueueRegistry = struct {
 	queues []*kickQueue
 }{}
 
-// registerKickQueueForMetrics adds q to the gauge registry and makes sure the
-// global queued-kick instruments exist.
+// registerKickQueueForMetrics adds q to the gauge registry. It is called
+// with q.mu held (initLocked), so it must not create instruments: see
+// lockForEnqueue.
 func registerKickQueueForMetrics(q *kickQueue) {
 	kickQueueRegistry.mu.Lock()
 	kickQueueRegistry.queues = append(kickQueueRegistry.queues, q)
 	kickQueueRegistry.mu.Unlock()
-	_ = globalKickQueueMetrics()
 }
 
 // ensureKickQueueMetrics creates the global queued-kick instruments if they
 // do not exist yet.
 func ensureKickQueueMetrics() { _ = globalKickQueueMetrics() }
 
+// lockForEnqueue creates the instruments, then locks q and initialises it.
+// The order matters. The OTel SDK runs the gauge callbacks while it holds
+// its pipeline mutex, and those callbacks take q.mu. Creating an instrument
+// takes the same pipeline mutex. Creating instruments with q.mu held could
+// therefore deadlock against a metric collection. The caller unlocks q.mu.
 func (q *kickQueue) lockForEnqueue(ensureInstruments func()) {
+	ensureInstruments()
 	q.mu.Lock()
 	q.initLocked()
-	ensureInstruments()
 }
 
 var globalKickQueueMetrics = sync.OnceValue(func() kickQueueMetrics {
