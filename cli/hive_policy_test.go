@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -78,6 +79,7 @@ type policyHive struct {
 	callback.Capabilities
 	mu     sync.Mutex
 	policy callback.Policy
+	fail   error
 }
 
 func (h *policyHive) Configured(c string) bool { return c == callback.CapabilityPolicy }
@@ -85,7 +87,7 @@ func (h *policyHive) Configured(c string) bool { return c == callback.Capability
 func (h *policyHive) Policy(context.Context) (callback.Policy, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.policy, nil
+	return h.policy, h.fail
 }
 
 func (h *policyHive) RepoAutoMergeEnabled(_ context.Context, repo string) (bool, error) {
@@ -188,13 +190,13 @@ func TestWatchPolicyOverTheCallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out, errw strings.Builder
-	h.watchPolicy(ctx, &fakeRuntime{}, &out, &errw)
+	h.watchPolicy(ctx, &fakeRuntime{}, nil, &out, &errw)
 	if out.Len() != 0 {
 		t.Fatalf("plain runtime announced host policy: %q", out.String())
 	}
 
 	target := &policyTarget{fakeRuntime: &fakeRuntime{}}
-	h.watchPolicy(ctx, target, &out, &errw)
+	h.watchPolicy(ctx, target, nil, &out, &errw)
 	if !strings.Contains(out.String(), ": host policy") {
 		t.Fatalf("banner = %q", out.String())
 	}
@@ -270,10 +272,67 @@ func TestWatchPolicyInstallsTheKnowledgeAdviserFromTheCallback(t *testing.T) {
 	}
 	target := &knowledgePolicyTarget{policyTarget: &policyTarget{fakeRuntime: &fakeRuntime{}}}
 	var out, errw strings.Builder
-	h.watchPolicy(ctx, target, &out, &errw)
+	h.watchPolicy(ctx, target, nil, &out, &errw)
 	testutil.Eventually(t, 5*time.Second, func() bool {
 		target.mu.Lock()
 		defer target.mu.Unlock()
 		return len(target.advisers) == 1
 	}, "the knowledge adviser was never installed from the callback's policy")
+}
+
+// recordingReporter records conditions watchPolicy hands WatchPolicy.
+type recordingReporter struct {
+	mu       sync.Mutex
+	observed []string
+	cleared  []string
+}
+
+func (r *recordingReporter) Observe(class, key, message, diagnostics string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.observed = append(r.observed, class+"/"+key+": "+message)
+}
+
+func (r *recordingReporter) Clear(class, key string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.cleared = append(r.cleared, class+"/"+key)
+}
+
+// watchPolicy hands WatchPolicy the reporter it is given, so a runtime whose
+// policy refreshes fail observes the stale-snapshot condition instead of
+// enforcing the last-good snapshot silently (crux#281).
+func TestWatchPolicyReportsFailingRefreshesOverTheCallback(t *testing.T) {
+	hive := &policyHive{fail: errors.New("policy source broke")}
+	sock := filepath.Join(shortSocketDir(t), "hive.sock")
+	ls, err := callback.Listen(callback.ListenConfig{Socket: sock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = callback.NewServer(hive, "").Serve(ctx, ls) }()
+
+	h, err := dialHiveCallback(sock, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep := &recordingReporter{}
+	target := &policyTarget{fakeRuntime: &fakeRuntime{}}
+	var out, errw strings.Builder
+	h.watchPolicy(ctx, target, rep, &out, &errw)
+	if !strings.Contains(out.String(), ": host policy") {
+		t.Fatalf("banner = %q", out.String())
+	}
+	testutil.Eventually(t, 5*time.Second, func() bool {
+		rep.mu.Lock()
+		defer rep.mu.Unlock()
+		return len(rep.observed) == 1
+	}, "a failing policy refresh never reported a condition")
+	rep.mu.Lock()
+	defer rep.mu.Unlock()
+	prefix := callback.ConditionClassUnavailable + "/" + hivecap.WatchPolicyConditionKey + ": hive policy refresh failing"
+	if !strings.HasPrefix(rep.observed[0], prefix) {
+		t.Fatalf("observe\n got %s\nwant prefix %s", rep.observed[0], prefix)
+	}
 }

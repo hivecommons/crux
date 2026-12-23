@@ -71,10 +71,14 @@ jobs:
         # because it alone takes ~7 minutes of test time.
         #
         # -cover and the log capture feed the coverage job below, which
-        # applies hive's per-package floors to the combined logs.
+        # applies hive's per-package floors to the combined logs. -v keeps the
+        # package-level ok/coverage lines identical (the floors gate parses
+        # them unchanged) and puts the --- SKIP markers in the log, which the
+        # skip-accounting gate in the coverage job diffs against its baseline
+        # (#248): a test that never runs must not read as green.
         run: |
           # shellcheck disable=SC2046
-          go test -short -race -count=1 -timeout 20m -cover $(go list ./... | grep -v '/agent$') 2>&1 | tee test-rest.log
+          go test -short -race -count=1 -timeout 20m -cover -v $(go list ./... | grep -v '/agent$') 2>&1 | tee test-rest.log
           exit "${PIPESTATUS[0]}"
       - name: Upload test log for the coverage gate
         if: ${{ always() && runner.os == 'Linux' }}
@@ -140,11 +144,12 @@ jobs:
         # runner lacks a capability — and the coverage-floors gate no longer
         # stays green while behavioural tests quietly stop running. The
         # tmuxAvailable capability gate stays permissive by design; only
-        # setup failures become fatal.
+        # setup failures become fatal. -v feeds the skip-accounting gate in
+        # the coverage job (#248) without changing the coverage lines.
         env:
           HIVE_TEST_REQUIRE_BEHAVIOURAL: '1'
         run: |
-          go test -short -race -count=1 -timeout 35m -cover ./agent/... 2>&1 | tee test-agent.log
+          go test -short -race -count=1 -timeout 35m -cover -v ./agent/... 2>&1 | tee test-agent.log
           exit "${PIPESTATUS[0]}"
       - name: Upload test log for the coverage gate
         if: ${{ always() }}
@@ -360,6 +365,8 @@ jobs:
     # denominator that includes them (crux#274). A package reported in more
     # than one log is scored on the worst state and lowest figure, so
     # sessionbackend is scored conservatively across both denominators.
+    # The same downloaded logs also feed the test-skip gate (#248): a skip reads
+    # as ok to the floors, so skips are diffed against .github/test-skip-baseline.txt.
     name: coverage floors
     needs: [build, test-agent, libghostty]
     if: ${{ !cancelled() }}
@@ -381,6 +388,16 @@ jobs:
         run: bash .github/scripts/test-coverage-floors.sh
       - name: Check per-package coverage against hive's floors
         run: bash .github/scripts/coverage-floors.sh logs/test-rest.log logs/test-agent.log logs/test-libghostty.log
+      - name: Test-skip gate self-test
+        run: bash .github/scripts/test-check-test-skips.sh
+      - name: Check test skips against the baseline
+        # #248: a skipped test reads exactly like a passing one to the floors
+        # gate above (the package still reports ok with coverage), so skips
+        # are accounted for separately: every --- SKIP in the two verbose
+        # lane logs must have a justified entry in the checked-in baseline,
+        # and a skip nobody baselined fails here. Stale baseline entries are
+        # reported as cleanup hints, not failures.
+        run: bash .github/scripts/check-test-skips.sh logs/test-rest.log logs/test-agent.log
 
   lint:
     name: golangci-lint
@@ -393,7 +410,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+      - uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           # Same pin as hive's go-security-analysis.yml golangci-lint job.
           version: v2.13.1
@@ -504,6 +521,30 @@ jobs:
       - name: Mechanism dependency neutrality
         run: bash .github/scripts/check-mechanism-deps.sh
 
+  mechanism-api:
+    # crux#251: the additive-only versioning promise for the four
+    # mechanism packages, enforced. Renders the exported surface of
+    # effectledger, audit, gate and sandbox/profile.go with go doc,
+    # compares it with the last tagged release, and fails when a released
+    # line is lost or a new one is unrecorded in
+    # runbooks/API-CHANGELOG.md. fetch-depth: 0 so the tag is reachable;
+    # self-test first, as with the other gates.
+    name: mechanism API ratchet
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: API ratchet self-test
+        run: bash .github/scripts/test-check-mechanism-api.sh
+      - name: Check the mechanism API against the last release
+        run: bash .github/scripts/check-mechanism-api.sh
+
   shellcheck:
     # crux#267: the enforcement layer this CI depends on is hand-written
     # bash (coverage floors, action pins, file-size ratchet, genericity
@@ -579,6 +620,13 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+      - name: Release header uses a template function goreleaser defines
+        run: |
+          set -euo pipefail
+          if grep -nE '\{\{-?[[:space:]]*include[[:space:]]' .goreleaser.yaml; then
+            echo "::error file=.goreleaser.yaml::goreleaser has no template function named include, so the release step would fail. Use mustReadFile." >&2
+            exit 1
+          fi
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           version: "~> v2"

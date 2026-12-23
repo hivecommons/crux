@@ -155,6 +155,97 @@ assert_exit 1 "$rc" "non-mechanism own-module import fails"
 assert_contains "$out" "::error::ex: non-mechanism dependency example.com/m/other" "names the dependency"
 assert_not_contains "$out" "example.com/m/mech" "the allowed mechanism import is not named"
 
+# riding_module <dir> <module-path>: like new_module, but the permitted
+# mechanism package allow/ rides on other/ and an external module, the way
+# the sandbox Profile types ride on the host runtime package. The example
+# still imports only mech and allow.
+riding_module() {
+  local dir="$1" mod="$2"
+  new_module "$dir" "$mod"
+  mkdir -p "$TMP/extmod-riding"
+  cat >"$TMP/extmod-riding/go.mod" <<'EOF'
+module example.org/rider
+
+go 1.21
+EOF
+  cat >"$TMP/extmod-riding/rider.go" <<'EOF'
+package rider
+
+func Suffix() string { return "!" }
+EOF
+  cat >>"$dir/go.mod" <<EOF
+require example.org/rider v0.0.0
+replace example.org/rider => $TMP/extmod-riding
+EOF
+  cat >"$dir/allow/allow.go" <<EOF
+package allow
+
+import (
+	"strings"
+
+	"example.org/rider"
+	"${mod}/other"
+)
+
+func Upper(s string) string { return strings.ToUpper(s) + other.Name() + rider.Suffix() }
+EOF
+}
+
+echo "case: a mechanism the example imports brings its own baggage"
+case_dir="$TMP/closure"; riding_module "$case_dir" example.com/m
+run "${ENV_DEFAULTS[@]}"
+assert_exit 0 "$rc" "the mechanism's own dependencies are tolerated"
+assert_contains "$out" "mechanism deps: ok (mech; ex; mech.go)" "prints the ok line"
+
+echo "case: the example may not import what the closure merely brings"
+case_dir="$TMP/direct"; riding_module "$case_dir" example.com/m
+cat >"$case_dir/ex/main.go" <<EOF
+package main
+
+import (
+	"fmt"
+
+	"example.com/m/allow"
+	"example.com/m/other"
+)
+
+func main() { fmt.Println(allow.Upper("x"), other.Name()) }
+EOF
+run "${ENV_DEFAULTS[@]}"
+assert_exit 1 "$rc" "a direct import of the baggage fails"
+assert_contains "$out" "::error::ex: non-mechanism import example.com/m/other in ex/main.go" "names the import"
+assert_not_contains "$out" "non-mechanism dependency" "the closure itself is not named"
+
+echo "case: a renamed single-line import of the baggage fails too"
+case_dir="$TMP/renamed"; riding_module "$case_dir" example.com/m
+cat >"$case_dir/ex/main.go" <<EOF
+package main
+
+import "fmt"
+import "example.com/m/allow"
+import o "example.com/m/other"
+
+func main() { fmt.Println(allow.Upper("x"), o.Name()) }
+EOF
+run "${ENV_DEFAULTS[@]}"
+assert_exit 1 "$rc" "a renamed single-line import of the baggage fails"
+assert_contains "$out" "::error::ex: non-mechanism import example.com/m/other in ex/main.go" "names the renamed import"
+
+echo "case: a blank single-line import of the baggage fails too"
+case_dir="$TMP/blank"; riding_module "$case_dir" example.com/m
+cat >"$case_dir/ex/main.go" <<EOF
+package main
+
+import "fmt"
+import "example.com/m/allow"
+import _ "example.com/m/other"
+
+func main() { fmt.Println(allow.Upper("x")) }
+EOF
+run "${ENV_DEFAULTS[@]}"
+assert_exit 1 "$rc" "a blank single-line import of the baggage fails"
+assert_contains "$out" "::error::ex: non-mechanism import example.com/m/other in ex/main.go" "names the blank import"
+
 echo "case: a non-stdlib import in the mechanism file fails"
 case_dir="$TMP/mechfile"; new_module "$case_dir" example.com/m
 cat >"$case_dir/mech.go" <<EOF

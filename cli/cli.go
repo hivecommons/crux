@@ -66,7 +66,9 @@ const (
 	DefsEnvVar = "CRUX_DEFS"
 	// DefaultVersion is what --version reports when the host did not set
 	// Env.Version (a `go build` without -ldflags "-X main.version=...").
-	DefaultVersion = "dev"
+	// It is api.UnknownBuild: a build that names no version, which the
+	// wire API's same-version policy cannot check (#279).
+	DefaultVersion = api.UnknownBuild
 )
 
 // globalOptions are the flags that precede the subcommand.

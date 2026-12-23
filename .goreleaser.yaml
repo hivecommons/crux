@@ -106,6 +106,13 @@ release:
     owner: hivecommons
     name: crux
   prerelease: auto
+  # crux#251: the release notes carry the mechanism API record. The
+  # changelog's latest section at tag time is this release's (CONTRIBUTING,
+  # "Releases": Unreleased is renamed to the tag before tagging).
+  header: |
+    Mechanism API changes this release:
+
+    {{ mustReadFile "runbooks/API-CHANGELOG.md" }}
   footer: |
     ---
     Crux is developed in [hivecommons/crux](https://github.com/hivecommons/crux).

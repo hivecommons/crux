@@ -235,6 +235,10 @@ func credentialWatches() []credentialWatch {
 // probe are suspended and said so once at start; Copilot is watched as
 // before. See claude_operator_token_mode.go.
 func (m *Manager) StartCredentialWatchdog(ctx context.Context) {
+	// The loop wakes on any of its three tickers, so the shortest interval is
+	// the cadence Health judges its freshness against; the beat is recorded
+	// when a tick's work completes, so a wedged probe stops looking alive (#260).
+	m.loopBeats.track(loopCredentialWatchdog, min(credentialWatchdogInterval(), claudeBridgeInterval(), claudeSharedRefreshInterval()))
 	m.logClaudeOperatorTokenModeOnce()
 	ticker := time.NewTicker(credentialWatchdogInterval())
 	defer ticker.Stop()
@@ -271,10 +275,12 @@ func (m *Manager) StartCredentialWatchdog(ctx context.Context) {
 				m.RepairClaudeCredentialBridges(claudeBridgeTriggerWatchdog)
 			}
 			m.syncUserSessionClaudeLogins(sessionLoginTriggerWatchdog)
+			m.loopBeats.note(loopCredentialWatchdog)
 		case <-refreshTicker.C:
 			if m.backendInUse("claude") {
 				m.refreshSharedClaudeCredential()
 			}
+			m.loopBeats.note(loopCredentialWatchdog)
 		case <-ticker.C:
 			// Re-bridge BEFORE probing: a Claude token refresh can leave one
 			// agent on a private copy holding the only live grant, and the
@@ -286,6 +292,7 @@ func (m *Manager) StartCredentialWatchdog(ctx context.Context) {
 			for _, w := range credentialWatches() {
 				m.evalCredentialWatch(w, lastUnusable)
 			}
+			m.loopBeats.note(loopCredentialWatchdog)
 		}
 	}
 }

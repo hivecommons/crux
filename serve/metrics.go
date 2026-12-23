@@ -26,9 +26,10 @@ import (
 const (
 	instrumentationName = "github.com/hivecommons/crux/serve"
 
-	requestDurationMetric = "crux.serve.request.duration"
-	requestCountMetric    = "crux.serve.requests"
-	authRejectionMetric   = "crux.serve.auth.rejections"
+	requestDurationMetric   = "crux.serve.request.duration"
+	requestCountMetric      = "crux.serve.requests"
+	authRejectionMetric     = "crux.serve.auth.rejections"
+	droppedSubscriberMetric = "crux.serve.events.subscribers.dropped"
 
 	routeUnmatched = "unmatched"
 
@@ -56,13 +57,19 @@ var (
 	attrStatusClass = attribute.Key("status_class")
 )
 
-// requestMetrics holds the serve request and auth rejection instruments.
+// requestMetrics holds the serve request and auth rejection instruments, and
+// the events-subscriber drop counter.
 type requestMetrics struct {
 	duration metric.Float64Histogram
 	requests metric.Int64Counter
 	// rejections counts requests authenticate refused with a 401. They never
 	// reach instrument, which sits inside authenticate.
 	rejections metric.Int64Counter
+	// droppedSubscribers counts /v1/events subscribers dropped for lagging
+	// past the event buffer (serve/events.go publish). The drop ends the stream
+	// mid-2xx, so the request metrics record a success and this counter is
+	// the only metric trace.
+	droppedSubscribers metric.Int64Counter
 }
 
 func newRequestMetrics(meter metric.Meter) requestMetrics {
@@ -75,7 +82,9 @@ func newRequestMetrics(meter metric.Meter) requestMetrics {
 		metric.WithDescription("crux serve requests, by method, route pattern and status class."))
 	rejections, _ := meter.Int64Counter(authRejectionMetric,
 		metric.WithDescription("crux serve requests refused by authentication, by reason."))
-	return requestMetrics{duration: duration, requests: requests, rejections: rejections}
+	droppedSubscribers, _ := meter.Int64Counter(droppedSubscriberMetric,
+		metric.WithDescription("crux serve /v1/events subscribers dropped for lagging past the event buffer."))
+	return requestMetrics{duration: duration, requests: requests, rejections: rejections, droppedSubscribers: droppedSubscribers}
 }
 
 var globalRequestMetrics = sync.OnceValue(func() requestMetrics {
@@ -239,6 +248,14 @@ func instrument(next http.Handler, logger *slog.Logger) http.Handler {
 // recordAuthRejection counts one 401 with only the bounded reason attribute.
 func recordAuthRejection(ctx context.Context, reason string) {
 	globalRequestMetrics().rejections.Add(ctx, 1, metric.WithAttributes(attrReason.String(reason)))
+}
+
+// recordDroppedSubscriber counts one /v1/events subscriber dropped for
+// lagging past the buffer. publish runs on runtime callbacks with no request
+// context, so it records on Background; the counter carries no attributes —
+// a subscriber has no bounded identity to attach.
+func recordDroppedSubscriber() {
+	globalRequestMetrics().droppedSubscribers.Add(context.Background(), 1)
 }
 
 func (m requestMetrics) record(ctx context.Context, d time.Duration, attrs []attribute.KeyValue) {

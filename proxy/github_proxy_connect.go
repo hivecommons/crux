@@ -149,6 +149,15 @@ const (
 // tried to connect to github.com:443 but iptables sent it here instead.
 // We extract the SNI hostname from the TLS ClientHello, then MITM the connection.
 func (p *GitHubProxy) handleTransparentTLS(conn net.Conn, peeked []byte) {
+	// One server span and one egress-leg record per connection (#242): the
+	// outcome defaults to established and each terminal branch below names a
+	// more specific one. Leaves that outlive this call (relayTunnel,
+	// proxyHTTPHostFor, sniffCopilotOnTLS) finish with the default once the
+	// connection ends.
+	span := startTunnelSpan("transparent_tls", tunnelKindTransparent)
+	res := tunnelResult{outcome: tunnelOutcomeEstablished}
+	defer func() { span.finish(res.outcome, res.errClass) }()
+
 	// Read the whole ClientHello TLS record before extracting SNI and replaying
 	// it. TCP guarantees nothing about record boundaries: a single Read can
 	// return only PART of the ClientHello. A partial read makes extractSNI miss
@@ -161,6 +170,7 @@ func (p *GitHubProxy) handleTransparentTLS(conn net.Conn, peeked []byte) {
 	fullBuf, err := readClientHelloRecord(conn, peeked)
 	_ = conn.SetReadDeadline(time.Time{})
 	if err != nil {
+		res.set(tunnelOutcomeClientError)
 		return
 	}
 
@@ -183,6 +193,7 @@ func (p *GitHubProxy) handleTransparentTLS(conn net.Conn, peeked []byte) {
 	guardName := p.guardIdentity(conn, agentName)
 	if reason := p.gheRefusal(host, guardName); reason != "" {
 		p.logger.Debug("proxy: transparent TLS to unvalidated GHE host refused", "agent", agentName, "host", host)
+		res.set(tunnelOutcomeRefused)
 		return
 	}
 	if reason := p.transparentSNIRefusal(host, guardName); reason != "" {
@@ -190,10 +201,12 @@ func (p *GitHubProxy) handleTransparentTLS(conn net.Conn, peeked []byte) {
 		// refused without counting a violation.
 		if netutil.IsLoopbackHost(host) {
 			p.logger.Debug("proxy: transparent TLS to loopback refused", "agent", agentName, "sni", host, "reason", reason)
+			res.set(tunnelOutcomeRefused)
 			return
 		}
 		p.logger.Warn("proxy: transparent TLS refused", "agent", agentName, "sni", host, "reason", reason)
-		p.countViolation(agentName)
+		p.countViolation(agentName, blockedReasonSNIRefusal)
+		res.set(tunnelOutcomeRefused)
 		return
 	}
 
@@ -210,17 +223,26 @@ func (p *GitHubProxy) handleTransparentTLS(conn net.Conn, peeked []byte) {
 			case errors.As(err, &denied) && denied.reason != plainForwardReasonLoopback:
 				p.logger.Warn("proxy: transparent tunnel refused — destination is not globally routable",
 					"agent", agentName, "host", host, "target", denied.target, "class", denied.reason)
-				p.countViolation(agentName)
+				p.countViolation(agentName, denied.reason)
+				res.set(tunnelOutcomeRefused)
 			case errors.As(err, &policyDenied):
 				// No HTTP exchange exists to answer on: the refusal is the
 				// closed connection, and the log and audit row say why.
 				p.logPolicyRefusal("proxy: transparent tunnel refused by the operator egress policy", agentName, policyDenied)
 				p.recordPolicyRefusal(TunnelEgressKindTransparentTLS, agentName, host, 443, policyDenied, dialStart)
+				res.set(tunnelOutcomeRefused)
+			case errors.As(err, &denied):
+				// Loopback is a client that ignored NO_PROXY: refused like the
+				// classes above, but not counted against the caller.
+				res.set(tunnelOutcomeRefused)
+			default:
+				res.setClass(tunnelOutcomeUpstreamDialFailed, classifyDialError(err))
 			}
 			return
 		}
 		defer func() { _ = upstream.Close() }()
 		if _, err := upstream.Write(fullBuf); err != nil {
+			res.set(tunnelOutcomeUpstreamError)
 			return
 		}
 		relayTunnel(conn, upstream)
@@ -234,6 +256,7 @@ func (p *GitHubProxy) handleTransparentTLS(conn net.Conn, peeked []byte) {
 	tlsCert, err := p.forgeCert(host)
 	if err != nil {
 		p.logger.Error("transparent proxy forge cert failed", "host", host, "error", err)
+		res.set(tunnelOutcomeForgeFailed)
 		return
 	}
 
@@ -249,9 +272,11 @@ func (p *GitHubProxy) handleTransparentTLS(conn net.Conn, peeked []byte) {
 	if handshakeErr != nil {
 		if isClientHangup(handshakeErr) {
 			p.logger.Debug("proxy client hung up before TLS handshake", "error", handshakeErr)
+			res.set(tunnelOutcomeClientError)
 		} else {
 			p.logger.Warn("transparent proxy TLS handshake failed", "agent", agentName, "host", host,
 				"tls_failure", classifyClientTLSError(handshakeErr), "error", handshakeErr)
+			res.setClass(tunnelOutcomeTLSHandshakeFailed, classifyClientTLSError(handshakeErr))
 		}
 		return
 	}
@@ -264,6 +289,7 @@ func (p *GitHubProxy) handleTransparentTLS(conn net.Conn, peeked []byte) {
 	upstreamConn, err := dialTLS(host+":443", host, upstreamDialTimeout)
 	if err != nil {
 		p.logger.Error("transparent proxy upstream dial failed", "host", host, "error_class", classifyDialError(err), "error", err)
+		res.setClass(tunnelOutcomeUpstreamDialFailed, classifyDialError(err))
 		return
 	}
 	defer func() { _ = upstreamConn.Close() }()
@@ -339,6 +365,13 @@ func (p *GitHubProxy) dialTunnelUpstream(host string) (net.Conn, error) {
 
 // handleConnectDirect handles CONNECT requests on a raw connection (no http.Server).
 func (p *GitHubProxy) handleConnectDirect(conn net.Conn, r *http.Request) {
+	// One server span and one egress-leg record per CONNECT (#242): the
+	// outcome defaults to established (the tunnel or intercepted relay served
+	// its caller) and the leaves below name a more specific one through res.
+	span := startTunnelSpan("connect_tunnel", tunnelKindConnect)
+	res := tunnelResult{outcome: tunnelOutcomeEstablished}
+	defer func() { span.finish(res.outcome, res.errClass) }()
+
 	host, _, err := net.SplitHostPort(r.Host)
 	if err != nil {
 		host = r.Host
@@ -378,25 +411,27 @@ func (p *GitHubProxy) handleConnectDirect(conn net.Conn, r *http.Request) {
 	if reason := p.gheRefusal(host, guardName); reason != "" {
 		p.logger.Debug("proxy: CONNECT to unvalidated GHE host refused", "agent", agentName, "host", host)
 		_, _ = fmt.Fprintf(conn, "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n%s\n", reason)
+		res.set(tunnelOutcomeRefused)
 		return
 	}
 	if !NeedsInspection(host) && !p.hostNeedsMITMFor(host, agentName) && !p.lanePushGuardOnly(host, guardName) {
 		if p.innerSNIPeekApplies(r.Host, guardName) {
 			// IP literal or unregistered alias: read the inner ClientHello
 			// before anything reaches the far end (#20837).
-			p.tunnelByInnerSNI(conn, r, agentName)
+			p.tunnelByInnerSNI(conn, r, agentName, &res)
 			return
 		}
-		p.tunnelDirect(conn, r)
+		p.tunnelDirect(conn, r, &res)
 		return
 	}
 
 	// Tell client the tunnel is established.
 	if _, err := fmt.Fprintf(conn, "HTTP/1.1 200 Connection established\r\n\r\n"); err != nil {
 		p.logger.Error("proxy CONNECT response write failed", "error", err)
+		res.set(tunnelOutcomeClientError)
 		return
 	}
-	p.interceptConnect(conn, conn, r.Host, host, agentName, guardName)
+	p.interceptConnect(conn, conn, r.Host, host, agentName, guardName, &res)
 }
 
 // proxyHTTP reads HTTP requests from the client, checks them against
@@ -490,9 +525,10 @@ func (p *GitHubProxy) logClientRead(msg string, err error, attrs ...any) {
 }
 
 // tunnelDirect creates a raw TCP tunnel for non-GitHub CONNECT requests.
-func (p *GitHubProxy) tunnelDirect(conn net.Conn, r *http.Request) {
+// res receives how the leg ended for the caller's span (#242).
+func (p *GitHubProxy) tunnelDirect(conn net.Conn, r *http.Request, res *tunnelResult) {
 	start := time.Now()
-	upstream, ok := p.openTunnelUpstream(conn, r)
+	upstream, ok := p.openTunnelUpstream(conn, r, res)
 	if !ok {
 		return
 	}
@@ -510,8 +546,9 @@ func (p *GitHubProxy) tunnelDirect(conn net.Conn, r *http.Request) {
 }
 
 // openTunnelUpstream dials the raw leg of a CONNECT tunnel to r.Host, or
-// answers the client with the refusal or failure and reports false.
-func (p *GitHubProxy) openTunnelUpstream(conn net.Conn, r *http.Request) (net.Conn, bool) {
+// answers the client with the refusal or failure and reports false. res
+// receives the leg outcome for the caller's span (#242).
+func (p *GitHubProxy) openTunnelUpstream(conn net.Conn, r *http.Request, res *tunnelResult) (net.Conn, bool) {
 	const tunnelDialTimeout = 10 * time.Second
 	start := time.Now()
 	// SO_MARK the socket so the forced-egress redirect exempts this
@@ -532,6 +569,7 @@ func (p *GitHubProxy) openTunnelUpstream(conn net.Conn, r *http.Request) (net.Co
 			// trace of the destination the agent asked for.
 			p.recordConnectEgress(agentName, r.Host, denied.target, 0, 0, start, TunnelEgressOutcomeRefused)
 			p.refuseTunnel(conn, r, agentName, denied)
+			res.set(tunnelOutcomeRefused)
 			return nil, false
 		}
 		var policyDenied *egressPolicyDenied
@@ -541,10 +579,12 @@ func (p *GitHubProxy) openTunnelUpstream(conn net.Conn, r *http.Request) (net.Co
 			p.recordPolicyRefusal(TunnelEgressKindConnect, agentName, r.Host, 0, policyDenied, start)
 			_, _ = fmt.Fprintf(conn, "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n"+
 				"the hive proxy refused this tunnel: %s\n", policyDenied)
+			res.set(tunnelOutcomeRefused)
 			return nil, false
 		}
 		p.logConnectDialFailed(r.Host, err)
 		_, _ = fmt.Fprintf(conn, "HTTP/1.1 502 Bad Gateway\r\n\r\nconnection failed\n")
+		res.setClass(tunnelOutcomeUpstreamDialFailed, classifyDialError(err))
 		return nil, false
 	}
 	return upstream, true
@@ -582,7 +622,7 @@ func (p *GitHubProxy) refuseTunnel(conn net.Conn, r *http.Request, agentName str
 	} else {
 		p.logger.Warn("proxy: CONNECT refused — destination is not globally routable",
 			"agent", agentName, "host", r.Host, "target", denied.target, "class", denied.reason)
-		p.countViolation(agentName)
+		p.countViolation(agentName, denied.reason)
 	}
 	_, _ = fmt.Fprintf(conn, "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n"+
 		"the hive proxy does not tunnel to %s addresses (%s); set %s=true to allow it\n",
@@ -601,6 +641,12 @@ func (p *GitHubProxy) refuseTunnel(conn net.Conn, r *http.Request, agentName str
 // cluster-internal estate — and nothing in the log said who asked.
 func (p *GitHubProxy) forwardPlainDirect(conn net.Conn, r *http.Request) {
 	start := time.Now()
+	// One server span and one egress-leg record per forwarded request (#242);
+	// the outcome defaults to ok and each failure branch below names itself.
+	span := startTunnelSpan("plain_forward", tunnelKindPlainForward)
+	res := tunnelResult{outcome: tunnelOutcomeOK}
+	defer func() { span.finish(res.outcome, res.errClass) }()
+
 	// Identify from the connection, NOT from r.RemoteAddr: this request came
 	// from http.ReadRequest, which leaves RemoteAddr empty (see
 	// identifyAgentFromConn). "" means the caller could not be attributed,
@@ -612,6 +658,7 @@ func (p *GitHubProxy) forwardPlainDirect(conn net.Conn, r *http.Request) {
 	// this listener is a forward proxy, not an origin server.
 	if !r.URL.IsAbs() || r.URL.Host == "" {
 		_, _ = fmt.Fprint(conn, "HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nproxy requests must use an absolute URL\n")
+		res.set(tunnelOutcomeClientError)
 		return
 	}
 
@@ -638,6 +685,7 @@ func (p *GitHubProxy) forwardPlainDirect(conn net.Conn, r *http.Request) {
 		if errors.As(err, &denied) {
 			p.recordPlainEgress(agentName, r.URL.Host, denied.target, 0, 0, start, TunnelEgressOutcomeRefused)
 			p.refusePlainForward(conn, r, agentName, denied)
+			res.set(tunnelOutcomeRefused)
 			return
 		}
 		var policyDenied *egressPolicyDenied
@@ -646,10 +694,12 @@ func (p *GitHubProxy) forwardPlainDirect(conn net.Conn, r *http.Request) {
 			p.recordPolicyRefusal(TunnelEgressKindPlainHTTP, agentName, r.URL.Host, 80, policyDenied, start)
 			_, _ = fmt.Fprintf(conn, "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n"+
 				"the hive proxy refused this plain HTTP forward: %s\n", policyDenied)
+			res.set(tunnelOutcomeRefused)
 			return
 		}
 		p.logPlainForwardFailed(agentName, r.URL, err)
 		_, _ = fmt.Fprintf(conn, "HTTP/1.1 502 Bad Gateway\r\n\r\nupstream request failed\n")
+		res.set(tunnelOutcomeUpstreamError)
 		return
 	}
 	defer func() { _ = resp.Body.Close() }()
@@ -696,7 +746,7 @@ func (p *GitHubProxy) refusePlainForward(conn net.Conn, r *http.Request, agentNa
 	} else {
 		p.logger.Warn("proxy: plain HTTP forward refused — destination is not globally routable",
 			"agent", agentName, "method", r.Method, "url", r.URL.String(), "target", denied.target, "class", denied.reason)
-		p.countViolation(agentName)
+		p.countViolation(agentName, denied.reason)
 	}
 	_, _ = fmt.Fprintf(conn, "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n"+
 		"the hive proxy does not forward plain HTTP to %s addresses (%s); set %s=true to allow it\n",

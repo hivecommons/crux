@@ -669,7 +669,7 @@ func TestTunnelDirectSuccess(t *testing.T) {
 	req, _ := http.NewRequest("CONNECT", "http://"+ln.Addr().String(), nil)
 	req.Host = ln.Addr().String()
 
-	go p.tunnelDirect(proxyClient, req)
+	go p.tunnelDirect(proxyClient, req, &tunnelResult{})
 
 	// Read the 200 response
 	reader := bufio.NewReader(clientConn)
