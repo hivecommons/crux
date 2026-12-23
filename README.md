@@ -114,13 +114,14 @@ in the next section needs `tmux` plus an installed and logged-in vendor
 CLI. The official dependency-free evaluation path is an empty runtime
 behind `crux serve`: the same serving process a host drives in production,
 started with no definitions and reached over its API in the CLI's remote
-mode. It needs no agent CLI, no tmux and no network, and
-[`scripts/smoke.sh`](scripts/smoke.sh) runs this exact trial in CI on
-every push.
+mode. It needs no agent CLI and no network. Without `tmux` on PATH,
+`serve` and `ps` still work, but `/v1/health` answers 503 naming the
+missing session program. [`scripts/smoke.sh`](scripts/smoke.sh) runs this
+exact trial in CI on every push to main and every pull request.
 
 ```sh
 # Terminal 1: serve an empty runtime on a private socket you own.
-mkdir -p /tmp/crux-trial
+mkdir -m 700 -p /tmp/crux-trial
 crux serve --socket /tmp/crux-trial/crux.sock
 # serving 0 agent definition(s) on unix:///tmp/crux-trial/crux.sock
 
