@@ -734,6 +734,12 @@ workflow; that mirror was retired in
 `v0.4.0` was the last release cut from that copy; `v0.5.0` and later are cut
 here.
 
+hive `v6` still carries a frozen copy of this module at `src/crux`
+(back-ports by recorded exception only since 2026-12-23,
+[#255](https://github.com/hivecommons/crux/issues/255)); changes to Crux
+belong here, and hive `v7` consumes this repository directly as a Go
+module.
+
 CI here is the gate for this code: build, vet, `go test -short -race`,
 per-package coverage floors
 ([`.github/scripts/coverage-floors.sh`](.github/scripts/coverage-floors.sh)),

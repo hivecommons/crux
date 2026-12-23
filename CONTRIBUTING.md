@@ -6,6 +6,29 @@ here. (Until 2026-12-14 this repository was a published copy of Hive's
 `src/crux`; the mirror was retired in
 [hivecommons/hive#23890](https://github.com/hivecommons/hive/pull/23890).)
 
+## Hive v6's in-tree copy is frozen
+
+Hive's `v6` branch still carries a copy of this module at `src/crux`, but
+that copy is **frozen** as of 2026-12-23
+([#255](https://github.com/hivecommons/crux/issues/255), option B): every
+change to Crux — feature, fix or refactor — is made here on `main`, and a
+hive v6 pull request that touches `src/crux` is redirected to this
+repository rather than merged and ported (hive's own crux port reminder
+says so on the PR). hive `v7` consumes this module directly
+(`github.com/hivecommons/crux` pinned in its `src/go.mod`), so a change
+landed here reaches v7 through the usual pin bump, with no port step.
+
+Back-porting a change into v6's frozen `src/crux` happens only by recorded
+exception — when v6 itself needs a fix before its release line moves to
+the external module. To record one, add a line to the list below in the
+same change that back-ports it, naming the v6 pull request, the crux
+change it back-ports, and why the exception is needed; the v6 back-port
+pull request names its entry.
+
+Recorded back-port exceptions (none yet):
+
+- <!-- each entry: hivecommons/hive#<n> back-ports crux PR #<m> — why the exception is needed, recorded YYYY-MM-DD -->
+
 ## Making a change
 
 1. Open an issue first for anything larger than a small fix, so the approach
