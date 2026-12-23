@@ -21,6 +21,16 @@ func openEntry(path string) (*os.File, error) {
 	return os.OpenFile(path, unix.O_PATH|syscall.O_NOFOLLOW, 0)
 }
 
+// pinUnopenableEntry is unreachable on Linux: openEntry's O_PATH descriptor
+// pins any entry without needing its permission bits, so an EACCES from
+// openEntry means a path component could not be searched and the parent
+// directory this would pin against is unreachable too. The real
+// implementation, for the platforms without O_PATH, lives in
+// permissions_entry_other.go.
+func pinUnopenableEntry(path string, fi os.FileInfo, walked *syscall.Stat_t) (f *os.File, mode os.FileMode, chmod func(os.FileMode) error, chown func(int, int) error, ok bool) {
+	return nil, 0, nil, nil, false
+}
+
 func entryChmod(f *os.File, mode os.FileMode) error {
 	return entryPathError(f, os.Chmod(entryProcPath(f), mode))
 }

@@ -1,6 +1,8 @@
 package agent
 
 import (
+	"errors"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -13,29 +15,39 @@ import (
 // fixEntry happens on one inode and cannot be redirected by swapping the
 // pathname in between — not even for another entry of the same kind, whose
 // ownership differs from the one fi describes (CWE-59 / CWE-367). The
-// returned chmod acts through the descriptor. ok is false, with no descriptor
-// to close, when the entry cannot be opened (ELOOP, EACCES, ENOENT) or no
-// longer matches fi.
-func pinEntry(path string, fi os.FileInfo) (f *os.File, mode os.FileMode, chmod func(os.FileMode) error, ok bool) {
+// returned chmod and chown act through the descriptor. ok is false, with no
+// descriptor to close, when the entry cannot be opened (ELOOP, EACCES,
+// ENOENT) or no longer matches fi. An entry openEntry cannot open at all for
+// want of its own permission bits — a directory without its owner read bit
+// on a platform with no O_PATH — is pinned relative to its parent directory
+// by pinUnopenableEntry instead, so those entries are repaired too rather
+// than skipped.
+func pinEntry(path string, fi os.FileInfo) (f *os.File, mode os.FileMode, chmod func(os.FileMode) error, chown func(int, int) error, ok bool) {
 	walked, ok := fi.Sys().(*syscall.Stat_t)
 	if !ok {
-		return nil, 0, nil, false
+		return nil, 0, nil, nil, false
 	}
 	f, err := openEntry(path)
 	if err != nil {
-		return nil, 0, nil, false
+		if errors.Is(err, fs.ErrPermission) {
+			return pinUnopenableEntry(path, fi, walked)
+		}
+		return nil, 0, nil, nil, false
 	}
 	ofi, err := f.Stat()
 	if err != nil || ofi.Mode()&os.ModeSymlink != 0 || ofi.IsDir() != fi.IsDir() || (!ofi.IsDir() && !ofi.Mode().IsRegular()) {
 		_ = f.Close()
-		return nil, 0, nil, false
+		return nil, 0, nil, nil, false
 	}
 	opened, ok := ofi.Sys().(*syscall.Stat_t)
 	if !ok || opened.Dev != walked.Dev || opened.Ino != walked.Ino {
 		_ = f.Close()
-		return nil, 0, nil, false
+		return nil, 0, nil, nil, false
 	}
-	return f, ofi.Mode(), func(m os.FileMode) error { return entryChmod(f, m) }, true
+	return f, ofi.Mode(),
+		func(m os.FileMode) error { return entryChmod(f, m) },
+		func(uid, gid int) error { return entryChown(f, uid, gid) },
+		true
 }
 
 // fixModeFiles re-widens the per-agent mode files (ModeFileGlob) to be

@@ -14,9 +14,15 @@ import (
 // every backend with literal expectations, so the tmux run proves the
 // expectation and the libghostty run proves the match.
 
+// eventually polls ok until it holds or the deadline passes. The ceiling is
+// deliberately generous: these waits succeed in milliseconds, but on a
+// loaded macOS CI runner (the whole suite under -race, the parity subtests
+// in parallel) the tmux server can need well past ten seconds to reap a
+// pipe command and clear #{pane_pipe} (#341), and a slower ceiling only
+// delays the report of a wait that would fail anyway.
 func eventually(t *testing.T, what string, ok func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for !ok() {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting for %s", what)
