@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"strings"
 
@@ -212,6 +213,10 @@ func (e *Env) openRuns(workDir, path string) (*runs.Service, error) {
 		return nil, err
 	}
 	svc := runs.New(store, backend, cfg)
+	// The same Warn-level stderr logger serve uses, so a failing run fleet
+	// and a restart that orphaned in-flight runs are visible in
+	// `crux serve` logs (hivecommons/crux#280).
+	svc.Logger = slog.New(slog.NewTextHandler(e.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
 	// S4: every dispatched command is appended to <run dir>/commands.jsonl
 	// by the runner, with the default head/tail output policy. It is set
 	// before Reconcile so a command left in flight gets its ended line.
@@ -219,12 +224,9 @@ func (e *Env) openRuns(workDir, path string) (*runs.Service, error) {
 	// S5: turn signals go to <run dir>/signals.jsonl. The book is set
 	// before Reconcile so a run left in flight gets its done signal.
 	svc.Signals = signals.NewBook(signals.Policy{})
-	reconciled, err := svc.Reconcile()
-	if err != nil {
+	// Reconcile logs each run it marks unfinished through svc.Logger.
+	if _, err := svc.Reconcile(); err != nil {
 		return nil, err
-	}
-	for _, rec := range reconciled {
-		fmt.Fprintf(e.Stderr, "crux: runs: %s was in flight at the last shutdown; marked unfinished\n", rec.ID)
 	}
 	return svc, nil
 }
