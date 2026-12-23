@@ -88,16 +88,20 @@ Attribute domains:
   `no-session`, `unknown`); an agent's first classification is a baseline,
   not a transition, so it is logged but not counted.
 - Sandbox run `outcome` is `succeeded`, `timed_out`, `failed`, or `cancelled`
-  (a kick ended by an operator cancel while resuming). It is recorded when the
-  run completes, not when the kick is delivered, so a kick that was accepted
-  and later failed counts here, not in the kick counters. On timeouts only,
-  `timeout_phase` is `running agent`, `setting up then running agent`,
+  (a run ended by an operator: a cancel while resuming, or a pause, stop,
+  removal or relaunch that cancelled the run mid-flight — a fleet-wide
+  maintenance pause therefore does not spike the `failed` rate). It is recorded
+  when the run completes, not when the kick is delivered, so a kick that was
+  accepted and later failed counts here, not in the kick counters. On timeouts
+  only, `timeout_phase` is `running agent`, `setting up then running agent`,
   `preparing workspace`, `verifying (publish gate)`, `publishing`,
   `scheduling`, or `other`. `publish` is `pushed` (the branch or PR landed),
   `pr_withheld` (commits were left unpushed: the agent reported failure, a
-  verify command failed, or the kick was review-only), or `pr_refused` (the
-  target PR was no longer pushable); it is absent when the run produced no
-  publish signal.
+  verify command failed, the kick was review-only, or the push broker
+  published a different tip during the run), or `pr_refused` (the target PR
+  was no longer pushable, or it could not be re-read before the push — a
+  transient PR-read failure reads the same); it is absent when the run
+  produced no publish signal.
 - Callback `capability` is `tokens`, `github_rest`, `usage`, `canary`,
   `text`, `conditions`, `linear`, `pulls`, `policy`, `inference_routes`,
   `inference_activity`, `effects`, `agent_mint`, `bob`, `knowledge_advise`,
@@ -180,7 +184,7 @@ ratios, not SLOs or alert thresholds.
 | Kick errors | `crux.agent.kick.outcomes` with `outcome=error` / all kick outcomes; group by `agent.role`. Track `cancelled` separately: it is work dropped by an agent restart or an operator pause or stop, not a delivery error. | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
 | Run failures | `crux.runs.outcomes` with `outcome=failed` or `outcome=unfinished` / all run outcomes. `failed` covers provisioning, launch, timeout and teardown failures; `unfinished` means the exit was never learned, so a spike usually coincides with `crux serve` restarts — check `uptime_seconds`. Each failed or unfinished run also logs a Warn line naming the run and the scrubbed reason to the server's stderr. | [Is the server up?](agent-not-working.md#1-is-the-server-up) |
 | Watchdog actions | `crux.watchdog.restarts` by `outcome` and `crux.watchdog.escalations` are event counts, not failure ratios: a restart is the watchdog already reacting, and any escalation means an agent hit the crash-loop cap and is paused until an operator resumes it. A rising `wedged_timeout` or `failed` rate means the restart path itself is suspect. `crux.watchdog.liveness.transitions` shows which classes agents are falling from and to; flapping (repeated transitions on one agent) shows as a high transition rate. | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
-| Sandbox run failures | `crux.sandbox.runs` with `outcome=failed` / all sandbox runs; track `timed_out` separately and group by `timeout_phase`, and inspect `publish=pr_withheld` and `publish=pr_refused` rates: a withheld publish is the agent's own verdict or a failed verify command, not a sandbox fault. | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
+| Sandbox run failures | `crux.sandbox.runs` with `outcome=failed` / all sandbox runs; track `timed_out` separately and group by `timeout_phase`, and inspect `publish=pr_withheld` and `publish=pr_refused` rates: a withheld publish is the agent's own verdict or a failed verify command, not a sandbox fault. Operator pauses and stops of mid-flight runs count as `cancelled`, not `failed`, so a maintenance window does not read as a failure spike. | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
 | Callback failures | `crux.callback.requests` with `status_class=5xx` / all callback requests; inspect `capability` and `code`, and review 4xx refusals separately. Requests that never reach the callback server are not counted. | [Is the hive callback reachable?](agent-not-working.md#2-is-the-hive-callback-reachable) |
 | Stale hive policy | `crux.hivecap.policy.refresh` with `outcome=error` / all refreshes. Sustained `error` means the runtime is enforcing an old snapshot; the `hive_callback_unavailable` condition with key `policy` carries `error` and `snapshot_age`. A steady `not_configured` with no condition is a hive without the policy capability, not an outage. | [Is the hive callback reachable?](agent-not-working.md#2-is-the-hive-callback-reachable) |
 | Substrate kick failures | `crux.substratebridge.requests` with `status_class=5xx` / all bridge requests, and the same ratio for `crux.substratebroker.requests`; group by `route` and `code`. Review broker `forbidden` and `unprocessable` separately: they are usually writes the broker refused, but a sudden rise in `forbidden` across all routes can mean the egress gateway path is broken. | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |

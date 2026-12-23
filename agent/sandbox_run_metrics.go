@@ -73,8 +73,10 @@ var globalSandboxRunMetrics = sync.OnceValue(func() sandboxRunMetrics {
 })
 
 // recordSandboxRunOutcome records one completed sandbox run. cancelled marks a
-// run ended by an operator cancel (a resume that cancelled the in-flight kick),
-// which the run record on disk deliberately skips.
+// run ended by an operator — a resume that cancelled the in-flight kick, or a
+// pause, stop, removal or relaunch that cancelled the run's context — which
+// the run record on disk deliberately skips (or, for a superseded agent,
+// cannot write).
 func recordSandboxRunOutcome(res SandboxKickResult, err error, cancelled bool) {
 	globalSandboxRunMetrics().record(res, err, cancelled)
 }
@@ -116,7 +118,9 @@ func sandboxRunTimeoutPhaseLabel(phase string) string {
 
 // sandboxRunPublish maps a run's publish disposition onto its fixed enum. ""
 // when the run produced no publish signal: nothing to push, push not enabled,
-// review-only, or it ended before the publish step.
+// or it ended before the publish step. A review-only kick that made commits
+// is not in that list: the executor withholds them (PRWithheld set, nil
+// error), so it records pr_withheld like any other withheld run.
 func sandboxRunPublish(res SandboxKickResult, err error) string {
 	switch {
 	case errors.Is(err, ErrSandboxTargetPRRefused):

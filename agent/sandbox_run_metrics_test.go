@@ -14,6 +14,7 @@ import (
 	"github.com/hivecommons/crux/config"
 	"github.com/hivecommons/crux/internal/testutil"
 	"github.com/hivecommons/crux/pushbroker"
+	"github.com/hivecommons/crux/sandbox"
 
 	"go.opentelemetry.io/otel/attribute"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
@@ -296,5 +297,164 @@ func TestSandboxRunFailureLogsError(t *testing.T) {
 	})
 	if attrs["name"] != "scanner" || attrs["repo"] != "kubestellar/hive" || !strings.Contains(attrs["error"], "launcher rejected run") {
 		t.Errorf("log line attrs = %v", attrs)
+	}
+}
+
+// sandboxCaptureManager is sandboxKickHealthManager with a capturing slog
+// handler, so a test can assert on the manager's error log lines.
+func sandboxCaptureManager(t *testing.T, capture *errorLogCapture, launcher sandbox.Launcher) *Manager {
+	t.Helper()
+	yes := true
+	m := NewManager(map[string]config.AgentConfig{
+		"scanner": {Backend: "claude", Sandbox: &config.AgentSandboxOverride{Enabled: &yes}},
+	}, slog.New(capture), ProjectContext{Org: "kubestellar", Repos: []string{"hive"}})
+	m.SetSandboxConfig(config.AgentSandboxConfig{Enabled: true, Image: "agent-image", WorkspaceDir: t.TempDir()})
+	m.SetSandboxLauncher(launcher)
+	m.setSandboxRunnerForTest(&sandboxFakeRunner{})
+	if err := m.Start(context.Background(), "scanner"); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+// infraFailLauncher fails the run with an infrastructure FailReason — the
+// class sandboxInfraFailureLocked handles with an early return, so the run
+// never reaches the bottom of the failure path.
+type infraFailLauncher struct {
+	entered chan struct{}
+}
+
+func (l *infraFailLauncher) Run(ctx context.Context, spec sandbox.LaunchSpec) (sandbox.Result, error) {
+	close(l.entered)
+	res := sandbox.Result{FailReason: sandbox.FailReasonNodeUnhealthy, Node: "node-1", FailDetail: "container runtime is down"}
+	return res, &sandbox.FailError{Reason: sandbox.FailReasonNodeUnhealthy, Node: "node-1", Message: "container runtime is down"}
+}
+
+// An infrastructure failure (a sick node) returns early from
+// sandboxInfraFailureLocked, so its error log line must be written before
+// that branch: a run the counter records as failed always leaves a
+// server-side record, and alerting on the log line must not be blind to
+// sick nodes.
+func TestSandboxRunInfraFailureLogsError(t *testing.T) {
+	reader := useSandboxRunTestMetrics(t)
+	capture := &errorLogCapture{}
+	launcher := &infraFailLauncher{entered: make(chan struct{})}
+	m := sandboxCaptureManager(t, capture, launcher)
+	if started, err := m.SendKickAsync("scanner", "task"); !started || err != nil {
+		t.Fatalf("queue = %v, %v", started, err)
+	}
+	select {
+	case <-launcher.entered:
+	case <-time.After(sandboxStateTransitionTimeout):
+		t.Fatal("launcher not reached")
+	}
+	testutil.Eventually(t, sandboxStateTransitionTimeout, func() bool {
+		_, ok := capture.find("sandbox run failed")
+		return ok
+	}, "infrastructure failure left no error log line")
+
+	rec, ok := capture.find("sandbox run failed")
+	if !ok {
+		t.Fatalf("no error log line for the failed run; records: %+v", capture.records)
+	}
+	attrs := map[string]string{}
+	rec.Attrs(func(a slog.Attr) bool {
+		attrs[a.Key] = a.Value.String()
+		return true
+	})
+	if attrs["name"] != "scanner" || !strings.Contains(attrs["error"], sandbox.FailReasonNodeUnhealthy) {
+		t.Errorf("log line attrs = %v", attrs)
+	}
+	wantSet := attribute.NewSet(attrKickOutcome.String(sandboxRunFailed))
+	got := collectSandboxRunOutcomes(t, reader)
+	if got[wantSet.Equivalent()] != 1 {
+		t.Errorf("failed run count = %d (points %v), want 1", got[wantSet.Equivalent()], got)
+	}
+}
+
+// An operator pausing an agent mid-run cancels the run's context: the run
+// is counted as cancelled, not failed, and leaves no failure log line — a
+// fleet-wide maintenance pause must not read as a failure spike.
+func TestSandboxRunPauseMidRunCountsCancelled(t *testing.T) {
+	reader := useSandboxRunTestMetrics(t)
+	capture := &errorLogCapture{}
+	launcher := &kickHealthLauncher{entered: make(chan struct{}), allow: make(chan struct{}), failBefore: true}
+	m := sandboxCaptureManager(t, capture, launcher)
+	if started, err := m.SendKickAsync("scanner", "task"); !started || err != nil {
+		t.Fatalf("queue = %v, %v", started, err)
+	}
+	select {
+	case <-launcher.entered:
+	case <-time.After(sandboxStateTransitionTimeout):
+		t.Fatal("launcher not reached")
+	}
+	if err := m.Pause("scanner", "test", "maintenance pause"); err != nil {
+		t.Fatalf("Pause: %v", err)
+	}
+	// The completion path writes the buffer line after the failure-log
+	// point, so its presence means the run's outcome was classified.
+	testutil.Eventually(t, sandboxStateTransitionTimeout, func() bool {
+		lines, err := m.GetBufferOutput("scanner", 10)
+		return err == nil && strings.Contains(strings.Join(lines, "\n"), "sandbox kick failed: context canceled")
+	}, "paused run did not complete")
+
+	wantSet := attribute.NewSet(attrKickOutcome.String(sandboxRunCancelled))
+	got := collectSandboxRunOutcomes(t, reader)
+	if got[wantSet.Equivalent()] != 1 {
+		t.Errorf("cancelled run count = %d (points %v), want 1", got[wantSet.Equivalent()], got)
+	}
+	if _, ok := capture.find("sandbox run failed"); ok {
+		t.Error("operator pause logged a run failure")
+	}
+}
+
+// A run whose agent was removed mid-kick still completed, and its kick
+// delivery was already counted as ok: the outcome must land in the counter
+// even though the generation check skips the run record.
+func TestSandboxRunOutcomeMetricRecordedOnRemovedAgent(t *testing.T) {
+	reader := useSandboxRunTestMetrics(t)
+	launcher := &kickHealthLauncher{entered: make(chan struct{}), allow: make(chan struct{}), failBefore: true}
+	m := sandboxKickHealthManager(t, launcher)
+	if started, err := m.SendKickAsync("scanner", "task"); !started || err != nil {
+		t.Fatalf("queue = %v, %v", started, err)
+	}
+	select {
+	case <-launcher.entered:
+	case <-time.After(sandboxStateTransitionTimeout):
+		t.Fatal("launcher not reached")
+	}
+	// Removing the agent cancels the run's context, so the run completes as
+	// an operator cancel with no agent left to update.
+	m.RemoveAgent("scanner")
+
+	// Set.Equivalent has a pointer receiver, so the set needs a named local
+	// before the map lookup can key off its equivalent.
+	wantSet := attribute.NewSet(attrKickOutcome.String(sandboxRunCancelled))
+	want := wantSet.Equivalent()
+	got := testutil.EventuallyValue(t, sandboxStateTransitionTimeout, func() (int64, bool) {
+		var rm metricdata.ResourceMetrics
+		if err := reader.Collect(context.Background(), &rm); err != nil {
+			return 0, false
+		}
+		for _, sm := range rm.ScopeMetrics {
+			for _, mm := range sm.Metrics {
+				if mm.Name != sandboxRunOutcomeMetric {
+					continue
+				}
+				sum, ok := mm.Data.(metricdata.Sum[int64])
+				if !ok {
+					continue
+				}
+				for _, dp := range sum.DataPoints {
+					if dp.Attributes.Equivalent() == want {
+						return dp.Value, dp.Value == 1
+					}
+				}
+			}
+		}
+		return 0, false
+	}, "run on the removed agent was not counted")
+	if got != 1 {
+		t.Errorf("cancelled run count = %d, want 1", got)
 	}
 }
