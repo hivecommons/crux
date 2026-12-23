@@ -581,9 +581,10 @@ func fixEntry(path string, fi os.FileInfo, logger *slog.Logger) {
 		return
 	}
 
-	// Pin the entry with a descriptor and change it through that descriptor
-	// (see pinEntry), so the entry Walk reported is the entry that is changed.
-	f, mode, chmod, ok := pinEntry(path, fi)
+	// Pin the entry with a descriptor (or, for entries no open flag can pin,
+	// a descriptor on its parent) and change it through that pin (see
+	// pinEntry), so the entry Walk reported is the entry that is changed.
+	f, mode, chmod, chown, ok := pinEntry(path, fi)
 	if !ok {
 		return
 	}
@@ -616,7 +617,7 @@ func fixEntry(path string, fi os.FileInfo, logger *slog.Logger) {
 		gaveUp = true
 	}
 	if needsChown {
-		if err := entryChown(f, newUID, NodeGID); err != nil {
+		if err := chown(newUID, NodeGID); err != nil {
 			if !errors.Is(err, fs.ErrPermission) || permChownGaveUp.spend(path, stat.Uid, stat.Gid) {
 				warnDeduped(logger, "chown", "permissions watcher: chown failed", path, err)
 			} else {
