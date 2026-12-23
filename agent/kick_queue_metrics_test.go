@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -170,11 +171,11 @@ func TestKickQueueSnapshotFeedsGaugeRegistry(t *testing.T) {
 // A kick that terminally fails on the queue writes a WARN-level line naming
 // the agent and the kick, so the loss is visible without an OTLP endpoint.
 func TestKickQueueLogsTerminalFailures(t *testing.T) {
-	newLoggedManager := func(t *testing.T) (*Manager, *bytes.Buffer) {
+	newLoggedManager := func(t *testing.T) (*Manager, *syncLogBuffer) {
 		t.Helper()
-		var buf bytes.Buffer
+		buf := &syncLogBuffer{}
 		m := NewManager(map[string]config.AgentConfig{kqTestAgent: {Backend: "claude"}},
-			slog.New(slog.NewTextHandler(&buf, nil)), ProjectContext{})
+			slog.New(slog.NewTextHandler(buf, nil)), ProjectContext{})
 		m.kickQueuePollInterval = kqTestPoll
 		t.Cleanup(func() {
 			m.kickQueue.mu.Lock()
@@ -183,7 +184,7 @@ func TestKickQueueLogsTerminalFailures(t *testing.T) {
 			}
 			m.kickQueue.mu.Unlock()
 		})
-		return m, &buf
+		return m, buf
 	}
 
 	t.Run("wait timeout", func(t *testing.T) {
@@ -195,11 +196,7 @@ func TestKickQueueLogsTerminalFailures(t *testing.T) {
 			t.Fatalf("enqueue: %v", err)
 		}
 		waitKickPhase(t, m, id, crux.KickPhaseFailed)
-		for _, want := range []string{"level=WARN", "queued kick failed", kqTestAgent, id} {
-			if !strings.Contains(buf.String(), want) {
-				t.Fatalf("log = %q, want it to contain %q", buf.String(), want)
-			}
-		}
+		buf.waitFor(t, "level=WARN", "queued kick failed", kqTestAgent, id)
 	})
 
 	t.Run("deliver error", func(t *testing.T) {
@@ -211,11 +208,7 @@ func TestKickQueueLogsTerminalFailures(t *testing.T) {
 			t.Fatalf("enqueue: %v", err)
 		}
 		st := waitKickPhase(t, m, id, crux.KickPhaseFailed)
-		for _, want := range []string{"level=WARN", "queued kick delivery failed", kqTestAgent, id, st.Error} {
-			if !strings.Contains(buf.String(), want) {
-				t.Fatalf("log = %q, want it to contain %q", buf.String(), want)
-			}
-		}
+		buf.waitFor(t, "level=WARN", "queued kick delivery failed", kqTestAgent, id, st.Error)
 	})
 
 	t.Run("turn timeout", func(t *testing.T) {
@@ -230,10 +223,48 @@ func TestKickQueueLogsTerminalFailures(t *testing.T) {
 		if m.kickQueueAgentIdle(kqTestAgent, now.Add(2*time.Minute)) {
 			t.Fatal("agent past the turn timeout reported idle")
 		}
-		for _, want := range []string{"level=WARN", "turn did not end", kqTestAgent, "slow"} {
-			if !strings.Contains(buf.String(), want) {
-				t.Fatalf("log = %q, want it to contain %q", buf.String(), want)
+		buf.waitFor(t, "level=WARN", "turn did not end", kqTestAgent, "slow")
+	})
+}
+
+// syncLogBuffer is a slog sink safe to read while the queue pump goroutine
+// writes it. The pump logs after it settles a kick's status, so a test that
+// saw the terminal phase must still wait for the line to land.
+type syncLogBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncLogBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncLogBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// waitFor polls until every want substring is in the log, or fails the test.
+func (b *syncLogBuffer) waitFor(t *testing.T, wants ...string) {
+	t.Helper()
+	deadline := time.Now().Add(kqTestWait)
+	for {
+		log, missing := b.String(), ""
+		for _, w := range wants {
+			if !strings.Contains(log, w) {
+				missing = w
+				break
 			}
 		}
-	})
+		if missing == "" {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("log = %q, want it to contain %q", log, missing)
+		}
+		<-time.After(kqTestPoll)
+	}
 }
