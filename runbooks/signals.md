@@ -50,6 +50,8 @@ in a row have the same attributes.
 | `crux.lanes.operations` | Counter | `lane.operation`, `lane.id`, `outcome` |
 | `crux.lanes.operation.duration` | Histogram | `lane.operation`, `lane.id`, `outcome` |
 | `crux.lanes.pending` | Gauge | `lane.id` |
+| `crux.checkout.outcomes` | Counter | `outcome` |
+| `crux.checkout.duration` | Histogram | `outcome` |
 
 Attribute domains:
 
@@ -149,6 +151,12 @@ Attribute domains:
   omitted for that collection: a missing point means the lane's total is
   unknown (during a NATS outage, look for the disconnect log line), never
   that the queue is empty.
+- Checkout `outcome` is `created`, `bad_request`, `above_ceiling`,
+  `repo_refused`, `git_error`, `sha_mismatch`, `too_large`, `unsupported`,
+  or `error`. A `too_large` checkout (over `max_bytes`) or an
+  `unsupported` one (size could not be measured) was cloned and then
+  deleted; each is also a `Warn` line `checkout: evicted checkout during
+  size-cap enforcement`. No repo URL, owner or commit id is recorded.
 
 ## User-impact signals
 
@@ -176,7 +184,7 @@ ratios, not SLOs or alert thresholds.
 | Inference failures | `crux.proxy.inference.requests` with `status_class=5xx` / all inference requests; inspect `outcome` and 4xx separately. | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
 | Proxy egress failures | `crux.proxy.tunnel.requests` with `outcome` in `upstream_dial_failed`/`tls_handshake_failed`/`upstream_error` / all tunnel requests; group by `kind` and `error_class`. `blocked` and `refused` are policy decisions: read their rate via `crux.proxy.blocked.requests` by `reason` instead. | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
 
-For slow serve, kick, callback, substrate, lane or inference operations, inspect the matching
+For slow serve, kick, callback, substrate, lane, checkout or inference operations, inspect the matching
 `duration` histogram by its attributes and follow the same investigation link.
 Inference retries and timeouts are event counts, not necessarily failed
 requests: several retries can belong to one request, and an idle timeout can
