@@ -20,9 +20,15 @@ import (
 func plainForwardRoundTrip(t *testing.T, p *GitHubProxy, req *http.Request) *http.Response {
 	t.Helper()
 	clientConn, proxyClient := net.Pipe()
+	// Registered first so it runs last: the handler goroutine (and its deferred
+	// tunnel-span finish, which reads globalTunnelMetrics) must be done before
+	// the test returns, or a later test swapping that global races with it.
+	done := make(chan struct{})
+	t.Cleanup(func() { <-done })
 	t.Cleanup(func() { _ = clientConn.Close() })
 
 	go func() {
+		defer close(done)
 		p.forwardPlainDirect(proxyClient, req)
 		_ = proxyClient.Close()
 	}()

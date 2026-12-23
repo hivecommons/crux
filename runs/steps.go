@@ -22,11 +22,12 @@ func (s *Service) session(ctx context.Context, id string, p plan, a *active) {
 		close(a.done)
 	}()
 	finish := func(status, reason string) {
-		_, _ = s.Store.Update(id, func(rec *runstate.Record) error {
+		rec, uerr := s.Store.Update(id, func(rec *runstate.Record) error {
 			rec.Status, rec.Reason = status, reason
 			return nil
 		})
 		s.signalDone(id, api.SignalDoneData{Status: status}, reason)
+		s.finished(rec, uerr, id, status, reason)
 	}
 	workspace := p.workspace
 	if p.worktree != nil {

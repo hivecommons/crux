@@ -620,7 +620,9 @@ func TestStop(t *testing.T) {
 
 func TestNewManagerRuntimeBuildsAManager(t *testing.T) {
 	t.Setenv(envWorkDir, t.TempDir())
-	rt := newManagerRuntime(map[string]config.AgentConfig{"scout": {Backend: "claude", ID: "scout"}}, crux.ProjectContext{})
+	e := &Env{}
+	e.defaults()
+	rt := e.newManagerRuntime(map[string]config.AgentConfig{"scout": {Backend: "claude", ID: "scout"}}, crux.ProjectContext{})
 	if rt == nil {
 		t.Fatal("nil runtime")
 	}
@@ -741,22 +743,8 @@ func (s *seqRuntime) GetBufferSince(_ string, seq uint64) ([]string, uint64, err
 // before its tick), and returns what was printed.
 func streamOutput(t *testing.T, rt crux.Runtime, steps ...func()) []string {
 	t.Helper()
-	h := newHarness(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() {
-		h.env.stream(ctx, rt, "alpha", time.Hour)
-		close(done)
-	}()
-	for _, step := range steps {
-		step()
-		h.ticks <- time.Time{}
-	}
-	// The unbuffered tick proves the previous poll finished.
-	h.ticks <- time.Time{}
-	cancel()
-	<-done
-	return strings.Fields(h.stdout.String())
+	out, _ := streamStderr(t, rt, steps...)
+	return strings.Fields(out)
 }
 
 func TestStreamByOffsetRepeatedLines(t *testing.T) {

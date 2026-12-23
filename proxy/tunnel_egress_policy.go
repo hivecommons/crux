@@ -174,5 +174,5 @@ func (p *GitHubProxy) recordPolicyRefusal(kind, agent, hostport string, defaultP
 func (p *GitHubProxy) logPolicyRefusal(msg, agent string, denied *egressPolicyDenied) {
 	p.logger.Warn(msg, "agent", agent, "host", denied.host, "resolved", denied.resolved,
 		"policy", denied.list, "pattern", denied.rule)
-	p.countViolation(agent)
+	p.countViolation(agent, blockedReasonEgressPolicy)
 }

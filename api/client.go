@@ -237,7 +237,10 @@ func (c *Client) Stop(ctx context.Context, name string) (AgentResponse, error) {
 }
 
 // Events is GET /v1/events: fn is called with each runtime event until ctx
-// ends, the server closes the stream, or fn returns an error.
+// ends, the server closes the stream, or fn returns an error. The stream is
+// bounded, not durable: this client is dropped and Events returns nil once
+// it falls more than 64 events behind, so a consumer that must not miss
+// events re-derives state from Agents when Events returns.
 func (c *Client) Events(ctx context.Context, fn func(Event) error) error {
 	return c.stream(ctx, PathEvents, func(typ string, data []byte) error {
 		var ev Event
@@ -367,7 +370,8 @@ func (a Address) target() string {
 // WaitReady polls GET /v1/health until it answers or ctx ends; it is for a
 // caller that just started `crux serve` and needs to know when to begin. A
 // 401 or a 503 unavailable verdict (the server is up but cannot serve, e.g.
-// "tmux not found on PATH") returns at once. On any other failure it keeps
+// the session program missing from PATH, "tmux not found on PATH" or its
+// crux-tmux form) returns at once. On any other failure it keeps
 // polling, and when ctx ends the error wraps ctx.Err() and names the last
 // health answer.
 func (c *Client) WaitReady(ctx context.Context, interval time.Duration) error {

@@ -745,6 +745,42 @@ func TestFixEntry_RepairsEntryWithoutReadBit(t *testing.T) {
 	}
 }
 
+// TestPinEntry_SkipsEntryUnderUnsearchableParent covers pinEntry's EACCES
+// arm: an entry that cannot be opened at all because its parent directory is
+// closed to the watcher is skipped on every platform, never repaired by
+// path. On platforms without O_PATH this is also the route entries take into
+// pinUnopenableEntry, which declines here because the parent cannot be
+// opened either.
+func TestPinEntry_SkipsEntryUnderUnsearchableParent(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores permission bits")
+	}
+	root := t.TempDir()
+	entry := filepath.Join(root, "entry")
+	if err := os.WriteFile(entry, []byte("x"), 0o600); err != nil {
+		t.Fatalf("write entry: %v", err)
+	}
+	walked := syntheticStat(t, entry, uint32(os.Getuid()), uint32(os.Getgid()))
+	if err := os.Chmod(root, 0o000); err != nil {
+		t.Fatalf("chmod root: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(root, 0o700) })
+	_, _, _, _, ok := pinEntry(entry, fakeFileInfo{name: "entry", mode: 0o600, sys: walked})
+	if ok {
+		t.Fatal("pinEntry pinned an entry under an unsearchable parent")
+	}
+	if err := os.Chmod(root, 0o700); err != nil {
+		t.Fatalf("restore root: %v", err)
+	}
+	info, err := os.Stat(entry)
+	if err != nil {
+		t.Fatalf("stat entry: %v", err)
+	}
+	if got := info.Mode().Perm(); got != 0o600 {
+		t.Fatalf("entry mode = %v, want 0600 untouched", got)
+	}
+}
+
 func TestCoverageGuardsForRestartAndBobRelaunch(t *testing.T) {
 	m := &Manager{
 		logger: slog.New(slog.NewTextHandler(io.Discard, nil)),

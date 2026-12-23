@@ -51,7 +51,8 @@ const (
 	// maxRequestBody bounds a JSON request body; a definition is a few KB.
 	maxRequestBody = 1 << 20
 	// subscriberBuffer is how many events a slow subscriber can lag before
-	// it is dropped rather than block the publisher.
+	// it is dropped rather than block the publisher. The drop is logged and
+	// counted (crux.serve.events.subscribers.dropped) so it is not silent.
 	subscriberBuffer = 64
 	// shutdownGrace is how long Serve waits for in-flight requests.
 	shutdownGrace = 5 * time.Second
@@ -77,7 +78,8 @@ type Server struct {
 	// Runtime is what every route acts on.
 	Runtime crux.Runtime
 	// Token, when non-empty, is required as a bearer token on every request.
-	Token string
+	Token   string
+	Version string // build reported on Health.Build (#279); empty names none
 	// Logger receives request errors; nil discards.
 	Logger *slog.Logger
 	// PollInterval is the follow/state-watch cadence; zero means
@@ -187,7 +189,7 @@ func (s *Server) Handler() http.Handler {
 	s.registerSteps(mux)
 	s.registerGates(mux)
 	s.registerSignals(mux)
-	return s.laneHandler(s.authenticate(instrument(mux)))
+	return s.laneHandler(s.authenticate(instrument(mux, s.Logger)))
 }
 
 // agentNamePattern is the CLI's definition-name gate (cmd/crux
@@ -387,19 +389,36 @@ func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	background := append([]string(nil), s.background...)
 	s.mu.Unlock()
 	now := s.now()
-	h := api.Health{Version: api.Version, Agents: len(s.Runtime.AllStatuses()), Background: background, StartedAt: s.started, UptimeSeconds: now.Sub(s.started).Seconds()}
+	h := api.Health{Version: api.Version, Build: s.Version, Agents: len(s.Runtime.AllStatuses()), Background: background, StartedAt: s.started, UptimeSeconds: now.Sub(s.started).Seconds()}
+	h.BackgroundLoops = s.backgroundLoops(now)
 	if s.HiveCallback != nil {
 		hc := s.HiveCallback()
 		h.HiveCallback = &hc
 	}
 	status := http.StatusOK
 	if path, err := tmux.LookPath(); err != nil {
-		// The body doubles as an api.Error so api.Client reports the cause.
+		// The body doubles as an api.Error so api.Client reports the cause:
+		// the session program is missing, or CRUX_SESSION_BACKEND names
+		// none; LookPath's text says which.
 		status = http.StatusServiceUnavailable
-		h.Error = fmt.Sprintf("tmux not found on PATH: %v", err)
+		h.Error = err.Error()
 		h.Code = api.CodeUnavailable
 	} else {
 		h.Tmux = path
+	}
+	if s.Lanes != nil {
+		connected := s.Lanes.Connected()
+		h.Lanes = &api.LaneHealth{Connected: connected}
+		if !connected {
+			// Same contract as the tmux check: every lane route is a 503
+			// "lane broker unavailable" while the broker is disconnected,
+			// so health must not answer 200 for half the API surface.
+			status = http.StatusServiceUnavailable
+			if h.Code == "" {
+				h.Error = "lane broker unavailable"
+				h.Code = api.CodeUnavailable
+			}
+		}
 	}
 	s.writeJSON(w, status, h)
 }
@@ -550,129 +569,6 @@ func (s *Server) handleStop(w http.ResponseWriter, r *http.Request) {
 	s.writeJSON(w, http.StatusOK, s.agentResponse(name))
 }
 
-// handleEvents streams runtime events until the client goes away.
-func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
-	flusher, ok := w.(http.Flusher)
-	if !ok {
-		s.writeError(w, http.StatusInternalServerError, api.CodeRuntime, "streaming is not supported on this connection")
-		return
-	}
-	ch := s.subscribe()
-	defer s.unsubscribe(ch)
-	s.startStream(w)
-	flusher.Flush()
-	keepalive := time.NewTicker(s.PollInterval * 15)
-	defer keepalive.Stop()
-	for {
-		select {
-		case <-r.Context().Done():
-			return
-		case ev, ok := <-ch:
-			if !ok {
-				return
-			}
-			if api.WriteEvent(w, ev.Type, ev) != nil {
-				return
-			}
-			flusher.Flush()
-		case <-keepalive.C:
-			if _, err := fmt.Fprint(w, ": keep-alive\n\n"); err != nil {
-				return
-			}
-			flusher.Flush()
-		}
-	}
-}
-
-// ---- events ----
-
-func (s *Server) subscribe() chan api.Event {
-	ch := make(chan api.Event, subscriberBuffer)
-	s.mu.Lock()
-	s.subscribers[ch] = struct{}{}
-	s.mu.Unlock()
-	return ch
-}
-
-func (s *Server) unsubscribe(ch chan api.Event) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if _, ok := s.subscribers[ch]; ok {
-		delete(s.subscribers, ch)
-		close(ch)
-	}
-}
-
-// publish stamps ev and fans it out. A subscriber whose buffer is full is
-// dropped (its channel closed, which ends its stream) rather than allowed to
-// stall the runtime's callbacks.
-func (s *Server) publish(ev api.Event) {
-	if ev.Time.IsZero() {
-		ev.Time = s.now()
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for ch := range s.subscribers {
-		select {
-		case ch <- ev:
-		default:
-			delete(s.subscribers, ch)
-			close(ch)
-		}
-	}
-}
-
-// watchStates polls AllStatuses and publishes an EventState for every agent
-// whose state differs from the last poll, which is how crashes, restarts
-// and pauses the API did not cause reach subscribers.
-func (s *Server) watchStates(ctx context.Context) {
-	ticker := time.NewTicker(s.PollInterval)
-	defer ticker.Stop()
-	s.diffStates(false)
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			s.diffStates(true)
-		}
-	}
-}
-
-// diffStates records the current states and, when publishChanges is set,
-// publishes the transitions since the previous call. The first call seeds
-// the table silently so a fresh subscriber is not told about history.
-func (s *Server) diffStates(publishChanges bool) {
-	statuses := s.Runtime.AllStatuses()
-	var changes []api.Event
-	s.mu.Lock()
-	seen := make(map[string]bool, len(statuses))
-	for name, p := range statuses {
-		if p == nil {
-			continue
-		}
-		seen[name] = true
-		state := string(p.State)
-		if p.Paused {
-			state = string(crux.StatePaused)
-		}
-		if prev, ok := s.lastStates[name]; publishChanges && (!ok || prev != state) {
-			changes = append(changes, api.Event{Type: api.EventState, Agent: name, State: state, Detail: p.LastRestartReason})
-		}
-		s.lastStates[name] = state
-	}
-	for name := range s.lastStates {
-		if !seen[name] {
-			delete(s.lastStates, name)
-		}
-	}
-	s.mu.Unlock()
-	sort.Slice(changes, func(i, j int) bool { return changes[i].Agent < changes[j].Agent })
-	for _, ev := range changes {
-		s.publish(ev)
-	}
-}
-
 // ---- helpers ----
 
 func (s *Server) agentResponse(name string) api.AgentResponse {
@@ -755,6 +651,14 @@ func (s *Server) writeJSON(w http.ResponseWriter, status int, v any) {
 }
 
 func (s *Server) writeError(w http.ResponseWriter, status int, code, msg string) {
+	if status >= http.StatusInternalServerError {
+		// Leave the cause with the request's recorder so instrument's 5xx
+		// log line carries what the client was told; on a writer instrument
+		// did not wrap (tests, the lane surface's own mux) this is a no-op.
+		if rec, ok := w.(serverErrorRecorder); ok {
+			rec.recordServerError(msg)
+		}
+	}
 	s.writeJSON(w, status, api.Error{Error: msg, Code: code})
 }
 

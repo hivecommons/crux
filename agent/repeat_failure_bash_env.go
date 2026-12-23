@@ -172,6 +172,14 @@ func renderRepeatFailureBashEnv(agentName, backend, route, recordPath, chain str
 	// escaping (escaping at most doubles it), so no escape is ever split.
 	// The write follows the record-file protocol: a shared flock while
 	// writing, and only to the file still at the record path.
+	//
+	// Every construct must parse on bash 3.2 (issue #337): macOS's /bin/bash
+	// is Apple's last GPLv2 3.2.57, and because the whole hook runs under
+	// `2>/dev/null || :`, a construct it cannot parse kills the script
+	// mid-way and the route silently records nothing. So the timestamp comes
+	// from date (printf's %(fmt)T format needs bash 4.2) and the record
+	// write uses the fixed fd 9 ({var} fd allocation needs bash 4.1); the
+	// fd is safe to clobber because the body is a subshell.
 	body := strings.Join([]string{
 		`( r=$?`,
 		`set +euxEo pipefail`,
@@ -196,15 +204,15 @@ func renderRepeatFailureBashEnv(agentName, backend, route, recordPath, chain str
 		`done`,
 		`x=false`,
 		`(( r )) && x=true`,
-		`printf -v d '%(%Y-%m-%dT%H:%M:%S%z)T' -1`,
+		`d=$(date +%Y-%m-%dT%H:%M:%S%z)`,
 		`d=${d:0:22}:${d:22}`,
 		`l="$h$d\",\"raw_command\":\"$e\",\"exit_code\":$r,\"failed\":$x"` + shellQuote(tail) + `"$t}"`,
 		`[[ -L $f ]] && exit`,
 		`for i in 1 2 3; do`,
-		`exec {w}>>"$f" || exit`,
-		`command -v flock >/dev/null && flock -s "$w"`,
-		`if [[ /dev/fd/$w -ef $f ]]; then printf '%s\n' "$l" >&"$w"; exit; fi`,
-		`exec {w}>&-`,
+		`exec 9>>"$f" || exit`,
+		`command -v flock >/dev/null && flock -s 9`,
+		`if [[ /dev/fd/9 -ef $f ]]; then printf '%s\n' "$l" >&9; exit; fi`,
+		`exec 9>&-`,
 		`done`,
 		`) 2>/dev/null || :`,
 	}, "\n")

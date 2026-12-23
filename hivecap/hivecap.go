@@ -444,9 +444,10 @@ type Policy struct {
 	src     callback.PolicySource
 	timeout time.Duration
 
-	mu  sync.RWMutex
-	cur callback.Policy
-	ok  bool
+	mu          sync.RWMutex
+	cur         callback.Policy
+	ok          bool
+	refreshedAt time.Time
 }
 
 // NewPolicy builds the cache over caps; a caps that is not a
@@ -475,7 +476,7 @@ func (p *Policy) Refresh(ctx context.Context) (callback.Policy, error) {
 		return callback.Policy{}, err
 	}
 	p.mu.Lock()
-	p.cur, p.ok = pol, true
+	p.cur, p.ok, p.refreshedAt = pol, true, time.Now()
 	p.mu.Unlock()
 	return pol, nil
 }
@@ -489,6 +490,21 @@ func (p *Policy) Snapshot() (callback.Policy, bool) {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	return p.cur, p.ok
+}
+
+// refreshedAgo is how long ago the current snapshot was fetched; ok is false
+// before the first successful Refresh. WatchPolicy reports it as the age of
+// the snapshot a failing refresh leaves the runtime enforcing.
+func (p *Policy) refreshedAgo() (time.Duration, bool) {
+	if p == nil {
+		return 0, false
+	}
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	if !p.ok || p.refreshedAt.IsZero() {
+		return 0, false
+	}
+	return time.Since(p.refreshedAt), true
 }
 
 // BuildInfo is the SetBuildInfo source: hive's version and commit, or
@@ -562,10 +578,27 @@ func (p *Policy) RepoAutoMergeEnabled(repo string) bool {
 // hive config reload reaches the runtime within it.
 const DefaultPolicyInterval = 15 * time.Second
 
+// WatchPolicyConditionKey is the condition key WatchPolicy reports under. The
+// class is the same ConditionClassUnavailable Watch uses, but the key differs:
+// the callback client counts a refusal hive itself made (401, 403, 429 — and
+// a dropped policy capability answers 404) as reachable, so the endpoint
+// watch stays clear while policy refreshes fail forever and the runtime keeps
+// enforcing a snapshot hive may have moved on from.
+const WatchPolicyConditionKey = "policy"
+
 // WatchPolicy refreshes p every interval until ctx ends and calls apply with
 // each snapshot that differs from the last one applied (the first
-// successful one included). A failed refresh keeps the previous snapshot.
-func WatchPolicy(ctx context.Context, p *Policy, interval time.Duration, apply func(callback.Policy)) {
+// successful one included). A failed refresh keeps the previous snapshot —
+// no longer silently: while the failures last, reporter observes
+// ConditionClassUnavailable under WatchPolicyConditionKey and clears it on
+// recovery, with the last error and the age of the snapshot as diagnostics,
+// and every attempt except one cut short by shutdown is counted by the
+// crux.hivecap.policy.refresh counter.
+// The one silent outcome is a hive answering not_configured before any
+// snapshot was fetched: that is the nil seam a capability hive does not have
+// stands in for, not an outage. A nil reporter drops the condition; the
+// counter records either way.
+func WatchPolicy(ctx context.Context, p *Policy, interval time.Duration, apply func(callback.Policy), reporter crux.ConditionReporter) {
 	if p == nil || p.src == nil || apply == nil {
 		return
 	}
@@ -575,8 +608,31 @@ func WatchPolicy(ctx context.Context, p *Policy, interval time.Duration, apply f
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	var last []byte
+	failures := 0
 	for {
-		if pol, err := p.Refresh(ctx); err == nil {
+		pol, err := p.Refresh(ctx)
+		if err != nil && ctx.Err() != nil {
+			// The watch itself is ending; a refresh that failed only because
+			// its context was cancelled is not a policy failure, and
+			// reporting it would flag every clean shutdown.
+			return
+		}
+		_, had := p.Snapshot()
+		recordPolicyRefresh(err, had)
+		if policyRefreshOutcome(err, had) == refreshError {
+			failures++
+			if failures == 1 && reporter != nil {
+				reporter.Observe(callback.ConditionClassUnavailable, WatchPolicyConditionKey, policyFailingMessage(had), stalePolicyDiagnostics(p, err, failures))
+			}
+		} else {
+			// Recovery — or the nil seam of a hive with no policy capability,
+			// which ends the failure streak without an outage existing.
+			if failures > 0 && reporter != nil {
+				reporter.Clear(callback.ConditionClassUnavailable, WatchPolicyConditionKey)
+			}
+			failures = 0
+		}
+		if err == nil {
 			if b, err := json.Marshal(pol); err == nil && (last == nil || !bytes.Equal(b, last)) {
 				last = b
 				apply(pol)
@@ -588,4 +644,27 @@ func WatchPolicy(ctx context.Context, p *Policy, interval time.Duration, apply f
 		case <-ticker.C:
 		}
 	}
+}
+
+// policyFailingMessage is WatchPolicy's Observe message: the impact differs
+// by whether a snapshot exists to keep enforcing.
+func policyFailingMessage(hadSnapshot bool) string {
+	if hadSnapshot {
+		return "hive policy refresh failing, enforcing the last-good snapshot"
+	}
+	return "hive policy refresh failing, no snapshot yet"
+}
+
+// stalePolicyDiagnostics mirrors unavailableDiagnostics for the policy watch:
+// the last refresh error, how many refreshes have failed in a row, and how
+// old the snapshot the runtime keeps enforcing is — "none" when there was
+// never one, so the runtime is on its own configuration.
+func stalePolicyDiagnostics(p *Policy, err error, failures int) string {
+	parts := []string{"error=" + err.Error(), fmt.Sprintf("failed_refreshes=%d", failures)}
+	if age, ok := p.refreshedAgo(); ok {
+		parts = append(parts, "snapshot_age="+age.Truncate(time.Second).String())
+	} else {
+		parts = append(parts, "snapshot=none")
+	}
+	return strings.Join(parts, " ")
 }

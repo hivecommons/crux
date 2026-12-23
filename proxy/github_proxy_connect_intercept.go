@@ -10,12 +10,15 @@ import (
 // already been sent) and relays it to hostport. clientStream is what the TLS
 // server reads: conn itself, or conn behind a ClientHello already read off it.
 // guardName is the caller's guardIdentity, which the person's-PR push guard
-// decides on; every other gate uses agentName.
-func (p *GitHubProxy) interceptConnect(conn, clientStream net.Conn, hostport, host, agentName, guardName string) {
+// decides on; every other gate uses agentName. res receives how the leg ended
+// for the caller's span (#242); a successful hand-off to the request loop
+// leaves it at its default.
+func (p *GitHubProxy) interceptConnect(conn, clientStream net.Conn, hostport, host, agentName, guardName string, res *tunnelResult) {
 	// Generate a cert for the target host signed by our CA.
 	tlsCert, err := p.forgeCert(host)
 	if err != nil {
 		p.logger.Error("proxy forge cert failed", "host", host, "error", err)
+		res.set(tunnelOutcomeForgeFailed)
 		return
 	}
 
@@ -31,9 +34,11 @@ func (p *GitHubProxy) interceptConnect(conn, clientStream net.Conn, hostport, ho
 	if handshakeErr != nil {
 		if isClientHangup(handshakeErr) {
 			p.logger.Debug("proxy client hung up before TLS handshake", "error", handshakeErr)
+			res.set(tunnelOutcomeClientError)
 		} else {
 			p.logger.Warn("proxy client TLS handshake failed", "agent", agentName, "host", host,
 				"tls_failure", classifyClientTLSError(handshakeErr), "error", handshakeErr)
+			res.setClass(tunnelOutcomeTLSHandshakeFailed, classifyClientTLSError(handshakeErr))
 		}
 		return
 	}
@@ -53,6 +58,7 @@ func (p *GitHubProxy) interceptConnect(conn, clientStream net.Conn, hostport, ho
 	upstreamConn, err := dialTLS(hostport, host, upstreamDialTimeout)
 	if err != nil {
 		p.logger.Error("proxy upstream dial failed", "host", hostport, "error_class", classifyDialError(err), "error", err)
+		res.setClass(tunnelOutcomeUpstreamDialFailed, classifyDialError(err))
 		return
 	}
 	defer func() { _ = upstreamConn.Close() }()

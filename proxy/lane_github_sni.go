@@ -211,14 +211,18 @@ func readClientHelloSNI(conn net.Conn, timeout time.Duration) (sni string, consu
 // tunnelByInnerSNI handles a CONNECT that innerSNIPeekApplies to: it opens
 // the tunnel as tunnelDirect does, reads the ClientHello before relaying any
 // of it, and then tunnels, intercepts or refuses as innerSNIRoute decides.
-func (p *GitHubProxy) tunnelByInnerSNI(conn net.Conn, r *http.Request, agentName string) {
+// res receives how the leg ended for the caller's span (#242); the intercept
+// verdict leaves it at its default, since interceptConnect then owns the
+// connection.
+func (p *GitHubProxy) tunnelByInnerSNI(conn net.Conn, r *http.Request, agentName string, res *tunnelResult) {
 	start := time.Now()
-	upstream, ok := p.openTunnelUpstream(conn, r)
+	upstream, ok := p.openTunnelUpstream(conn, r, res)
 	if !ok {
 		return
 	}
 	defer func() { _ = upstream.Close() }()
 	if _, err := conn.Write([]byte("HTTP/1.1 200 Connection established\r\n\r\n")); err != nil {
+		res.set(tunnelOutcomeClientError)
 		return
 	}
 
@@ -234,6 +238,7 @@ func (p *GitHubProxy) tunnelByInnerSNI(conn net.Conn, r *http.Request, agentName
 	switch verdict {
 	case innerSNITunnel:
 		if _, err := upstream.Write(consumed); err != nil {
+			res.set(tunnelOutcomeUpstreamError)
 			return
 		}
 		relayTunnel(counted, upstream)
@@ -244,7 +249,7 @@ func (p *GitHubProxy) tunnelByInnerSNI(conn net.Conn, r *http.Request, agentName
 		host := canonicalHost(sni)
 		// Only a guarded caller reaches here (innerSNIPeekApplies), and a
 		// guarded caller's guard identity is its own name.
-		p.interceptConnect(counted, &prefixConn{Conn: counted, prefix: consumed}, net.JoinHostPort(host, tlsPort), host, agentName, agentName)
+		p.interceptConnect(counted, &prefixConn{Conn: counted, prefix: consumed}, net.JoinHostPort(host, tlsPort), host, agentName, agentName, res)
 	default:
 		// The CONNECT 200 is already sent, so the refusal is the closed
 		// connection; the log says why.
@@ -253,9 +258,11 @@ func (p *GitHubProxy) tunnelByInnerSNI(conn net.Conn, r *http.Request, agentName
 			// or went quiet (a speculative connection) sent no bytes to
 			// judge, so it is no violation and not a warning.
 			p.logger.Info("proxy: CONNECT tunnel closed before any ClientHello arrived", "agent", agentName, "target", r.Host)
+			res.set(tunnelOutcomeClientError)
 		} else {
 			p.logger.Warn("proxy: CONNECT tunnel refused after reading its ClientHello", "agent", agentName, "target", r.Host, "sni", sni, "reason", reason)
-			p.countViolation(agentName)
+			p.countViolation(agentName, blockedReasonSNIRefusal)
+			res.set(tunnelOutcomeRefused)
 		}
 		p.recordConnectEgress(agentName, r.Host, upstream.RemoteAddr().String(),
 			counted.up.Load(), counted.down.Load(), start, TunnelEgressOutcomeRefused)

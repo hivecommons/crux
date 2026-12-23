@@ -21,6 +21,8 @@ import (
 	"github.com/hivecommons/crux"
 	"github.com/hivecommons/crux/api"
 	"github.com/hivecommons/crux/config"
+
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 )
 
 // fakeRuntime answers the Runtime methods the server uses from canned state
@@ -759,7 +761,7 @@ func TestFollowLogsStreamsNewLines(t *testing.T) {
 	s := startServer(t, "", false)
 	s.rt.add("fixer", "f1", crux.StateRunning)
 	// Successive buffer windows: the initial tail, then overlap, then an
-	// unchanged window (no record), then a reset.
+	// unchanged window (no record), then a reset (marked as a gap).
 	s.rt.buffer["fixer"] = [][]string{{"a", "b"}, {"b", "c"}, {"b", "c"}, {"z"}}
 
 	req, _ := http.NewRequest(http.MethodGet, "http://crux"+api.LogsPath("fixer")+"?follow=true", nil)
@@ -774,7 +776,7 @@ func TestFollowLogsStreamsNewLines(t *testing.T) {
 	want := []string{
 		api.EventLog + `|{"agent":"fixer","lines":["a","b"]}`,
 		api.EventLog + `|{"agent":"fixer","lines":["c"]}`,
-		api.EventLog + `|{"agent":"fixer","lines":["z"]}`,
+		api.EventLog + `|{"agent":"fixer","lines":["z"],"gap":{"cause":"window_overlap_lost"}}`,
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("follow records:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -1157,6 +1159,60 @@ func TestSlowSubscriberIsDropped(t *testing.T) {
 	defer srv.mu.Unlock()
 	if len(srv.subscribers) != 0 {
 		t.Fatal("dropped subscriber should be removed")
+	}
+}
+
+// The drop is the stream's only failure mode and happens mid-2xx, so the
+// request metrics record a success: the Warn line and the dropped-subscriber
+// counter are the only trace an operator gets, and each drop is counted.
+func TestSlowSubscriberDropIsLoggedAndCounted(t *testing.T) {
+	reader := useTestMetrics(t)
+	var logs bytes.Buffer
+	srv := New(newFakeRuntime())
+	srv.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+	srv.subscribe()
+	srv.subscribe()
+	for i := 0; i < subscriberBuffer+1; i++ {
+		srv.publish(api.Event{Type: api.EventKicked, Agent: "a"})
+	}
+
+	msg := logs.String()
+	for _, want := range []string{
+		`msg="crux serve: dropping slow events subscriber"`,
+		"buffer=" + fmt.Sprint(subscriberBuffer),
+		"remaining=1",
+		"remaining=0",
+	} {
+		if !strings.Contains(msg, want) {
+			t.Fatalf("drop log = %q, want it to contain %q", msg, want)
+		}
+	}
+	if strings.Contains(msg, "127.0.0.1") || strings.Contains(msg, "unix") {
+		t.Fatalf("drop log = %q leaks a client identity or address", msg)
+	}
+
+	var rm metricdata.ResourceMetrics
+	if err := reader.Collect(context.Background(), &rm); err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	var drops int64
+	points := 0
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			if m.Name != droppedSubscriberMetric {
+				t.Errorf("unexpected metric %q", m.Name)
+			}
+			for _, dp := range m.Data.(metricdata.Sum[int64]).DataPoints {
+				drops = dp.Value
+				points++
+				if dp.Attributes.Len() != 0 {
+					t.Errorf("attributes = %v, want none: a subscriber has no bounded identity", dp.Attributes)
+				}
+			}
+		}
+	}
+	if points != 1 || drops != 2 {
+		t.Fatalf("dropped-subscriber points = %d value = %d, want one point counting 2 drops", points, drops)
 	}
 }
 

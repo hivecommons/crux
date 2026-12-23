@@ -268,12 +268,19 @@ func sameLabels(a, b []string) bool {
 const internalCallerName = "hive-internal"
 
 func (p *GitHubProxy) recordViolation(agentName, method, path string) {
+	p.recordViolationReason(agentName, method, path, blockedReasonUnspecified)
+}
+
+// recordViolationReason is recordViolation with the denial reason a caller
+// that already knows its bounded code (for example the MITM loop's blockCode)
+// can export on the blocked-request counter (#242).
+func (p *GitHubProxy) recordViolationReason(agentName, method, path, reason string) {
 	if p.firstBlock(agentName, method, path) {
 		p.logger.Warn("proxy request blocked", "agent", agentName, "method", method, "path", path)
 	} else {
 		p.logger.Debug("proxy request blocked (repeat)", "agent", agentName, "method", method, "path", path)
 	}
-	p.countViolation(agentName)
+	p.countViolation(agentName, reason)
 }
 
 // firstBlock reports whether this (agent, method, path) refusal has not been
@@ -297,11 +304,14 @@ func (p *GitHubProxy) firstBlock(agentName, method, path string) bool {
 // countViolation increments the per-agent refusal counter without logging, for
 // callers that have already logged the refusal with their own detail (see
 // refusePlainForward). The map is bounded by maxViolationLog so an
-// unidentified or churning caller set cannot grow it without limit.
-func (p *GitHubProxy) countViolation(agentName string) {
+// unidentified or churning caller set cannot grow it without limit. The
+// refusal is also exported on the blocked-request counter (#242); reason is a
+// fixed denial-reason enum, never an agent name, host or path.
+func (p *GitHubProxy) countViolation(agentName, reason string) {
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	if _, exists := p.violations[agentName]; exists || len(p.violations) < maxViolationLog {
 		p.violations[agentName]++
 	}
+	p.mu.Unlock()
+	recordBlockedRequest(reason)
 }

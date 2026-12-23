@@ -7,8 +7,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/hivecommons/crux"
+	"github.com/hivecommons/crux/agent/tmux"
 	"github.com/hivecommons/crux/api"
+	"github.com/hivecommons/crux/cruxtest"
 )
 
 // fakeTmuxDir returns a directory holding an executable named tmux, for a
@@ -35,6 +39,43 @@ func TestHealthTmuxMissingIs503(t *testing.T) {
 	}
 }
 
+// The server states its build on /v1/health (#279): the wire API is
+// same-version only, and Health.Build is what clients compare against.
+func TestHealthReportsServerBuild(t *testing.T) {
+	t.Setenv("PATH", t.TempDir()) // tmux missing; the 503 body still carries the build
+	f := newFamServer(t)
+	f.srv.Version = "v1.2.3"
+	var h api.Health
+	f.expect(http.MethodGet, api.PathHealth, nil, http.StatusServiceUnavailable, &h)
+	if h.Build != "v1.2.3" {
+		t.Fatalf("health build: %+v", h)
+	}
+	// A server that was told no version reports none. Decode into a fresh
+	// value: build is omitempty, so an absent field leaves a reused struct's
+	// stale value in place.
+	f.srv.Version = ""
+	var reset api.Health
+	f.expect(http.MethodGet, api.PathHealth, nil, http.StatusServiceUnavailable, &reset)
+	if reset.Build != "" {
+		t.Fatalf("health build after reset: %+v", reset)
+	}
+}
+
+// An unknown CRUX_SESSION_BACKEND is its own cause: the error names the
+// variable, not a program missing from PATH.
+func TestHealthUnknownBackendIs503(t *testing.T) {
+	t.Setenv("PATH", fakeTmuxDir(t))
+	t.Setenv(tmux.BackendEnv, "screen")
+	var h api.Health
+	newFamServer(t).expect(http.MethodGet, api.PathHealth, nil, http.StatusServiceUnavailable, &h)
+	if h.Tmux != "" || h.Code != api.CodeUnavailable || !strings.Contains(h.Error, "unknown "+tmux.BackendEnv) {
+		t.Fatalf("health: %+v", h)
+	}
+	if strings.Contains(h.Error, "not found on PATH") {
+		t.Fatalf("a backend-value error misread as a missing binary: %s", h.Error)
+	}
+}
+
 func TestHealthTmuxPresentIs200(t *testing.T) {
 	if _, err := exec.LookPath("tmux"); err != nil {
 		t.Skip("tmux not installed")
@@ -43,5 +84,67 @@ func TestHealthTmuxPresentIs200(t *testing.T) {
 	newFamServer(t).expect(http.MethodGet, api.PathHealth, nil, http.StatusOK, &h)
 	if h.Tmux == "" {
 		t.Fatalf("health: %+v", h)
+	}
+}
+
+// beatingRuntime is a Recorder wrapped with a fixed loop-liveness report, so
+// health tests can drive handleHealth's staleness math directly.
+type beatingRuntime struct {
+	*cruxtest.Recorder
+	statuses []crux.BackgroundLoopStatus
+}
+
+func (b *beatingRuntime) BackgroundLoopStatuses() []crux.BackgroundLoopStatus {
+	return append([]crux.BackgroundLoopStatus(nil), b.statuses...)
+}
+
+// TestHealthReportsBackgroundLoopLiveness covers the health route's loop
+// freshness report: a loop whose last tick is recent reads fresh, one whose
+// last tick is several intervals old reads stale, and a runtime that does
+// not implement crux.BackgroundLoopReporter gets no report at all (#260).
+func TestHealthReportsBackgroundLoopLiveness(t *testing.T) {
+	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	rt := &beatingRuntime{Recorder: cruxtest.NewRecorder(), statuses: []crux.BackgroundLoopStatus{
+		{Name: "StartTranscriptActivityRefresh", LastTick: now.Add(-2 * time.Second), Interval: 10 * time.Second},
+		{Name: "StartCredentialWatchdog", LastTick: now.Add(-10 * time.Minute), Interval: 10 * time.Second},
+		{Name: "StartAgentTokenRefresh", LastTick: now.Add(-time.Hour), Interval: 0},
+	}}
+	srv := New(rt)
+	srv.now = func() time.Time { return now }
+	t.Setenv("PATH", fakeTmuxDir(t))
+	var h api.Health
+	newFamServerFor(t, srv).expect(http.MethodGet, api.PathHealth, nil, http.StatusOK, &h)
+
+	if len(h.BackgroundLoops) != 3 {
+		t.Fatalf("background loops: %+v", h.BackgroundLoops)
+	}
+	// Sorted by name: AgentTokenRefresh, CredentialWatchdog, TranscriptActivityRefresh.
+	fresh := h.BackgroundLoops[2]
+	if fresh.Name != "StartTranscriptActivityRefresh" || fresh.Stale {
+		t.Fatalf("fresh loop: %+v", fresh)
+	}
+	if fresh.AgeSeconds != 2 || fresh.IntervalSeconds != 10 || !fresh.LastTick.Equal(now.Add(-2*time.Second)) {
+		t.Fatalf("fresh loop fields: %+v", fresh)
+	}
+	wedged := h.BackgroundLoops[1]
+	if wedged.Name != "StartCredentialWatchdog" || !wedged.Stale || wedged.AgeSeconds != 600 {
+		t.Fatalf("wedged loop: %+v", wedged)
+	}
+	// Unknown interval: timestamps reported, staleness not judged.
+	unknown := h.BackgroundLoops[0]
+	if unknown.Name != "StartAgentTokenRefresh" || unknown.Stale || unknown.IntervalSeconds != 0 {
+		t.Fatalf("unknown-interval loop: %+v", unknown)
+	}
+}
+
+// TestHealthOmitsBackgroundLoopsWithoutReporter pins the absent case: a
+// runtime that reports no heartbeats keeps the boot-time Background list as
+// the only loop information on health.
+func TestHealthOmitsBackgroundLoopsWithoutReporter(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	var h api.Health
+	newFamServer(t).expect(http.MethodGet, api.PathHealth, nil, http.StatusServiceUnavailable, &h)
+	if h.BackgroundLoops != nil {
+		t.Fatalf("background loops reported without a reporter: %+v", h.BackgroundLoops)
 	}
 }
