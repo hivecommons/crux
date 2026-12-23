@@ -2,6 +2,7 @@ package serve
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"sync"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -93,6 +95,25 @@ var globalRequestMetrics = sync.OnceValue(func() requestMetrics {
 type statusRecorder struct {
 	http.ResponseWriter
 	status int
+	// errMsg is the handler's message for a 5xx answer, left by writeError
+	// so instrument's log line can carry the cause the client saw. Empty
+	// for every other answer.
+	errMsg string
+}
+
+// serverErrorRecorder is a ResponseWriter that keeps the handler's message
+// for a 5xx answer; statusRecorder (and flushRecorder over it) implements it.
+type serverErrorRecorder interface {
+	recordServerError(msg string)
+}
+
+// recordServerError remembers the message of the first 5xx answer, matching
+// the first-status-wins rule of WriteHeader: what the client saw is what
+// gets logged.
+func (w *statusRecorder) recordServerError(msg string) {
+	if w.errMsg == "" {
+		w.errMsg = msg
+	}
 }
 
 func (w *statusRecorder) WriteHeader(status int) {
@@ -147,12 +168,25 @@ func boundedMethod(method string) string {
 	}
 }
 
-// instrument records one request's span, duration and count around next. It
-// wraps the mux itself so the matched pattern is known once next returns.
-func instrument(next http.Handler) http.Handler {
+// instrument records one request's span, duration and count around next, and
+// leaves one server-side log record for every 5xx answer. The span and the
+// counters sit on the global providers, which are no-ops until a host
+// registers an SDK provider — the stock deployment — so without the log line
+// a failed request leaves nothing behind: the cause exists only in the
+// response body and is gone when the client disconnects. It wraps the mux
+// itself so the matched pattern is known once next returns. A nil logger
+// discards.
+func instrument(next http.Handler, logger *slog.Logger) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
-		ctx, span := otel.Tracer(instrumentationName).Start(r.Context(), "serve", trace.WithSpanKind(trace.SpanKindServer))
+		// Correlate with the caller's trace (hivecommons/crux#239): extract
+		// the W3C trace context (traceparent, baggage) from the inbound
+		// headers before starting the server span, so a tracing-enabled
+		// caller's request and crux's span land in one trace. A no-op when
+		// no caller sends traceparent or no propagator is registered: the
+		// span stays a root span exactly as before.
+		rctx := otel.GetTextMapPropagator().Extract(r.Context(), propagation.HeaderCarrier(r.Header))
+		ctx, span := otel.Tracer(instrumentationName).Start(rctx, "serve", trace.WithSpanKind(trace.SpanKindServer))
 		rec := &statusRecorder{ResponseWriter: w}
 		var out http.ResponseWriter = rec
 		if f, ok := w.(http.Flusher); ok {
@@ -190,6 +224,21 @@ func instrument(next http.Handler) http.Handler {
 			span.SetAttributes(attrs...)
 			span.End()
 			globalRequestMetrics().record(ctx, time.Since(start), attrs)
+			// The 5xx log record is bounded like the metric attributes: the
+			// route pattern (never the concrete path) and the status, plus
+			// the message the handler already sent the client. 4xx is the
+			// client's fault and stays out, as it does for the span.
+			if status >= http.StatusInternalServerError && logger != nil {
+				cause := rec.errMsg
+				if !returned {
+					cause = "handler panic"
+				}
+				logAttrs := []any{"route", route, "status", status}
+				if cause != "" {
+					logAttrs = append(logAttrs, "err", cause)
+				}
+				logger.Error("crux serve: request failed", logAttrs...)
+			}
 		}()
 		next.ServeHTTP(out, req)
 		returned = true

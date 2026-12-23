@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Live check of crux/forgejwt against Forgejo 17 in podman or docker.
 #
-# Publishes a key list made by `hive forge key-list` from nginx over https
-# with a private CA, starts Forgejo trusting only that host, creates a
-# read-only, a write, a claim-free and a REST (sub=hive:rest) authorized
-# integration, and runs the forgejo_jwt_live test.
-# Run from anywhere: bash src/crux/forgejwt/testdata/forgejo-live.sh
+# Publishes a key list rendered by go run ./forgejwt/testdata/keylist from
+# nginx over https with a private CA, starts Forgejo trusting only that
+# host, creates a read-only, a write, a claim-free and a REST
+# (sub=hive:rest) authorized integration, and runs the forgejo_jwt_live
+# test.
+# Run from anywhere: bash forgejwt/testdata/forgejo-live.sh
 #
 #   RUNTIME=podman|docker  container runtime (default podman)
 #   HOST_GO=1|0            run go on the host against the published Forgejo
@@ -17,7 +18,7 @@
 set -euo pipefail
 
 RUNTIME=${RUNTIME:-podman}
-SRC=$(cd "$(dirname "$0")/../../.." && pwd)
+SRC=$(cd "$(dirname "$0")/../.." && pwd)
 FORGEJO_IMAGE=${FORGEJO_IMAGE:-data.forgejo.org/forgejo/forgejo:17.0.2}
 GO_IMAGE=${GO_IMAGE:-docker.io/library/golang:1.27.4}
 NGINX_IMAGE=${NGINX_IMAGE:-docker.io/library/nginx:1.29-alpine}
@@ -74,9 +75,9 @@ gorun() { # args: KEY=VALUE env pairs, then --, then the command; runs in src/
 	if [ "$HOST_GO" = 1 ]; then
 		(cd "$SRC" && env ${envs[@]+"${envs[@]}"} "$@")
 	else
-		rt run --rm --network "$NET" -v "$SRC/..:/w:rw$ZS" -v "$STATE:/state:rw$ZS" \
-			-v hive-gocache:/go/pkg/mod -v hive-gobuild:/root/.cache/go-build \
-			-w /w/src ${flags[@]+"${flags[@]}"} "$GO_IMAGE" "$@"
+		rt run --rm --network "$NET" -v "$SRC:/w:rw$ZS" -v "$STATE:/state:rw$ZS" \
+			-v fjjwt-live-gocache:/go/pkg/mod -v fjjwt-live-gobuild:/root/.cache/go-build \
+			-w /w ${flags[@]+"${flags[@]}"} "$GO_IMAGE" "$@"
 	fi
 }
 SD=/state
@@ -98,7 +99,7 @@ openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$STATE/jwt-si
 chmod 600 "$STATE/jwt-signing.pem"
 
 rt network create "$NET" >/dev/null
-gorun -- go run ./cmd/hive forge key-list --issuer "$ISSUER" --key "$SD/jwt-signing.pem" --out "$SD/www"
+gorun -- go run ./forgejwt/testdata/keylist --issuer "$ISSUER" --key "$SD/jwt-signing.pem" --out "$SD/www"
 cat >"$STATE/nginx.conf" <<'EOF'
 server {
   listen 443 ssl;
@@ -185,4 +186,4 @@ gorun FORGEJO_URL="$URL" FORGEJO_REPO=bot/probe FORGEJO_JWT_ISSUER="$ISSUER" \
 	FORGEJO_JWT_BARE_AUDIENCE="$BARE" FORGEJO_JWT_WRITE_AUDIENCE="$WRITE" \
 	FORGEJO_JWT_REST_AUDIENCE="$REST" FORGEJO_JWT_REST_SCOPES="$REST_SCOPES" \
 	FORGEJO_ISSUE="$ISSUE" FORGEJO_COLLABORATOR=writer FORGEJO_OWNER=bot \
-	-- go test -tags forgejo_jwt_live -run '^TestForgejoAcceptsMintedTokens$' -count=1 -v ./crux/forgejwt
+	-- go test -tags forgejo_jwt_live -run '^TestForgejoAcceptsMintedTokens$' -count=1 -v ./forgejwt

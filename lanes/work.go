@@ -107,7 +107,8 @@ func groupKey(lane, group string) string { return "group." + lane + "." + group 
 // Claim's successful KV compare-and-set is the sole ownership linearization
 // point. A response lost afterwards leaves a lease, not a second owner. Event
 // and work log records remain in the stream for other delivery groups.
-func (b *Broker) Claim(ctx context.Context, project, lane, group string) (api.LaneClaim, error) {
+func (b *Broker) Claim(ctx context.Context, project, lane, group string) (_ api.LaneClaim, err error) {
+	defer b.observe(opClaim, lane, time.Now(), &err)
 	ctx, cancel := context.WithTimeout(ctx, b.cfg.Timeout)
 	defer cancel()
 	if _, err := b.authorize(project, lane, "work", group); err != nil {
@@ -127,13 +128,11 @@ func (b *Broker) Claim(ctx context.Context, project, lane, group string) (api.La
 		pending := 0
 		ready := []uint64{}
 		for seq, l := range state.Leases {
-			if !l.Done && !l.Expired {
-				if l.Expires.After(now) && !l.Released {
-					pending++
-				}
-				if !l.Expires.After(now) && !l.NextAttempt.After(now) {
-					ready = append(ready, seq)
-				}
+			if leasePending(l, now) {
+				pending++
+			}
+			if !l.Done && !l.Expired && !l.Expires.After(now) && !l.NextAttempt.After(now) {
+				ready = append(ready, seq)
 			}
 		}
 		sort.Slice(ready, func(i, j int) bool { return ready[i] < ready[j] })
@@ -318,14 +317,44 @@ func (b *Broker) retryDelay(attempt uint64) time.Duration {
 	return delay
 }
 
-func (b *Broker) Ack(ctx context.Context, project, lane, group string, in api.LaneReceipt) error {
-	_, err := b.receipt(ctx, project, lane, group, "ack", in)
+// leasePending is Claim's definition of a pending lease: held by a consumer,
+// neither acknowledged, released, expired nor past its lease term. The
+// pending-lease gauge counts the same leases, so the two cannot drift.
+func leasePending(l lease, now time.Time) bool {
+	return !l.Done && !l.Expired && !l.Released && l.Expires.After(now)
+}
+
+// lanePending sums the pending leases across one lane's delivery groups,
+// reading the durable group state Claim also reads. ok is false when any
+// group's state cannot be read; a caller must then treat the lane's total as
+// unknown rather than the partial sum.
+func (b *Broker) lanePending(ctx context.Context, lane string, groups map[string][]string, now time.Time) (int64, bool) {
+	var pending int64
+	for group := range groups {
+		state, _, err := b.readGroup(ctx, groupKey(lane, group))
+		if err != nil {
+			return 0, false
+		}
+		for _, l := range state.Leases {
+			if leasePending(l, now) {
+				pending++
+			}
+		}
+	}
+	return pending, true
+}
+
+func (b *Broker) Ack(ctx context.Context, project, lane, group string, in api.LaneReceipt) (err error) {
+	defer b.observe(opAck, lane, time.Now(), &err)
+	_, err = b.receipt(ctx, project, lane, group, "ack", in)
 	return err
 }
-func (b *Broker) Nack(ctx context.Context, project, lane, group string, in api.LaneReceipt) error {
-	_, err := b.receipt(ctx, project, lane, group, "nack", in)
+func (b *Broker) Nack(ctx context.Context, project, lane, group string, in api.LaneReceipt) (err error) {
+	defer b.observe(opNack, lane, time.Now(), &err)
+	_, err = b.receipt(ctx, project, lane, group, "nack", in)
 	return err
 }
-func (b *Broker) Renew(ctx context.Context, project, lane, group string, in api.LaneReceipt) (time.Time, error) {
+func (b *Broker) Renew(ctx context.Context, project, lane, group string, in api.LaneReceipt) (_ time.Time, err error) {
+	defer b.observe(opRenew, lane, time.Now(), &err)
 	return b.receipt(ctx, project, lane, group, "renew", in)
 }

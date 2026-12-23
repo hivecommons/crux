@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/crux"
+	"github.com/hivecommons/crux/api"
 	"github.com/hivecommons/crux/internal/streamtail"
 )
 
@@ -120,6 +121,9 @@ func (e *Env) stream(ctx context.Context, rt crux.Runtime, name string, interval
 					fmt.Fprintf(e.Stderr, "crux: output %s: %v\n", name, err)
 					return
 				}
+				if skipped := streamtail.SeqGap(seq, next, len(fresh)); skipped > 0 {
+					e.noteGap(name, &api.LogGap{Cause: api.LogGapRingWrapped, Lines: skipped})
+				}
 				for _, line := range fresh {
 					fmt.Fprintln(e.Stdout, line)
 				}
@@ -131,12 +135,22 @@ func (e *Env) stream(ctx context.Context, rt crux.Runtime, name string, interval
 				fmt.Fprintf(e.Stderr, "crux: output %s: %v\n", name, err)
 				return
 			}
-			for _, line := range streamtail.Fresh(prev, cur) {
+			fresh, lost := streamtail.FreshGap(prev, cur)
+			if lost {
+				e.noteGap(name, &api.LogGap{Cause: api.LogGapWindowOverlapLost})
+			}
+			for _, line := range fresh {
 				fmt.Fprintln(e.Stdout, line)
 			}
 			prev = cur
 		}
 	}
+}
+
+// noteGap tells the operator on stderr that name's output stream skipped
+// lines, so a hole in stdout is not mistaken for a quiet agent.
+func (e *Env) noteGap(name string, gap *api.LogGap) {
+	fmt.Fprintf(e.Stderr, "crux: output %s: %s\n", name, gap)
 }
 
 // processRow is the ps projection of a crux.Process: the columns an operator

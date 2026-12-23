@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"os"
 	"strings"
 
@@ -88,7 +87,7 @@ func (e *Env) cmdServe(ctx context.Context, opts globalOptions, args []string) i
 		operatorName = os.Getenv(config.ServeOperatorNameEnvVar)
 	}
 	srv.OperatorName = operatorName
-	srv.Logger = slog.New(slog.NewTextHandler(e.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	srv.Logger = e.stderrLogger()
 	if laneConfig == "" {
 		laneConfig = os.Getenv("CRUX_LANES_CONFIG")
 	}
@@ -154,7 +153,7 @@ func (e *Env) cmdServe(ctx context.Context, opts globalOptions, args []string) i
 	srv.KickOutcomes = outcomes
 	if hive != nil {
 		hive.install(ctx, rt, srv, e.Stdout)
-		hive.watchPolicy(ctx, rt, e.Stdout, e.Stderr)
+		hive.watchPolicy(ctx, rt, srv.StreamConditions(), e.Stdout, e.Stderr)
 	}
 
 	ls, err := serve.Listen(cfg)
@@ -213,6 +212,11 @@ func (e *Env) openRuns(workDir, path string) (*runs.Service, error) {
 		return nil, err
 	}
 	svc := runs.New(store, backend, cfg)
+	// The same stderr logger serve uses (level from --log-level, bridged to
+	// the OTel logs signal), so a failing run fleet and a restart that
+	// orphaned in-flight runs are visible in `crux serve` logs and at the
+	// collector (hivecommons/crux#280, #254).
+	svc.Logger = e.stderrLogger()
 	// S4: every dispatched command is appended to <run dir>/commands.jsonl
 	// by the runner, with the default head/tail output policy. It is set
 	// before Reconcile so a command left in flight gets its ended line.
@@ -220,12 +224,9 @@ func (e *Env) openRuns(workDir, path string) (*runs.Service, error) {
 	// S5: turn signals go to <run dir>/signals.jsonl. The book is set
 	// before Reconcile so a run left in flight gets its done signal.
 	svc.Signals = signals.NewBook(signals.Policy{})
-	reconciled, err := svc.Reconcile()
-	if err != nil {
+	// Reconcile logs each run it marks unfinished through svc.Logger.
+	if _, err := svc.Reconcile(); err != nil {
 		return nil, err
-	}
-	for _, rec := range reconciled {
-		fmt.Fprintf(e.Stderr, "crux: runs: %s was in flight at the last shutdown; marked unfinished\n", rec.ID)
 	}
 	return svc, nil
 }

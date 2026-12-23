@@ -39,6 +39,7 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"time"
 )
 
@@ -91,6 +92,25 @@ const (
 	ContentTypeEvent = "text/event-stream"
 )
 
+// BackgroundLoop is one Background loop's liveness on Health: when it last
+// recorded progress and whether that is stale, so a loop whose body has
+// wedged stops reading as a running background service while health stays
+// 200 (#260).
+type BackgroundLoop struct {
+	// Name is the loop's Background method name, as Background lists it.
+	Name string `json:"name"`
+	// LastTick is when the loop last recorded progress (its start, then each
+	// completed tick); AgeSeconds is how long ago that was at answer time.
+	LastTick   time.Time `json:"last_tick"`
+	AgeSeconds float64   `json:"age_seconds"`
+	// IntervalSeconds is the interval the loop is expected to tick at; zero
+	// when the runtime does not know it, in which case Stale is always false.
+	IntervalSeconds float64 `json:"interval_seconds"`
+	// Stale reports that the loop's last recorded progress is more than a
+	// small multiple of its interval old: the loop has wedged or died.
+	Stale bool `json:"stale"`
+}
+
 // Health is the body of GET /v1/health.
 type Health struct {
 	// Version is the API version the server speaks.
@@ -100,6 +120,11 @@ type Health struct {
 	// Background lists the crux.Background loops the server runs in-process
 	// (the Background method names); empty when it runs none.
 	Background []string `json:"background,omitempty"`
+	// BackgroundLoops reports each Background loop's liveness — when it last
+	// recorded progress and whether that is stale — when the runtime
+	// implements crux.BackgroundLoopReporter; absent otherwise. Background
+	// above remains the names of the loops the server runs in-process.
+	BackgroundLoops []BackgroundLoop `json:"background_loops,omitempty"`
 	// HiveCallback is the hive callback endpoint's reachability when the
 	// server was started with one (`crux serve --hive-callback`); absent
 	// otherwise. The same state is the hive_callback_unavailable condition
@@ -110,16 +135,33 @@ type Health struct {
 	// that restarted the server sees the uptime reset.
 	StartedAt     time.Time `json:"started_at"`
 	UptimeSeconds float64   `json:"uptime_seconds"`
-	// Tmux is where tmux resolves on PATH, "" when it does not. Every agent
-	// runs inside tmux, so the route answers 503 (with this body) when empty.
+	// Tmux is where the program that hosts agent sessions resolves on PATH,
+	// "" when it does not: tmux, or crux-tmux when the server runs with
+	// CRUX_SESSION_BACKEND=libghostty (the field name is fixed wire
+	// compatibility). Every agent runs inside that program, so the route
+	// answers 503 (with this body) when empty.
 	Tmux string `json:"tmux"`
+	// Lanes is the lane broker's connectivity when the server serves the
+	// lane routes; absent when it does not. Like tmux, the route answers
+	// 503 (with this body) when the broker is disconnected.
+	Lanes *LaneHealth `json:"lanes,omitempty"`
 	// Error and Code are set only on a non-2xx answer and share their wire
 	// keys with api.Error, so the 503 body also decodes as the Error that
 	// Client surfaces in a *StatusError: a caller polling health (the
-	// supervisor's WaitReady) sees "tmux not found on PATH", not a bare 503:
-	// WaitReady returns that 503 at once instead of polling to its deadline.
+	// supervisor's WaitReady) sees the cause ("tmux not found on PATH", the
+	// crux-tmux equivalent, or an unknown CRUX_SESSION_BACKEND value), not a
+	// bare 503: WaitReady returns that 503 at once instead of polling to its
+	// deadline.
 	Error string `json:"error,omitempty"`
 	Code  string `json:"code,omitempty"`
+}
+
+// LaneHealth is the wire form of the lane broker's connectivity.
+type LaneHealth struct {
+	// Connected is whether the broker's NATS connection is currently live.
+	// Every lane route answers 503 "lane broker unavailable" while it is
+	// not, so a health poller can see the lane surface failing.
+	Connected bool `json:"connected"`
 }
 
 // HiveCallback is the wire form of the callback client's status.
@@ -226,9 +268,47 @@ type Logs struct {
 
 // LogChunk is one `data:` record of a followed log stream: the lines
 // appended to the ring buffer since the previous chunk.
+//
+// Gap is set when Lines may not continue the previous chunk: lines between
+// them were lost (the follower fell behind the server's buffer), or, for
+// LogGapWindowOverlapLost, the server could not prove they were not. It is
+// absent on a contiguous stream.
 type LogChunk struct {
 	Agent string   `json:"agent"`
 	Lines []string `json:"lines"`
+	Gap   *LogGap  `json:"gap,omitempty"`
+}
+
+// LogGap describes lines a followed log stream lost before a chunk. It
+// carries a count and a cause, never line content.
+type LogGap struct {
+	// Cause is one of the LogGap* constants.
+	Cause string `json:"cause"`
+	// Lines is how many lines were skipped; 0 when the server cannot tell.
+	Lines uint64 `json:"lines,omitempty"`
+}
+
+// LogGap causes.
+const (
+	// LogGapRingWrapped: the follower fell more than the ring buffer's
+	// capacity behind, so the lines in between were overwritten. Lines is
+	// exact.
+	LogGapRingWrapped = "ring_wrapped"
+	// LogGapWindowOverlapLost: the runtime cannot read by position and more
+	// output arrived between polls than one polled window holds, so the new
+	// window shares no line with the last. Lines is unknown. It also fires,
+	// with nothing lost, when the buffer was replaced (an agent restart, or a
+	// pane-to-buffer source switch) or when exactly one window's worth of new
+	// lines arrived, since the windows then share no line either.
+	LogGapWindowOverlapLost = "window_overlap_lost"
+)
+
+// String is a one-line note for an operator reading the stream.
+func (g *LogGap) String() string {
+	if g.Lines > 0 {
+		return fmt.Sprintf("log stream skipped %d lines (%s)", g.Lines, g.Cause)
+	}
+	return fmt.Sprintf("log stream skipped an unknown number of lines (%s)", g.Cause)
 }
 
 // Event is one `data:` record of GET /v1/events. Type is one of the Event*

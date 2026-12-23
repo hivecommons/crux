@@ -150,6 +150,17 @@ func (c *sharedSessionPoolClient) Release(ctx context.Context, leaseID string) e
 	return err
 }
 
+// startSharedPoolLeaseWatcherLocked starts the lease watcher for an agent
+// that just launched onto a shared-pool lease, if it does not have one yet.
+// Caller must hold m.mu.
+func (m *Manager) startSharedPoolLeaseWatcherLocked(agent *AgentProcess, name, leaseID string) {
+	if agent.poolLeaseCancel == nil {
+		leaseCtx, cancel := context.WithCancel(context.Background())
+		agent.poolLeaseCancel = cancel
+		go m.watchSharedPoolLease(leaseCtx, name, leaseID)
+	}
+}
+
 func (m *Manager) watchSharedPoolLease(ctx context.Context, name, leaseID string) {
 	interval := m.sharedPoolRenewInterval
 	if interval <= 0 {
