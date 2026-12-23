@@ -103,7 +103,7 @@ RECORD="$(awk -v heads="$(accepted_headings)" '
 # recorded <label> <decl> — some accepted section has one line carrying
 # both the surface label and the declaration text.
 recorded() {
-  [ -n "$RECORD" ] && printf '%s\n' "$RECORD" | grep -F -- "$2" | grep -qF -- "$1"
+  [ -n "$RECORD" ] && printf '%s\n' "$RECORD" | grep -F -- "$2" | grep -F -- "$1" >/dev/null
 }
 
 # build_module <tree|rev> [rev] — assemble the throwaway module with one
@@ -155,7 +155,7 @@ build_module() {
 surface_lines() {
   local label="$1" docdir="$2" out
   ls "$MOD/$docdir"/*.go >/dev/null 2>&1 || return 0
-  out="$(cd "$MOD" && GOWORK=off GOTOOLCHAIN=local GOPROXY=off GOFLAGS= \
+  out="$(cd "$MOD" && GOWORK=off GOTOOLCHAIN=local GOPROXY=off GOFLAGS='' \
     go doc -all "./$docdir" 2>"$TMP/godoc.err")" || {
     echo "::error::go doc failed on the $label surface (at $API_TAG or in the working tree):" >&2
     sed 's/^/  /' "$TMP/godoc.err" >&2
