@@ -524,7 +524,7 @@ Routes that mirror a CLI verb:
 | `/v1/agents/{name}/kick` | POST | Send work (`crux kick`). |
 | `/v1/agents/{name}/kick` | GET | State of the last async kick. |
 | `/v1/agents/{name}/stop` | POST | Stop it (`crux stop`). |
-| `/v1/events` | GET | Runtime events as a stream. |
+| `/v1/events` | GET | Runtime events as a stream. A subscriber more than 64 events behind is dropped and its stream ends; re-sync via `GET /v1/agents`. |
 
 Per-agent routes for the rest of the runtime:
 

@@ -335,6 +335,7 @@ func (r *Runtime) SetKickObserver(fn func(agentName, event, detail string)) {
 // SetEventObserver delivers every event on the stream to fn (nil stops):
 // the Host observer events (api.EventKickOutcome, api.EventPauseTransition,
 // ...) a sidecar host would otherwise never see.
+// The server drops a subscriber more than 64 events behind; the stream then reconnects and events published in between are not redelivered, so a host that must not miss one re-derives state from GET /v1/agents.
 func (r *Runtime) SetEventObserver(fn func(api.Event)) {
 	r.mu.Lock()
 	r.eventObserver = fn

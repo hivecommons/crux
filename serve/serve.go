@@ -51,7 +51,8 @@ const (
 	// maxRequestBody bounds a JSON request body; a definition is a few KB.
 	maxRequestBody = 1 << 20
 	// subscriberBuffer is how many events a slow subscriber can lag before
-	// it is dropped rather than block the publisher.
+	// it is dropped rather than block the publisher. The drop is logged and
+	// counted (crux.serve.events.subscribers.dropped) so it is not silent.
 	subscriberBuffer = 64
 	// shutdownGrace is how long Serve waits for in-flight requests.
 	shutdownGrace = 5 * time.Second
@@ -565,129 +566,6 @@ func (s *Server) handleStop(w http.ResponseWriter, r *http.Request) {
 	}
 	s.publish(api.Event{Type: api.EventStopped, Agent: name})
 	s.writeJSON(w, http.StatusOK, s.agentResponse(name))
-}
-
-// handleEvents streams runtime events until the client goes away.
-func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
-	flusher, ok := w.(http.Flusher)
-	if !ok {
-		s.writeError(w, http.StatusInternalServerError, api.CodeRuntime, "streaming is not supported on this connection")
-		return
-	}
-	ch := s.subscribe()
-	defer s.unsubscribe(ch)
-	s.startStream(w)
-	flusher.Flush()
-	keepalive := time.NewTicker(s.PollInterval * 15)
-	defer keepalive.Stop()
-	for {
-		select {
-		case <-r.Context().Done():
-			return
-		case ev, ok := <-ch:
-			if !ok {
-				return
-			}
-			if api.WriteEvent(w, ev.Type, ev) != nil {
-				return
-			}
-			flusher.Flush()
-		case <-keepalive.C:
-			if _, err := fmt.Fprint(w, ": keep-alive\n\n"); err != nil {
-				return
-			}
-			flusher.Flush()
-		}
-	}
-}
-
-// ---- events ----
-
-func (s *Server) subscribe() chan api.Event {
-	ch := make(chan api.Event, subscriberBuffer)
-	s.mu.Lock()
-	s.subscribers[ch] = struct{}{}
-	s.mu.Unlock()
-	return ch
-}
-
-func (s *Server) unsubscribe(ch chan api.Event) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if _, ok := s.subscribers[ch]; ok {
-		delete(s.subscribers, ch)
-		close(ch)
-	}
-}
-
-// publish stamps ev and fans it out. A subscriber whose buffer is full is
-// dropped (its channel closed, which ends its stream) rather than allowed to
-// stall the runtime's callbacks.
-func (s *Server) publish(ev api.Event) {
-	if ev.Time.IsZero() {
-		ev.Time = s.now()
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for ch := range s.subscribers {
-		select {
-		case ch <- ev:
-		default:
-			delete(s.subscribers, ch)
-			close(ch)
-		}
-	}
-}
-
-// watchStates polls AllStatuses and publishes an EventState for every agent
-// whose state differs from the last poll, which is how crashes, restarts
-// and pauses the API did not cause reach subscribers.
-func (s *Server) watchStates(ctx context.Context) {
-	ticker := time.NewTicker(s.PollInterval)
-	defer ticker.Stop()
-	s.diffStates(false)
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			s.diffStates(true)
-		}
-	}
-}
-
-// diffStates records the current states and, when publishChanges is set,
-// publishes the transitions since the previous call. The first call seeds
-// the table silently so a fresh subscriber is not told about history.
-func (s *Server) diffStates(publishChanges bool) {
-	statuses := s.Runtime.AllStatuses()
-	var changes []api.Event
-	s.mu.Lock()
-	seen := make(map[string]bool, len(statuses))
-	for name, p := range statuses {
-		if p == nil {
-			continue
-		}
-		seen[name] = true
-		state := string(p.State)
-		if p.Paused {
-			state = string(crux.StatePaused)
-		}
-		if prev, ok := s.lastStates[name]; publishChanges && (!ok || prev != state) {
-			changes = append(changes, api.Event{Type: api.EventState, Agent: name, State: state, Detail: p.LastRestartReason})
-		}
-		s.lastStates[name] = state
-	}
-	for name := range s.lastStates {
-		if !seen[name] {
-			delete(s.lastStates, name)
-		}
-	}
-	s.mu.Unlock()
-	sort.Slice(changes, func(i, j int) bool { return changes[i].Agent < changes[j].Agent })
-	for _, ev := range changes {
-		s.publish(ev)
-	}
 }
 
 // ---- helpers ----
