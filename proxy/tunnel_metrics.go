@@ -74,9 +74,11 @@ const (
 
 var (
 	attrTunnelKind    = attribute.Key("kind")
-	attrErrorClass    = attribute.Key("error_class")
 	attrBlockedReason = attribute.Key("reason")
 )
+
+// attrErrorClass is shared with the gateway metrics
+// (inference_gateway_metrics.go): one attribute key per semantic, package-wide.
 
 type tunnelMetrics struct {
 	duration metric.Float64Histogram
