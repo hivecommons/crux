@@ -29,7 +29,13 @@ here. (Until 2026-12-14 this repository was a published copy of Hive's
    `.github/scripts/check-mechanism-deps.sh` (see "The mechanism contract"
    below), shellcheck over the bash gate scripts (`.github/scripts/*.sh`
    and `scripts/smoke.sh`; `make lint-scripts` runs it locally) and a
-   `crux serve` smoke.
+   `crux serve` smoke. The `go test` run also carries the README
+   reference-drift checks (`readme_reference_test.go`): the factual tables
+   README.md states — the `crux.Runtime` role table, the Commands table,
+   the backend list, the `crux serve` flags, the repository paths it
+   names — are re-derived from the code, so adding a method, verb,
+   backend, serve flag or renaming a path goes red until the README
+   follows (#285).
 
 The module stays standalone: it must never import
 `github.com/hivecommons/hive`. Host-specific behaviour belongs behind the
