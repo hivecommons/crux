@@ -87,6 +87,25 @@ const (
 	ContentTypeEvent = "text/event-stream"
 )
 
+// BackgroundLoop is one Background loop's liveness on Health: when it last
+// recorded progress and whether that is stale, so a loop whose body has
+// wedged stops reading as a running background service while health stays
+// 200 (#260).
+type BackgroundLoop struct {
+	// Name is the loop's Background method name, as Background lists it.
+	Name string `json:"name"`
+	// LastTick is when the loop last recorded progress (its start, then each
+	// completed tick); AgeSeconds is how long ago that was at answer time.
+	LastTick   time.Time `json:"last_tick"`
+	AgeSeconds float64   `json:"age_seconds"`
+	// IntervalSeconds is the interval the loop is expected to tick at; zero
+	// when the runtime does not know it, in which case Stale is always false.
+	IntervalSeconds float64 `json:"interval_seconds"`
+	// Stale reports that the loop's last recorded progress is more than a
+	// small multiple of its interval old: the loop has wedged or died.
+	Stale bool `json:"stale"`
+}
+
 // Health is the body of GET /v1/health.
 type Health struct {
 	// Version is the API version the server speaks.
@@ -96,6 +115,11 @@ type Health struct {
 	// Background lists the crux.Background loops the server runs in-process
 	// (the Background method names); empty when it runs none.
 	Background []string `json:"background,omitempty"`
+	// BackgroundLoops reports each Background loop's liveness — when it last
+	// recorded progress and whether that is stale — when the runtime
+	// implements crux.BackgroundLoopReporter; absent otherwise. Background
+	// above remains the names of the loops the server runs in-process.
+	BackgroundLoops []BackgroundLoop `json:"background_loops,omitempty"`
 	// HiveCallback is the hive callback endpoint's reachability when the
 	// server was started with one (`crux serve --hive-callback`); absent
 	// otherwise. The same state is the hive_callback_unavailable condition
