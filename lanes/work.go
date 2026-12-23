@@ -107,7 +107,8 @@ func groupKey(lane, group string) string { return "group." + lane + "." + group 
 // Claim's successful KV compare-and-set is the sole ownership linearization
 // point. A response lost afterwards leaves a lease, not a second owner. Event
 // and work log records remain in the stream for other delivery groups.
-func (b *Broker) Claim(ctx context.Context, project, lane, group string) (api.LaneClaim, error) {
+func (b *Broker) Claim(ctx context.Context, project, lane, group string) (_ api.LaneClaim, err error) {
+	defer b.observe(opClaim, lane, time.Now(), &err)
 	ctx, cancel := context.WithTimeout(ctx, b.cfg.Timeout)
 	defer cancel()
 	if _, err := b.authorize(project, lane, "work", group); err != nil {
@@ -318,14 +319,17 @@ func (b *Broker) retryDelay(attempt uint64) time.Duration {
 	return delay
 }
 
-func (b *Broker) Ack(ctx context.Context, project, lane, group string, in api.LaneReceipt) error {
-	_, err := b.receipt(ctx, project, lane, group, "ack", in)
+func (b *Broker) Ack(ctx context.Context, project, lane, group string, in api.LaneReceipt) (err error) {
+	defer b.observe(opAck, lane, time.Now(), &err)
+	_, err = b.receipt(ctx, project, lane, group, "ack", in)
 	return err
 }
-func (b *Broker) Nack(ctx context.Context, project, lane, group string, in api.LaneReceipt) error {
-	_, err := b.receipt(ctx, project, lane, group, "nack", in)
+func (b *Broker) Nack(ctx context.Context, project, lane, group string, in api.LaneReceipt) (err error) {
+	defer b.observe(opNack, lane, time.Now(), &err)
+	_, err = b.receipt(ctx, project, lane, group, "nack", in)
 	return err
 }
-func (b *Broker) Renew(ctx context.Context, project, lane, group string, in api.LaneReceipt) (time.Time, error) {
+func (b *Broker) Renew(ctx context.Context, project, lane, group string, in api.LaneReceipt) (_ time.Time, err error) {
+	defer b.observe(opRenew, lane, time.Now(), &err)
 	return b.receipt(ctx, project, lane, group, "renew", in)
 }

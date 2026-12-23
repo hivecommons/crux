@@ -307,3 +307,66 @@ func TestLaneJSONFailureUsesPublicCode(t *testing.T) {
 		})
 	}
 }
+
+// Health must degrade when the lane broker is down (#237): every lane route
+// answers 503 "lane broker unavailable" while the NATS connection is dead,
+// so a 200 would hide half the API surface failing.
+func TestHealthDegradesWhenLaneBrokerDown(t *testing.T) {
+	t.Setenv("PATH", fakeTmuxDir(t)) // keep the tmux dependency green
+	dir := filepath.Join(".", fmt.Sprintf(".lane-fixture-%s-%d", strings.ReplaceAll(t.Name(), "/", "-"), time.Now().UnixNano()))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Error(err)
+		}
+	})
+	ns, err := server.NewServer(&server.Options{Host: "127.0.0.1", Port: -1, JetStream: true, StoreDir: dir, NoLog: true, NoSigs: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go ns.Start()
+	if !ns.ReadyForConnections(10 * time.Second) {
+		ns.Shutdown()
+		t.Fatal("NATS not ready")
+	}
+	t.Cleanup(func() {
+		ns.Shutdown()
+		ns.WaitForShutdown()
+	})
+	cfg := lanes.Config{URL: ns.ClientURL(),
+		Principals: []lanes.Principal{{Project: "atlas", TokenEnv: "ATLAS"}},
+		Lanes:      []api.Lane{{ID: "exchange", Owner: "atlas"}}}
+	cfg.Defaults()
+	cfg.Timeout = lanes.MaxTimeout
+	broker, err := lanes.Open(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(broker.Close)
+	f := newFamServer(t)
+	f.srv.Lanes = broker
+	var up api.Health
+	f.expect(http.MethodGet, api.PathHealth, nil, http.StatusOK, &up)
+	if up.Lanes == nil || !up.Lanes.Connected {
+		t.Fatalf("health over a live broker: %+v", up)
+	}
+	ns.Shutdown()
+	ns.WaitForShutdown()
+	deadline := time.Now().Add(10 * time.Second)
+	for broker.Connected() {
+		if time.Now().After(deadline) {
+			t.Fatal("broker never noticed the server went away")
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	var down api.Health
+	f.expect(http.MethodGet, api.PathHealth, nil, http.StatusServiceUnavailable, &down)
+	if down.Lanes == nil || down.Lanes.Connected {
+		t.Fatalf("health over a dead broker: %+v", down)
+	}
+	if down.Code != api.CodeUnavailable || !strings.Contains(down.Error, "lane broker unavailable") {
+		t.Fatalf("health error over a dead broker: %+v", down)
+	}
+}
