@@ -202,7 +202,9 @@ var ErrVersionMismatch = errors.New("crux client and server builds differ")
 // and a server must come from the same release or the same commit.
 // clientVersion is the caller's build — what its `crux --version` would
 // print, or the module version it linked — and serverBuild is Health.Build.
-// Both known and equal passes; both known and ending in the same
+// Both known and equal passes, ignoring one leading "v": a release binary
+// reports 0.7.1 (.goreleaser.yaml injects {{.Version}}) and a host that
+// links the same tag reports v0.7.1. Both known and ending in the same
 // abbreviated commit id passes (a ci-<sha> server against a pseudo-version
 // pin of the same commit); anything else with both known is a mismatch. A
 // version that is empty, UnknownBuild or "(devel)" (build info's marker
@@ -212,7 +214,7 @@ func CheckVersion(clientVersion, serverBuild string) error {
 	if unknownBuild(clientVersion) || unknownBuild(serverBuild) {
 		return nil
 	}
-	if clientVersion == serverBuild {
+	if strings.TrimPrefix(clientVersion, "v") == strings.TrimPrefix(serverBuild, "v") {
 		return nil
 	}
 	if c, ok := commitID(clientVersion); ok {
