@@ -250,6 +250,18 @@ run_gate
 assert_exit 0 "$rc" "recorded field addition passes"
 reset_tree
 
+echo "in-place change recorded only as an addition:"
+sed -i 's/^\tA int$/\tA int64/' "$REPO/mech/mech.go"
+entry_under Unreleased '- `mech`: `A int64`'
+run_gate
+assert_exit 1 "$rc" "an addition entry does not record the released line it replaced"
+assert_contains "$out" "removed or changed" "failure calls it a removal"
+entry_under Unreleased '- `mech` (breaking): `A int`'
+run_gate
+assert_exit 0 "$rc" "the in-place change passes once the released line is recorded"
+assert_contains "$out" "recorded breaking change" "breaking change is reported as recorded"
+reset_tree
+
 echo "broken source:"
 echo "this is not go" >>"$REPO/mech/mech.go"
 run_gate

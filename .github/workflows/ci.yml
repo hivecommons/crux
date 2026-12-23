@@ -603,6 +603,13 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+      - name: Release header uses a template function goreleaser defines
+        run: |
+          set -euo pipefail
+          if grep -nE '\{\{-?[[:space:]]*include[[:space:]]' .goreleaser.yaml; then
+            echo "::error file=.goreleaser.yaml::goreleaser has no template function named include, so the release step would fail. Use mustReadFile." >&2
+            exit 1
+          fi
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           version: "~> v2"
