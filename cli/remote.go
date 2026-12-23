@@ -127,6 +127,9 @@ func (e *Env) remoteRun(ctx context.Context, c *api.Client, opts globalOptions, 
 	}
 
 	followErr := c.FollowLogs(ctx, name, func(chunk api.LogChunk) error {
+		if chunk.Gap != nil {
+			e.noteGap(name, chunk.Gap)
+		}
 		for _, line := range chunk.Lines {
 			fmt.Fprintln(e.Stdout, line)
 		}
@@ -211,6 +214,9 @@ func (e *Env) remoteLogs(ctx context.Context, c *api.Client, args []string) int 
 			}
 		})
 		err := c.FollowLogsLines(ctx, name, replay, func(chunk api.LogChunk) error {
+			if chunk.Gap != nil {
+				e.noteGap(name, chunk.Gap)
+			}
 			for _, line := range chunk.Lines {
 				fmt.Fprintln(e.Stdout, line)
 			}

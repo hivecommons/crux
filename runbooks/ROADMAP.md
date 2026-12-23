@@ -672,6 +672,48 @@ for a forge that is not GitHub or Linear. Until one exists, the seam stays
 undefined
 ([#236](https://github.com/hivecommons/crux/issues/236)).
 
+## The inference layer stays Hive-coupled plumbing
+
+The multi-provider inference stack — `inference` (route resolution for
+the gateway backends), `openrouter` (the scan-to-fund OAuth flow that
+gets a scoped key), `watsonx` (the IBM Cloud API-key-to-IAM-token
+exchange), `forgejwt` (Forgejo token minting), `inferencehealth` and
+`provider_status.go` (gateway fault counters and their roll-up), and the
+model catalogs (`claude_models.go`, `copilot_models.go`) — is
+runtime-level wiring, like the proxy above, not a mechanism and not
+supported surface. This section is the record of that decision
+([#284](https://github.com/hivecommons/crux/issues/284), decision taken
+by hive: option B of that issue).
+
+Model routing is wired by Hive, and a plain `crux run` does not turn it
+on. The routes exist because the host tells the proxy which upstream to
+use for one agent (`SetInferenceRoute` / `ClearInferenceRoute`,
+refreshed through `RefreshInferenceRoutes` and
+`POST /v1/fleet/inference/refresh`), and
+the provider credential exchanges run against Hive's accounts, with
+long-lived provider keys on the custody path. The layer is therefore
+outside every stability promise in this document: the additive-only
+versioning rule, the vocabulary and dependency gates, and whatever
+stability bar [#251](https://github.com/hivecommons/crux/issues/251)
+sets all scope to `effectledger`, `audit`, `gate` and
+`sandbox/profile.go` only.
+
+What the layer does keep is its seams, because Hive wires through them:
+the proxy's per-agent upstream (`proxy.InferenceRoute`, set per agent by
+the host) and the provider token-exchange surfaces
+(`openrouter`'s PKCE exchange, `watsonx.TokenMinter`, `forgejwt`'s
+minting, `inference.ResolveGatewayAuth`). Those seams are wiring points,
+not a contract: they may change shape between releases as the layer
+moves, and no standalone caller can rely on them.
+
+The bar for promotion is the admission test's "Second consumer" row
+again: a named consumer that is not Hive, with a tracked commitment to
+adopt crux's inference routing. When one exists, the layer gets the
+contract page option A of #284 describes — what a standalone caller can
+rely on for routing, logging in and token exchange — and folds into
+whatever stability bar #251 has by then set for the four mechanisms.
+Until then it stays plumbing.
+
 ## Sequencing
 
 Do not widen the surface yet. Hive v7 is the crux-based line, and it has to

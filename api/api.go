@@ -34,6 +34,7 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"time"
 )
 
@@ -111,6 +112,10 @@ type Health struct {
 	// compatibility). Every agent runs inside that program, so the route
 	// answers 503 (with this body) when empty.
 	Tmux string `json:"tmux"`
+	// Lanes is the lane broker's connectivity when the server serves the
+	// lane routes; absent when it does not. Like tmux, the route answers
+	// 503 (with this body) when the broker is disconnected.
+	Lanes *LaneHealth `json:"lanes,omitempty"`
 	// Error and Code are set only on a non-2xx answer and share their wire
 	// keys with api.Error, so the 503 body also decodes as the Error that
 	// Client surfaces in a *StatusError: a caller polling health (the
@@ -120,6 +125,14 @@ type Health struct {
 	// deadline.
 	Error string `json:"error,omitempty"`
 	Code  string `json:"code,omitempty"`
+}
+
+// LaneHealth is the wire form of the lane broker's connectivity.
+type LaneHealth struct {
+	// Connected is whether the broker's NATS connection is currently live.
+	// Every lane route answers 503 "lane broker unavailable" while it is
+	// not, so a health poller can see the lane surface failing.
+	Connected bool `json:"connected"`
 }
 
 // HiveCallback is the wire form of the callback client's status.
@@ -226,9 +239,47 @@ type Logs struct {
 
 // LogChunk is one `data:` record of a followed log stream: the lines
 // appended to the ring buffer since the previous chunk.
+//
+// Gap is set when Lines may not continue the previous chunk: lines between
+// them were lost (the follower fell behind the server's buffer), or, for
+// LogGapWindowOverlapLost, the server could not prove they were not. It is
+// absent on a contiguous stream.
 type LogChunk struct {
 	Agent string   `json:"agent"`
 	Lines []string `json:"lines"`
+	Gap   *LogGap  `json:"gap,omitempty"`
+}
+
+// LogGap describes lines a followed log stream lost before a chunk. It
+// carries a count and a cause, never line content.
+type LogGap struct {
+	// Cause is one of the LogGap* constants.
+	Cause string `json:"cause"`
+	// Lines is how many lines were skipped; 0 when the server cannot tell.
+	Lines uint64 `json:"lines,omitempty"`
+}
+
+// LogGap causes.
+const (
+	// LogGapRingWrapped: the follower fell more than the ring buffer's
+	// capacity behind, so the lines in between were overwritten. Lines is
+	// exact.
+	LogGapRingWrapped = "ring_wrapped"
+	// LogGapWindowOverlapLost: the runtime cannot read by position and more
+	// output arrived between polls than one polled window holds, so the new
+	// window shares no line with the last. Lines is unknown. It also fires,
+	// with nothing lost, when the buffer was replaced (an agent restart, or a
+	// pane-to-buffer source switch) or when exactly one window's worth of new
+	// lines arrived, since the windows then share no line either.
+	LogGapWindowOverlapLost = "window_overlap_lost"
+)
+
+// String is a one-line note for an operator reading the stream.
+func (g *LogGap) String() string {
+	if g.Lines > 0 {
+		return fmt.Sprintf("log stream skipped %d lines (%s)", g.Lines, g.Cause)
+	}
+	return fmt.Sprintf("log stream skipped an unknown number of lines (%s)", g.Cause)
 }
 
 // Event is one `data:` record of GET /v1/events. Type is one of the Event*

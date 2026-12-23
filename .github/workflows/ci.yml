@@ -85,6 +85,37 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  cross-compile:
+    # crux#275: the build matrix above compiles linux/amd64 (ubuntu-latest)
+    # and darwin/arm64 (macos-latest) natively, but .goreleaser.yaml ships
+    # linux/darwin × amd64/arm64 — a break specific to darwin/amd64 or
+    # linux/arm64 used to surface for the first time inside a release, on
+    # an already-announced tag. Compile every release target on PRs so it
+    # surfaces here instead; release.yml runs the same loop on the tagged
+    # ref before publishing. The module has no cgo and no arch-tagged
+    # files, so each target compiles the same file set as a native lane.
+    # Keep the GOOS/GOARCH list in sync with .goreleaser.yaml.
+    name: cross-compile (linux/darwin × amd64/arm64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Build every release target
+        run: |
+          set -euo pipefail
+          for goos in linux darwin; do
+            for goarch in amd64 arm64; do
+              echo "::group::go build ${goos}/${goarch} (CGO_ENABLED=0)"
+              CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" go build ./...
+              echo "::endgroup::"
+            done
+          done
+
   test-agent:
     name: go test ./agent (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
