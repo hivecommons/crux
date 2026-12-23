@@ -66,7 +66,7 @@ type requestMetrics struct {
 	// reach instrument, which sits inside authenticate.
 	rejections metric.Int64Counter
 	// droppedSubscribers counts /v1/events subscribers dropped for lagging
-	// past the event buffer (serve.go publish). The drop ends the stream
+	// past the event buffer (serve/events.go publish). The drop ends the stream
 	// mid-2xx, so the request metrics record a success and this counter is
 	// the only metric trace.
 	droppedSubscribers metric.Int64Counter
