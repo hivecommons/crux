@@ -95,7 +95,11 @@ func (f *fakeAPI) handler() http.Handler {
 		fl := w.(http.Flusher)
 		_ = api.WriteEvent(w, api.EventLog, api.LogChunk{Agent: name, Lines: []string{"boot", "ready"}})
 		fl.Flush()
-		if name == "lost" {
+		if name == "gappy" {
+			_ = api.WriteEvent(w, api.EventLog, api.LogChunk{Agent: name, Lines: []string{"late"}, Gap: &api.LogGap{Cause: api.LogGapRingWrapped, Lines: 3}})
+			fl.Flush()
+		}
+		if name == "lost" || name == "gappy" {
 			_ = api.WriteEvent(w, api.EventState, api.Event{Type: api.EventState, Agent: name, Detail: "agent lost not found"})
 			fl.Flush()
 			return
@@ -318,6 +322,17 @@ func TestRemoteRunFollowsAndStops(t *testing.T) {
 	h = newHarness(t)
 	if code := h.run("--server", socket, "logs", "-f", "lost"); code != ExitError || h.stdout.String() != "boot\nready\n" {
 		t.Fatalf("logs -f: %d %q %q", code, h.stdout, h.stderr)
+	}
+
+	// A gap chunk is noted on stderr before its lines, on logs -f and run alike.
+	const gapNote = "crux: output gappy: log stream skipped 3 lines (ring_wrapped)\n"
+	h = newHarness(t)
+	if code := h.run("--server", socket, "logs", "-f", "gappy"); code != ExitError || h.stdout.String() != "boot\nready\nlate\n" || !strings.HasPrefix(h.stderr.String(), gapNote) {
+		t.Fatalf("logs -f gap: %d %q %q", code, h.stdout, h.stderr)
+	}
+	h = newHarness(t)
+	if code := h.run("--server", socket, "run", "gappy"); code != ExitOK || !strings.Contains(h.stdout.String(), "late\nstopped gappy") || !strings.HasPrefix(h.stderr.String(), gapNote) {
+		t.Fatalf("run gap: %d %q %q", code, h.stdout, h.stderr)
 	}
 
 	// An explicit -n bounds the follow's replay; without -n (above) the

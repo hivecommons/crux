@@ -23,6 +23,7 @@ in a row have the same attributes.
 | `crux.serve.requests` | Counter | `method`, `route`, `status_class` |
 | `crux.serve.request.duration` | Histogram | `method`, `route`, `status_class` |
 | `crux.serve.auth.rejections` | Counter | `reason` |
+| `crux.serve.logs.follow.gaps` | Counter | `cause` |
 | `crux.agent.kick.outcomes` | Counter | `agent.role`, `outcome` |
 | `crux.agent.kick.duration` | Histogram | `agent.role`, `outcome` |
 | `crux.watchdog.restarts` | Counter | `outcome` |
@@ -38,6 +39,9 @@ in a row have the same attributes.
 | `crux.substratebridge.request.duration` | Histogram | `surface`, `route`, `status_class`, `code` |
 | `crux.substratebroker.requests` | Counter | `route`, `status_class`, `code` |
 | `crux.substratebroker.request.duration` | Histogram | `route`, `status_class`, `code` |
+| `crux.lanes.operations` | Counter | `lane.operation`, `lane.id`, `outcome` |
+| `crux.lanes.operation.duration` | Histogram | `lane.operation`, `lane.id`, `outcome` |
+| `crux.lanes.pending` | Gauge | `lane.id` |
 
 Attribute domains:
 
@@ -89,6 +93,26 @@ Attribute domains:
   `forbidden`, `not_found`, `method_not_allowed`, `too_large`,
   `unprocessable`, `unavailable` (503), or `other`. Each is recorded by the
   process serving it, so only a Substrate deployment emits them.
+- Lane broker `lane.operation` is `publish`, `replay`, `claim`, `ack`,
+  `nack`, `renew`, or `recover`; group inspection is not recorded.
+  `lane.id` is a lane configured on the broker, or `unknown` for any other
+  lane ID a caller sends, so caller input never adds a series; no project,
+  group, receipt or message ID is recorded. `outcome` is `ok`, `empty` (a
+  claim found no claimable work), `invalid`, `forbidden`, `conflict`,
+  `cursor` (invalid or expired replay cursor), `stale` (stale receipt),
+  `capacity`, `unavailable` (NATS unreachable), `cancelled`, `timeout`, or
+  `error`. Only a server configured for lanes emits them. The broker also
+  logs one `lanes: broker connection lost; reconnecting` warning when its
+  NATS connection drops and one `lanes: broker connection restored` line
+  when it comes back; neither line includes the server URL. The
+  `crux.lanes.pending` gauge counts, per configured lane, the leases Claim
+  counts against `max_pending` — held, unacknowledged and inside their lease
+  term — summed over the lane's delivery groups. Its callback reads the
+  durable group state at each collection, so the value is correct across
+  broker restarts and replicas. A lane whose group state cannot be read is
+  omitted for that collection: a missing point means the lane's total is
+  unknown (during a NATS outage, look for the disconnect log line), never
+  that the queue is empty.
 
 ## User-impact signals
 
@@ -103,13 +127,16 @@ ratios, not SLOs or alert thresholds.
 | --- | --- | --- |
 | Serve errors | `crux.serve.requests` with `status_class=5xx` / all `crux.serve.requests`; group by `route` or `method` to localize. | [Is the server up?](agent-not-working.md#1-is-the-server-up) |
 | Serve authentication rejections | `crux.serve.auth.rejections` / (all `crux.serve.requests` + all `crux.serve.auth.rejections`); inspect `reason`. Rejected 401s never reach the request counter, so the 5xx ratio excludes them. | [Is the server up?](agent-not-working.md#1-is-the-server-up) |
+| Log follow gaps | `crux.serve.logs.follow.gaps` increments; inspect `cause`. `ring_wrapped` means a follower fell more than the agent's ring buffer behind the writer; `window_overlap_lost` means a runtime without by-position reads produced more than one polled window between polls, or the agent's output was replaced (an agent restart, or a switch from its pane to its ring buffer), so the new window shares no line with the last; in the replaced case nothing was lost and there is no slow consumer to chase. It can also fire once with nothing lost when exactly one window's worth of new lines arrives between polls. Each gap is also a `Warn` log naming the agent and the skipped line count, and the next `agent.log` chunk carries a `gap` field; `crux logs -f` and `crux run` print it on stderr as `crux: output NAME: log stream skipped …`. | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
 | Kick errors | `crux.agent.kick.outcomes` with `outcome=error` / all kick outcomes; group by `agent.role`. Track `cancelled` separately: it is work dropped by an agent restart or an operator pause or stop, not a delivery error. | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
 | Watchdog actions | `crux.watchdog.restarts` by `outcome` and `crux.watchdog.escalations` are event counts, not failure ratios: a restart is the watchdog already reacting, and any escalation means an agent hit the crash-loop cap and is paused until an operator resumes it. A rising `wedged_timeout` or `failed` rate means the restart path itself is suspect. `crux.watchdog.liveness.transitions` shows which classes agents are falling from and to; flapping (repeated transitions on one agent) shows as a high transition rate. | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
 | Callback failures | `crux.callback.requests` with `status_class=5xx` / all callback requests; inspect `capability` and `code`, and review 4xx refusals separately. Requests that never reach the callback server are not counted. | [Is the hive callback reachable?](agent-not-working.md#2-is-the-hive-callback-reachable) |
 | Substrate kick failures | `crux.substratebridge.requests` with `status_class=5xx` / all bridge requests, and the same ratio for `crux.substratebroker.requests`; group by `route` and `code`. Review broker `forbidden` and `unprocessable` separately: they are usually writes the broker refused, but a sudden rise in `forbidden` across all routes can mean the egress gateway path is broken. | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
+| Lane broker failures | `crux.lanes.operations` with `outcome` in `unavailable`, `timeout` or `error` / all lane operations; group by `lane.operation` and `lane.id`. `empty` is an idle claim, not a failure; review `invalid`, `forbidden`, `conflict`, `cursor`, `stale` and `capacity` separately as caller-side refusals. A burst of `unavailable` across every operation means the NATS connection is down: look for the broker's disconnect log line. | [Is the server up?](agent-not-working.md#1-is-the-server-up) |
+| Lane backlog | `crux.lanes.pending` by `lane.id`: leases held but not acknowledged, summed over the lane's delivery groups. A value that stays pinned while claims return `capacity` means every group is at its `max_pending` ceiling: work is arriving faster than consumers ack. A value that stays nonzero while claims return `empty` means leases are held but idle (consumers stalled mid-lease). A lane whose point disappears is unreadable, not empty — check the broker's disconnect log line. | [Is the server up?](agent-not-working.md#1-is-the-server-up) |
 | Inference failures | `crux.proxy.inference.requests` with `status_class=5xx` / all inference requests; inspect `outcome` and 4xx separately. | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
 
-For slow serve, kick, callback, substrate or inference operations, inspect the matching
+For slow serve, kick, callback, substrate, lane or inference operations, inspect the matching
 `duration` histogram by its attributes and follow the same investigation link.
 Inference retries and timeouts are event counts, not necessarily failed
 requests: several retries can belong to one request, and an idle timeout can

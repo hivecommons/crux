@@ -24,7 +24,9 @@ resolves on PATH: `tmux`, or `crux-tmux` when `CRUX_SESSION_BACKEND` selects
 the libghostty backend, see `docs/crux-tmux.md`). When that program cannot be
 found, or `CRUX_SESSION_BACKEND` names a backend the server does not know, the
 endpoint answers 503 with `error` and `code` set, so a failing health check
-can mean agents cannot start.
+can mean agents cannot start. When the server serves the lane
+routes it also carries `lanes` (`connected`), and answers 503 while the lane
+broker's NATS connection is down.
 
 | Observation | Meaning | Action |
 | --- | --- | --- |
@@ -35,6 +37,7 @@ can mean agents cannot start.
 | a `background_loops` entry has `stale: true` | That loop has not completed a tick in over 3× its `interval_seconds`: it is wedged or dead, though health still answers 200 | Read the server log for that loop's last lines, then restart `crux serve`; `interval_seconds: 0` is never marked stale |
 | `/v1/health` returns 503 with an `error` starting with `tmux not found on PATH:` or `crux-tmux not found on PATH:` and an empty `tmux` field | The program that hosts agent sessions (`tmux`, or `crux-tmux` under `CRUX_SESSION_BACKEND=libghostty`) is missing from the server's PATH, so no agent can start | Install the program the error names, or fix the PATH the server runs with, then restart it; for the libghostty backend see `docs/crux-tmux.md` |
 | `/v1/health` returns 503 with an `error` naming `CRUX_SESSION_BACKEND` | `CRUX_SESSION_BACKEND` is set to a value other than `tmux` or `libghostty`, so the server cannot tell what to run sessions on | Fix or unset `CRUX_SESSION_BACKEND` in the server's environment, then restart it |
+| `/v1/health` returns 503 with `error` `lane broker unavailable` and `lanes.connected` false (only on a server configured for lanes) | The NATS server behind the lane broker is unreachable, so every lane route (publish, claim, ack/nack/renew, replay, recover) answers 503 | Restore the NATS server the broker URL points at; the connection retries forever and health returns to 200 on its own once NATS answers. The server log shows when it dropped (`lanes: broker connection lost; reconnecting`) and when it came back (`lanes: broker connection restored`) |
 | 401 / 403 | Missing or wrong bearer token | Pass the token the server was started with |
 
 ## 2. Is the hive callback reachable?
@@ -53,6 +56,12 @@ socket env var). `/v1/health` then carries a `hive_callback` object.
 crux --server "$CRUX_SERVER" ps
 crux --server "$CRUX_SERVER" logs NAME
 ```
+
+If `crux logs -f` or `crux run` prints `crux: output NAME: log stream skipped
+N lines (CAUSE)` (or `skipped an unknown number of lines`) on stderr, the
+stream lost lines at that point: stdout has a hole there, not a quiet agent.
+The causes and the matching `crux.serve.logs.follow.gaps` counter are
+described in the [log follow gaps signal](signals.md#user-impact-signals).
 
 The watchdog classifies each agent pane. `crux ps` does not print the pane
 class; it shows state, paused, restart count, busy condition and start

@@ -388,12 +388,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	s.mu.Unlock()
 	now := s.now()
 	h := api.Health{Version: api.Version, Agents: len(s.Runtime.AllStatuses()), Background: background, StartedAt: s.started, UptimeSeconds: now.Sub(s.started).Seconds()}
-	// Loop liveness comes from the runtime when it reports heartbeats, so a
-	// loop wedged mid-tick reads as stale here rather than staying a name on
-	// the boot-time Background list (#260).
-	if rep, ok := s.Runtime.(crux.BackgroundLoopReporter); ok {
-		h.BackgroundLoops = loopLiveness(rep.BackgroundLoopStatuses(), now)
-	}
+	h.BackgroundLoops = s.backgroundLoops(now)
 	if s.HiveCallback != nil {
 		hc := s.HiveCallback()
 		h.HiveCallback = &hc
@@ -408,6 +403,20 @@ func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 		h.Code = api.CodeUnavailable
 	} else {
 		h.Tmux = path
+	}
+	if s.Lanes != nil {
+		connected := s.Lanes.Connected()
+		h.Lanes = &api.LaneHealth{Connected: connected}
+		if !connected {
+			// Same contract as the tmux check: every lane route is a 503
+			// "lane broker unavailable" while the broker is disconnected,
+			// so health must not answer 200 for half the API surface.
+			status = http.StatusServiceUnavailable
+			if h.Code == "" {
+				h.Error = "lane broker unavailable"
+				h.Code = api.CodeUnavailable
+			}
+		}
 	}
 	s.writeJSON(w, status, h)
 }
