@@ -87,11 +87,14 @@ func TestPinUnopenableEntry_PinsDirWithoutReadBit(t *testing.T) {
 	if mode&os.ModeSetgid == 0 || mode&os.ModeSticky == 0 {
 		t.Fatalf("mode = %v, want the setgid and sticky bits kept", mode)
 	}
-	if err := chmod(0o770 | os.ModeSetgid | os.ModeSticky); err != nil {
-		t.Fatalf("chmod through pinned parent: %v", err)
-	}
+	// chown before chmod, the order fixEntry uses: darwin clears the setgid
+	// bit on any chown by a non-root caller, directories included, so a
+	// chmod followed by a chown would lose the bit this test checks.
 	if err := chown(os.Getuid(), os.Getgid()); err != nil {
 		t.Fatalf("chown through pinned parent: %v", err)
+	}
+	if err := chmod(0o770 | os.ModeSetgid | os.ModeSticky); err != nil {
+		t.Fatalf("chmod through pinned parent: %v", err)
 	}
 	info, err := os.Stat(entry)
 	if err != nil {
