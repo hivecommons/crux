@@ -100,10 +100,12 @@ RECORD="$(awk -v heads="$(accepted_headings)" '
   cur in want { print }
 ' "$CHANGELOG")"
 
-# recorded <label> <decl> — some accepted section has one line carrying
-# both the surface label and the declaration text.
+# recorded <label> <decl>: some accepted section has one line carrying
+# both the surface label and the declaration text, each exactly, in
+# backticks. The backticks are part of the match, so `A int64` does not
+# record `A int` and `mech2` does not record `mech`.
 recorded() {
-  [ -n "$RECORD" ] && printf '%s\n' "$RECORD" | grep -F -- "$2" | grep -F -- "$1" >/dev/null
+  [ -n "$RECORD" ] && printf '%s\n' "$RECORD" | grep -F -- "\`$2\`" | grep -F -- "\`$1\`" >/dev/null
 }
 
 # build_module <tree|rev> [rev] — assemble the throwaway module with one

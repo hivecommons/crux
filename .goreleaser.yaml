@@ -112,7 +112,7 @@ release:
   header: |
     Mechanism API changes this release:
 
-    {{ include "runbooks/API-CHANGELOG.md" }}
+    {{ mustReadFile "runbooks/API-CHANGELOG.md" }}
   footer: |
     ---
     Crux is developed in [hivecommons/crux](https://github.com/hivecommons/crux).

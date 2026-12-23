@@ -69,8 +69,9 @@ a released line is removed or changed, or when an addition is not recorded
 under "Unreleased" in `runbooks/API-CHANGELOG.md`. A breaking change
 before a major release additionally needs a maintainer decision on an
 issue. What v1.0 requires of these packages is defined in
-`runbooks/ROADMAP.md` ("The stability bar"). The deprecation window
-remains review-enforced.
+`runbooks/ROADMAP.md` ("The stability bar"). The deprecation window and the rule against adding a method to an existing
+exported interface remain review-enforced: the gate sees such a method as
+an ordinary addition.
 
 ## Releases
 

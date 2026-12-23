@@ -591,8 +591,9 @@ written policy in CONTRIBUTING.md ("The mechanism contract") and, since
 crux#251, a CI check: `.github/scripts/check-mechanism-api.sh` renders the
 exported surface of the four mechanisms with `go doc`, compares it with the
 last tagged release, and fails a pull request that removes or changes a
-released line, or adds an unrecorded one. The deprecation window (how long
-a `// Deprecated:` symbol must survive) stays review-enforced.
+released line, or adds an unrecorded one. The deprecation window (how long a `// Deprecated:` symbol must survive)
+and the rule against adding a method to an existing exported interface
+stay review-enforced: the gate sees such a method as an ordinary addition.
 
 ## The stability bar: the v0 promise and v1.0
 
@@ -612,13 +613,18 @@ contract above exactly as a 1.x line would be:
   `Profile` types in `sandbox/profile.go` is removed or changed in place,
   and no method is added to an existing exported interface, outside a
   major-version decision.
-- The promise is enforced by CI, not by review alone: the `mechanism-api`
-  job (`.github/scripts/check-mechanism-api.sh`) renders the exported
-  surface of the four mechanisms with `go doc`, compares it with the last
-  tagged release, and fails a pull request that loses or changes a
-  released line or adds an unrecorded one.
+- Removals and in-place changes are enforced by CI, not by review alone:
+  the `mechanism-api` job (`.github/scripts/check-mechanism-api.sh`)
+  renders the exported surface of the four mechanisms with `go doc`,
+  compares it with the last tagged release, and fails a pull request that
+  loses or changes a released line or adds an unrecorded one.
   `runbooks/API-CHANGELOG.md` is the record: every addition and every
   removal has an entry there, and every release's notes embed it.
+- A method added to an existing exported interface is the one clause the
+  gate cannot tell apart: it sees the new method as an ordinary addition
+  and passes it once it is recorded. That clause stays review-enforced:
+  the reviewer of an `API-CHANGELOG.md` entry checks that the new line is
+  not a method on an interface that already shipped.
 - A breaking change before v1.0 is a maintainer decision, recorded on an
   issue, with every lost line listed in the changelog entry that ships it.
   The gate makes such a change impossible to miss, not impossible to make.
