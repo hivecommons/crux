@@ -277,3 +277,26 @@ func TestKickQueue_FailuresAreLogged(t *testing.T) {
 		waitForLog(t, logged, "queue is full", kqTestAgent)
 	})
 }
+
+// The queued-kick instruments must be created before the queue mutex is
+// taken. The OTel SDK runs the gauge callbacks under its pipeline mutex,
+// those callbacks take q.mu, and creating an instrument takes the same
+// pipeline mutex (hivecommons/crux#241).
+func TestKickQueueLockForEnqueueCreatesInstrumentsBeforeLocking(t *testing.T) {
+	var q kickQueue
+	lockFree := false
+	q.lockForEnqueue(func() {
+		if q.mu.TryLock() {
+			lockFree = true
+			q.mu.Unlock()
+		}
+	})
+	initialised := q.pending != nil
+	q.mu.Unlock()
+	if !lockFree {
+		t.Fatal("instruments were created while the kick queue mutex was held")
+	}
+	if !initialised {
+		t.Fatal("lockForEnqueue did not initialise the queue")
+	}
+}

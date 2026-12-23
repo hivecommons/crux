@@ -103,6 +103,16 @@ func registerKickQueueForMetrics(q *kickQueue) {
 	_ = globalKickQueueMetrics()
 }
 
+// ensureKickQueueMetrics creates the global queued-kick instruments if they
+// do not exist yet.
+func ensureKickQueueMetrics() { _ = globalKickQueueMetrics() }
+
+func (q *kickQueue) lockForEnqueue(ensureInstruments func()) {
+	q.mu.Lock()
+	q.initLocked()
+	ensureInstruments()
+}
+
 var globalKickQueueMetrics = sync.OnceValue(func() kickQueueMetrics {
 	return newKickQueueMetrics(otel.Meter(spanInstrumentationName), kickQueueRegistrySnapshots)
 })

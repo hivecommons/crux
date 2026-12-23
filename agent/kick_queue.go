@@ -214,8 +214,7 @@ func (m *Manager) enqueueKickLocked(name, kickID, message string) (string, error
 		return "", fmt.Errorf("%w: %q", crux.ErrInvalidKickID, kickID)
 	}
 	q := &m.kickQueue
-	q.mu.Lock()
-	q.initLocked()
+	q.lockForEnqueue(ensureKickQueueMetrics)
 	if q.emit == nil {
 		q.emit = m.emitKickEvent
 	}
