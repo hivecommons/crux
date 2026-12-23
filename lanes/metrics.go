@@ -25,8 +25,9 @@ import (
 const (
 	instrumentationName = "github.com/hivecommons/crux/lanes"
 
-	opDurationMetric = "crux.lanes.operation.duration"
-	opOutcomeMetric  = "crux.lanes.operations"
+	opDurationMetric   = "crux.lanes.operation.duration"
+	opOutcomeMetric    = "crux.lanes.operations"
+	pendingGaugeMetric = "crux.lanes.pending"
 
 	laneUnknown = "unknown"
 
@@ -135,6 +136,42 @@ func (m laneMetrics) record(operation, lane string, d time.Duration, err error) 
 	ctx := context.Background()
 	m.duration.Record(ctx, d.Seconds(), attrs)
 	m.outcomes.Add(ctx, 1, attrs)
+}
+
+// registerPendingGauge exposes the queue-depth signal hivecommons/crux#252
+// asked for: leases held but not yet acknowledged, per lane. The callback
+// derives the count from the durable group state at collection time, so it
+// survives broker restarts and stays correct across replicas instead of
+// tracking a process-local delta. Only configured lanes are observed, and
+// lane.id stays the sole attribute, so caller input never adds a series.
+// Constructor and registration errors are dropped as in newLaneMetrics: they
+// only arise from an invalid instrument name, which is a constant here.
+func (b *Broker) registerPendingGauge(meter metric.Meter) {
+	gauge, err := meter.Int64ObservableGauge(pendingGaugeMetric,
+		metric.WithUnit("{lease}"),
+		metric.WithDescription("Lane leases held but not acknowledged, by lane, summed over the lane's delivery groups."))
+	if err != nil {
+		return
+	}
+	reg, err := meter.RegisterCallback(func(ctx context.Context, o metric.Observer) error {
+		ctx, cancel := context.WithTimeout(ctx, b.cfg.Timeout)
+		defer cancel()
+		now := b.now().UTC()
+		for _, lane := range b.cfg.Lanes {
+			pending, ok := b.lanePending(ctx, lane.ID, lane.Groups, now)
+			// A lane whose group state cannot be read is omitted for this
+			// collection: reporting zero would pass a broken or busy queue
+			// off as an empty one.
+			if ok {
+				o.ObserveInt64(gauge, pending, metric.WithAttributes(attrLane.String(lane.ID)))
+			}
+		}
+		return nil
+	}, gauge)
+	if err != nil {
+		return
+	}
+	b.pendingGauge = reg
 }
 
 // connectionHandlers log NATS disconnects and reconnects. With
