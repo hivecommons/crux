@@ -165,8 +165,9 @@ surface_lines() {
     /^[[:space:]]*$/ { next }             # blank
     /^[[:space:]]*\/\// { next }          # comment lines
     /^ / { next }                         # doc prose (space-indented)
-    /^package / { next }                  # package header
-    /^[A-Z]+$/ { next }                   # section headers
+    /^package / { inpkg = 1; next }       # package header; the package
+    /^[A-Z]+$/ { inpkg = 0; next }        # doc follows unindented, up to
+    inpkg { next }                        # the first section header
     {
       i = index($0, "//")                 # trailing comment, but only
       if (i > 0) {                        # when no string literal opens

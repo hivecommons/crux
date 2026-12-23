@@ -109,7 +109,7 @@ release:
   # crux#251: the release notes carry the mechanism API record. The
   # changelog's latest section at tag time is this release's (CONTRIBUTING,
   # "Releases": Unreleased is renamed to the tag before tagging).
-  header_template: |
+  header: |
     Mechanism API changes this release:
 
     {{ include "runbooks/API-CHANGELOG.md" }}
