@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+
+	"github.com/hivecommons/crux/telemetry"
 )
 
 // logLevelEnvVar names the environment default for --log-level: the level the
@@ -36,6 +38,11 @@ func parseLogLevel(s string) (slog.Level, error) {
 // runtime (runtime.go) and `crux serve` (serve.go) write their operational
 // records through. Both previously hardcoded LevelWarn here; the level now
 // comes from e.logLevel, which Run resolves from --log-level / CRUX_LOG_LEVEL.
+// The handler is wrapped in the telemetry bridge (hivecommons/crux#254): when
+// the OTLP environment names a logs endpoint, each record also reaches the
+// collector through the OTel logs signal; without one the bridge returns the
+// text handler unchanged and stderr output is byte-for-byte what it was.
 func (e *Env) stderrLogger() *slog.Logger {
-	return slog.New(slog.NewTextHandler(e.Stderr, &slog.HandlerOptions{Level: e.logLevel}))
+	return slog.New(telemetry.SlogHandler("crux",
+		slog.NewTextHandler(e.Stderr, &slog.HandlerOptions{Level: e.logLevel})))
 }

@@ -3,6 +3,7 @@ package hivecap
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -600,7 +601,7 @@ func TestPolicyWithoutSource(t *testing.T) {
 	if p.RepoAutoMergeEnabled("o/merge") {
 		t.Fatal("auto-merge allowed without a source")
 	}
-	WatchPolicy(context.Background(), p, time.Millisecond, func(callback.Policy) { t.Fatal("applied without a source") })
+	WatchPolicy(context.Background(), p, time.Millisecond, func(callback.Policy) { t.Fatal("applied without a source") }, nil)
 }
 
 // WatchPolicy applies the first snapshot and each change, not repeats.
@@ -613,7 +614,7 @@ func TestWatchPolicyAppliesChanges(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		WatchPolicy(ctx, p, time.Millisecond, func(pol callback.Policy) { applied <- pol })
+		WatchPolicy(ctx, p, time.Millisecond, func(pol callback.Policy) { applied <- pol }, nil)
 	}()
 	first := <-applied
 	if first.DeadSessionRecoveryOwnedElsewhere == nil || *first.DeadSessionRecoveryOwnedElsewhere {
@@ -634,6 +635,183 @@ func TestWatchPolicyAppliesChanges(t *testing.T) {
 	}
 }
 
+// ctxPolicy is a policy source that fails once its context is cancelled, the
+// way the real client does at shutdown.
+type ctxPolicy struct{ *direct }
+
+func (c *ctxPolicy) Policy(ctx context.Context) (callback.Policy, error) {
+	if err := ctx.Err(); err != nil {
+		return callback.Policy{}, err
+	}
+	return callback.Policy{}, nil
+}
+
+// A refresh that fails only because the watch's own context ended is not a
+// policy failure: a clean shutdown reports nothing.
+func TestWatchPolicyShutdownReportsNothing(t *testing.T) {
+	p := New(&ctxPolicy{direct: &direct{}}, time.Second).Policy
+	rep := &watchReporter{seen: make(chan struct{}, 8)}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	applied, done := 0, make(chan struct{})
+	go func() {
+		defer close(done)
+		WatchPolicy(ctx, p, time.Millisecond, func(callback.Policy) { applied++ }, rep)
+	}()
+	<-done
+	if applied != 0 {
+		t.Fatalf("applied %d times on a cancelled watch", applied)
+	}
+	select {
+	case <-rep.seen:
+		t.Fatal("shutdown reported a condition")
+	default:
+	}
+}
+
+// WatchPolicy reports the transition to refresh-failing as a condition under
+// its own key — with the last error, the failure count and the age of the
+// snapshot being enforced — clears it on recovery, and does not repeat
+// itself while the failure lasts. Nothing else flags this: a refusal hive
+// itself made keeps the endpoint watch clear, so without this condition a
+// snapshot goes stale silently.
+func TestWatchPolicyReportsStaleSnapshot(t *testing.T) {
+	owned := false
+	d := &policyDirect{direct: &direct{}, policy: callback.Policy{DeadSessionRecoveryOwnedElsewhere: &owned}}
+	p := New(d, time.Second).Policy
+	ctx, cancel := context.WithCancel(context.Background())
+	applied := make(chan callback.Policy, 16)
+	rep := &watchReporter{seen: make(chan struct{}, 8)}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		WatchPolicy(ctx, p, time.Millisecond, func(pol callback.Policy) { applied <- pol }, rep)
+	}()
+	if first := <-applied; first.DeadSessionRecoveryOwnedElsewhere == nil {
+		t.Fatal("first snapshot not applied")
+	}
+
+	d.set(callback.Policy{}, errors.New("hive down"))
+	<-rep.seen
+	// Still failing: a second Observe must not follow; wait a few polls.
+	settle := time.NewTimer(20 * time.Millisecond)
+	select {
+	case <-rep.seen:
+		t.Fatal("repeated Observe while refreshes kept failing")
+	case <-settle.C:
+	}
+	d.set(callback.Policy{}, nil)
+	<-rep.seen
+	cancel()
+	<-done
+
+	rep.mu.Lock()
+	defer rep.mu.Unlock()
+	if len(rep.observed) != 1 || len(rep.cleared) != 1 {
+		t.Fatalf("observed %v cleared %v", rep.observed, rep.cleared)
+	}
+	prefix := callback.ConditionClassUnavailable + "/" + WatchPolicyConditionKey + ": " + policyFailingMessage(true) + " [error=hive down failed_refreshes=1 snapshot_age="
+	if !strings.HasPrefix(rep.observed[0], prefix) {
+		t.Errorf("observe\n got %s\nwant prefix %s", rep.observed[0], prefix)
+	}
+	if rep.cleared[0] != callback.ConditionClassUnavailable+"/"+WatchPolicyConditionKey {
+		t.Errorf("clear %s", rep.cleared[0])
+	}
+}
+
+// A refresh failing before any snapshot was fetched reports too, with the
+// no-snapshot message and diagnostics: the runtime is on its own
+// configuration and hive's policy never reaches it.
+func TestWatchPolicyReportsFailingRefreshWithoutASnapshot(t *testing.T) {
+	d := &policyDirect{direct: &direct{}}
+	d.set(callback.Policy{}, fmt.Errorf("%w: GET /v1/policy", callback.ErrUnauthorized))
+	p := New(d, time.Second).Policy
+	rep := &watchReporter{seen: make(chan struct{}, 8)}
+	applied := make(chan callback.Policy, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		WatchPolicy(ctx, p, time.Millisecond, func(pol callback.Policy) { applied <- pol }, rep)
+	}()
+	<-rep.seen
+	cancel()
+	<-done
+	select {
+	case pol := <-applied:
+		t.Fatalf("applied a snapshot without a successful refresh: %+v", pol)
+	default:
+	}
+
+	rep.mu.Lock()
+	defer rep.mu.Unlock()
+	want := callback.ConditionClassUnavailable + "/" + WatchPolicyConditionKey + ": " + policyFailingMessage(false) +
+		" [error=" + fmt.Errorf("%w: GET /v1/policy", callback.ErrUnauthorized).Error() + " failed_refreshes=1 snapshot=none]"
+	if len(rep.observed) != 1 || rep.observed[0] != want {
+		t.Fatalf("observed %v, want [%s]", rep.observed, want)
+	}
+}
+
+// A hive that answers not_configured before any snapshot was fetched is the
+// nil seam a capability hive does not have stands in for, not an outage: no
+// condition, ever.
+func TestWatchPolicyNotConfiguredWithoutASnapshotIsSilent(t *testing.T) {
+	d := &policyDirect{direct: &direct{}}
+	d.set(callback.Policy{}, callback.ErrNotConfigured)
+	p := New(d, time.Second).Policy
+	rep := &watchReporter{seen: make(chan struct{}, 8)}
+	applied := make(chan callback.Policy, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		WatchPolicy(ctx, p, time.Millisecond, func(pol callback.Policy) { applied <- pol }, rep)
+	}()
+	settle := time.NewTimer(30 * time.Millisecond)
+	select {
+	case <-rep.seen:
+		t.Fatal("not_configured before any snapshot reported a condition")
+	case <-settle.C:
+	}
+	cancel()
+	<-done
+	select {
+	case pol := <-applied:
+		t.Fatalf("applied a snapshot without a successful refresh: %+v", pol)
+	default:
+	}
+}
+
+// A policy capability dropped after a snapshot was fetched leaves the
+// runtime enforcing a stale snapshot, so from then on not_configured reports
+// like any other failure.
+func TestWatchPolicyNotConfiguredAfterASnapshotReports(t *testing.T) {
+	owned := false
+	d := &policyDirect{direct: &direct{}, policy: callback.Policy{DeadSessionRecoveryOwnedElsewhere: &owned}}
+	p := New(d, time.Second).Policy
+	ctx, cancel := context.WithCancel(context.Background())
+	applied := make(chan callback.Policy, 16)
+	rep := &watchReporter{seen: make(chan struct{}, 8)}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		WatchPolicy(ctx, p, time.Millisecond, func(pol callback.Policy) { applied <- pol }, rep)
+	}()
+	<-applied
+	d.set(callback.Policy{}, callback.ErrNotConfigured)
+	<-rep.seen
+	cancel()
+	<-done
+
+	rep.mu.Lock()
+	defer rep.mu.Unlock()
+	prefix := callback.ConditionClassUnavailable + "/" + WatchPolicyConditionKey + ": " + policyFailingMessage(true) +
+		" [error=" + callback.ErrNotConfigured.Error() + " failed_refreshes=1 snapshot_age="
+	if len(rep.observed) != 1 || !strings.HasPrefix(rep.observed[0], prefix) {
+		t.Fatalf("observed %v, want one with prefix %s", rep.observed, prefix)
+	}
+}
+
 // The zero and nil forms of Policy are safe and answer the defaults.
 func TestPolicyEdges(t *testing.T) {
 	if p := NewPolicy(nil, 0); p.timeout != callback.DefaultTimeout || p.src != nil {
@@ -646,23 +824,32 @@ func TestPolicyEdges(t *testing.T) {
 	if _, ok := nilPolicy.Snapshot(); ok || nilPolicy.RepoAutoMergeEnabled("o/merge") || nilPolicy.GatewayBackend("x") {
 		t.Fatal("nil policy answered")
 	}
+	if _, ok := nilPolicy.refreshedAgo(); ok {
+		t.Fatal("nil policy has a snapshot age")
+	}
 	if v, c := nilPolicy.BuildInfo(); v != "unknown" || c != "unknown" {
 		t.Fatalf("nil BuildInfo = %s %s", v, c)
 	}
-	WatchPolicy(context.Background(), nilPolicy, 0, func(callback.Policy) { t.Fatal("nil policy applied") })
+	WatchPolicy(context.Background(), nilPolicy, 0, func(callback.Policy) { t.Fatal("nil policy applied") }, nil)
 
 	d := &policyDirect{direct: &direct{}}
 	p := NewPolicy(d, time.Second)
+	if _, ok := p.refreshedAgo(); ok {
+		t.Fatal("snapshot age before the first refresh")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	if _, err := p.Refresh(ctx); err != nil {
 		t.Fatalf("Refresh with a deadline: %v", err)
 	}
-	WatchPolicy(context.Background(), p, 0, nil)
+	if age, ok := p.refreshedAgo(); !ok || age < 0 || age > time.Minute {
+		t.Fatalf("snapshot age after a refresh = %v, %v", age, ok)
+	}
+	WatchPolicy(context.Background(), p, 0, nil, nil)
 	done, stop := context.WithCancel(context.Background())
 	stop()
 	applied := 0
-	WatchPolicy(done, p, 0, func(callback.Policy) { applied++ })
+	WatchPolicy(done, p, 0, func(callback.Policy) { applied++ }, nil)
 	if applied != 1 {
 		t.Fatalf("applied %d times before a cancelled watch returned, want 1", applied)
 	}
