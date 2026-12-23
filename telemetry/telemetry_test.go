@@ -171,7 +171,7 @@ func TestInitExportsToCollectorOnShutdown(t *testing.T) {
 	}
 	// WithAttrs and WithGroup ride along: the group prefix reaches the
 	// wrapped handler exactly as it would without the bridge.
-	grouped := logger.WithGroup("g").WithAttrs([]slog.Attr{slog.String("pre", "set")})
+	grouped := logger.WithGroup("g").With(slog.String("pre", "set"))
 	grouped.Warn("grouped check", "x", 1)
 	if !strings.Contains(stderr.String(), "g.pre=set") || !strings.Contains(stderr.String(), "g.x=1") {
 		t.Fatalf("WithGroup/WithAttrs must pass through unchanged: %q", stderr.String())
