@@ -77,9 +77,8 @@ type Server struct {
 	// Runtime is what every route acts on.
 	Runtime crux.Runtime
 	// Token, when non-empty, is required as a bearer token on every request.
-	Token string
-	// Version is the build reported on Health.Build (#279); empty names none.
-	Version string
+	Token   string
+	Version string // build reported on Health.Build (#279); empty names none
 	// Logger receives request errors; nil discards.
 	Logger *slog.Logger
 	// PollInterval is the follow/state-watch cadence; zero means
