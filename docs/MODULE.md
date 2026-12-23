@@ -93,6 +93,9 @@ backend: copilot
 model: claude-sonnet-4-6
 ```
 
+Every key both shapes accept, with its default and which backends honor
+it, is in [`agent-definitions.md`](agent-definitions.md).
+
 Then:
 
 ```sh

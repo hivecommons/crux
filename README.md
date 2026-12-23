@@ -126,6 +126,11 @@ spec:
 YAML
 ```
 
+That file shows the two keys every definition needs. The full schema —
+every key both the portable document and the bare per-agent file accept,
+with defaults and which backends honor each — is in
+[`docs/agent-definitions.md`](docs/agent-definitions.md).
+
 Then run it:
 
 ```sh
@@ -326,6 +331,12 @@ the global `--socket`; it sets the listening socket for `crux serve --socket`.
 
 Current release: v0.5.0. This is early software.
 
+Releases are the consumer surface for the install paths above: one is cut
+from `main` every two weeks whenever anything user-visible has merged —
+the policy, including what tags do and do not promise, is in
+[CONTRIBUTING.md](CONTRIBUTING.md#releases). Hive itself consumes crux on
+`main` by pseudo-version pin, not through releases.
+
 What works today: the `crux` CLI (`run`, `ps`, `logs`, `kick`, `stop`),
 `crux serve` with its HTTP+JSON API and Go client, remote mode with
 `--server`, and the release train (archives, container image, cosign
@@ -358,10 +369,10 @@ What is not there yet:
   [`runbooks/ROADMAP.md`](runbooks/ROADMAP.md#non-goals)). The opt-in
   [lane routes](#opt-in-lane-routes) draw the one boundary Crux does keep:
   a per-project credential, separate from the admin socket and token.
-- Standalone `crux run` does not set up the proxy, tool approval or
-  sandbox for you. The governance crux does ship standalone is the four Go
-  packages in [Governance without Hive](#governance-without-hive), not
-  `crux run` features.
+- Standalone `crux run` does not set up the proxy, tool approval, sandbox
+  or model routing for you. The governance crux does ship standalone is the
+  four Go packages in [Governance without Hive](#governance-without-hive),
+  not `crux run` features.
 
 The staged split was tracked in
 [hivecommons/hive#14138](https://github.com/hivecommons/hive/issues/14138),
@@ -438,7 +449,7 @@ Routes that mirror a CLI verb:
 | `/v1/agents` | POST | Add a definition and start it (`crux run`). |
 | `/v1/agents/{name}` | GET | One agent's status. |
 | `/v1/agents/{name}` | DELETE | Forget an agent's definition. |
-| `/v1/agents/{name}/logs` | GET | Recent output. `?source=pane\|buffer\|full`, `?n=`, `?follow=1` streams. |
+| `/v1/agents/{name}/logs` | GET | Recent output. `?source=pane\|buffer\|full`, `?n=`, `?follow=1` streams; a chunk that follows lost lines carries `gap` (`cause`, and `lines` when the count is known). |
 | `/v1/agents/{name}/kick` | POST | Send work (`crux kick`). |
 | `/v1/agents/{name}/kick` | GET | State of the last async kick. |
 | `/v1/agents/{name}/stop` | POST | Stop it (`crux stop`). |
@@ -586,9 +597,15 @@ a refusal.
   their text.
 - `skillreg`: a local registry of named, versioned agent skills.
 - `inference`: works out where an agent's model calls go and how they log
-  in.
+  in. This layer — with `openrouter` and `watsonx` below — is
+  deliberately Hive-coupled plumbing, not supported surface: Hive wires
+  the routes and owns the provider credentials, and a plain `crux run`
+  turns none of it on (see "The inference layer stays Hive-coupled
+  plumbing" in [`runbooks/ROADMAP.md`](runbooks/ROADMAP.md)).
 - `openrouter`: the OpenRouter scan-to-fund flow that gets a scoped key.
+  Hive-coupled plumbing, same scope as `inference`.
 - `watsonx`: swaps an IBM Cloud API key for a short-lived IAM token.
+  Hive-coupled plumbing, same scope as `inference`.
 - `watchdog`: the per-agent liveness and readiness loop that heals stalls.
 - `trajectory`: a second-model check that an agent is still on task.
 - `logscrub`: a log handler that masks tokens and other secrets.
@@ -624,8 +641,8 @@ file-size ratchet, a `crux serve` smoke and a goreleaser snapshot.
 
 Commits must be signed off (`git commit -s`, the DCO), and PR titles start
 with an emoji: ✨ feature, 🐛 fix, 📖 docs, 🌱 chore, ⚠️ breaking. Releases
-are cut by pushing a `vX.Y.Z` tag here; Hive picks a release up with
-`go get github.com/hivecommons/crux@vX.Y.Z`.
+are cut by pushing a `vX.Y.Z` tag here; when Hive wants a specific tag
+instead of `main`, it runs `go get github.com/hivecommons/crux@vX.Y.Z`.
 
 Questions? Join the [Hive Commons Discord](https://hivecommons.dev/discord).
 Want to see the hive at work? [Watch the hive live on Twitch](https://www.twitch.tv/hivecommons).
