@@ -4,7 +4,8 @@ Use these signals to locate user impact, then follow the linked incident steps.
 The `crux` binary exports metrics over OTLP/HTTP when an OTLP endpoint is
 configured and metrics are enabled. Without an SDK provider, instruments are
 no-ops. Hive running Crux in-process installs its own telemetry provider; the
-callback instruments are recorded by the process serving the callback API.
+callback instruments are recorded by the process serving the callback API,
+and the contained-run instruments by the process serving `/v1/runs`.
 Missing data is not proof of health: check the exporter, collection and whether
 that component receives traffic. No metrics backend or alert thresholds are
 assumed here.
@@ -22,6 +23,8 @@ in a row have the same attributes.
 | `crux.serve.auth.rejections` | Counter | `reason` |
 | `crux.agent.kick.outcomes` | Counter | `agent.role`, `outcome` |
 | `crux.agent.kick.duration` | Histogram | `agent.role`, `outcome` |
+| `crux.runs.outcomes` | Counter | `outcome` |
+| `crux.runs.duration` | Histogram | `outcome` |
 | `crux.callback.requests` | Counter | `capability`, `status_class`, `code` |
 | `crux.callback.request.duration` | Histogram | `capability`, `status_class`, `code` |
 | `crux.proxy.inference.requests` | Counter | `status_class`, `outcome` |
@@ -47,6 +50,17 @@ Attribute domains:
   dropped by an agent restart or by an operator pause or stop while delivery
   was in flight, not a delivery error; `ok` can include a
   deferred kick, not just immediate delivery.
+- Run `outcome` is a contained run's terminal status: `completed`, `failed`,
+  `cancelled`, or `unfinished`. `completed` means the command ran to its own
+  end — a non-zero exit is still `completed`; `failed` means the runtime
+  ended the run around the command (worktree provisioning refused, launch
+  refused, timeout, teardown); `cancelled` is the caller's own cancel;
+  `unfinished` means the exit was never learned, including a run still in
+  flight when the serving process stopped, which the next boot marks
+  `unfinished`. A reconciled run is counted without a duration point: its
+  true duration ended with the previous process and is not knowable. Each
+  failed or unfinished run also writes a Warn line naming the run and the
+  scrubbed reason to the serving process's log.
 - Callback `capability` is `tokens`, `github_rest`, `usage`, `canary`,
   `text`, `conditions`, `linear`, `pulls`, `policy`, `inference_routes`,
   `inference_activity`, `effects`, `agent_mint`, `bob`, `knowledge_advise`,
@@ -88,12 +102,13 @@ ratios, not SLOs or alert thresholds.
 | Serve errors | `crux.serve.requests` with `status_class=5xx` / all `crux.serve.requests`; group by `route` or `method` to localize. | [Is the server up?](agent-not-working.md#1-is-the-server-up) |
 | Serve authentication rejections | `crux.serve.auth.rejections` / (all `crux.serve.requests` + all `crux.serve.auth.rejections`); inspect `reason`. Rejected 401s never reach the request counter, so the 5xx ratio excludes them. | [Is the server up?](agent-not-working.md#1-is-the-server-up) |
 | Kick errors | `crux.agent.kick.outcomes` with `outcome=error` / all kick outcomes; group by `agent.role`. Track `cancelled` separately: it is work dropped by an agent restart or an operator pause or stop, not a delivery error. | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
+| Run failures | `crux.runs.outcomes` with `outcome=failed` or `outcome=unfinished` / all run outcomes. `failed` covers provisioning, launch, timeout and teardown failures; `unfinished` means the exit was never learned, so a spike usually coincides with `crux serve` restarts — check `uptime_seconds`. Each failed or unfinished run also logs a Warn line naming the run and the scrubbed reason to the server's stderr. | [Is the server up?](agent-not-working.md#1-is-the-server-up) |
 | Callback failures | `crux.callback.requests` with `status_class=5xx` / all callback requests; inspect `capability` and `code`, and review 4xx refusals separately. Requests that never reach the callback server are not counted. | [Is the hive callback reachable?](agent-not-working.md#2-is-the-hive-callback-reachable) |
 | Substrate kick failures | `crux.substratebridge.requests` with `status_class=5xx` / all bridge requests, and the same ratio for `crux.substratebroker.requests`; group by `route` and `code`. Review broker `forbidden` and `unprocessable` separately: they are usually writes the broker refused, but a sudden rise in `forbidden` across all routes can mean the egress gateway path is broken. | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
 | Inference failures | `crux.proxy.inference.requests` with `status_class=5xx` / all inference requests; inspect `outcome` and 4xx separately. | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
 
-For slow serve, kick, callback, substrate or inference operations, inspect the matching
-`duration` histogram by its attributes and follow the same investigation link.
+For slow serve, kick, contained-run, callback, substrate or inference operations, inspect
+the matching `duration` histogram by its attributes and follow the same investigation link.
 Inference retries and timeouts are event counts, not necessarily failed
 requests: several retries can belong to one request, and an idle timeout can
 occur after streaming starts. Inspect their rates by backend and status or

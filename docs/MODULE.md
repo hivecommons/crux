@@ -126,7 +126,11 @@ crux logs -f scout                       # follows over SSE
 
 The runtime records OpenTelemetry spans (`agent.send_kick`, …), the kick
 metrics and the contained-run lifecycle metrics (`crux.runs.outcomes`,
-`crux.runs.duration`) through the OTel API. The `crux` binary exports them
+`crux.runs.duration`) through the OTel API. Both run instruments carry a
+single `outcome` attribute — the run's terminal status (`completed`,
+`failed`, `cancelled` or `unfinished`); a run whose duration is not
+knowable, such as one marked unfinished by a restart, is counted without a
+duration point. The `crux` binary exports them
 over OTLP/HTTP only when the standard `OTEL_EXPORTER_OTLP_ENDPOINT` (or a
 per-signal `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` /
 `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`) is set; with none set nothing is
