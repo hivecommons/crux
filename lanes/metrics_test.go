@@ -235,3 +235,72 @@ func (s *syncBuffer) String() string {
 	defer s.mu.Unlock()
 	return s.buf.String()
 }
+
+// collectGauge returns pending-gauge points keyed by lane and checks every
+// point carries the lane attribute only.
+func collectGauge(t *testing.T, reader *sdkmetric.ManualReader) map[string]int64 {
+	t.Helper()
+	var rm metricdata.ResourceMetrics
+	if err := reader.Collect(context.Background(), &rm); err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]int64{}
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			if m.Name != pendingGaugeMetric {
+				continue
+			}
+			data, ok := m.Data.(metricdata.Gauge[int64])
+			if !ok {
+				t.Fatalf("%s is %T, want a gauge", m.Name, m.Data)
+			}
+			for _, dp := range data.DataPoints {
+				if dp.Attributes.Len() != 1 {
+					t.Fatalf("gauge attributes = %v, want lane.id only", dp.Attributes.ToSlice())
+				}
+				lane, _ := dp.Attributes.Value(attrLane)
+				out[lane.AsString()] = dp.Value
+			}
+		}
+	}
+	return out
+}
+
+func TestPendingGaugeTracksClaimsAcksAndExpiry(t *testing.T) {
+	b := testBroker(t, func(c *Config) {
+		c.Lanes = append(c.Lanes, api.Lane{ID: "quiet", Owner: "atlas", Publishers: []string{"atlas"},
+			Groups: map[string][]string{"solo": {"atlas"}}})
+	})
+	reader := sdkmetric.NewManualReader()
+	b.registerPendingGauge(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("test"))
+	ctx := context.Background()
+
+	publish(t, b, "work-1", api.LaneWork)
+	if got := collectGauge(t, reader); got["shared"] != 0 || got["quiet"] != 0 {
+		t.Fatalf("pending before any claim = %v, want shared=0 quiet=0", got)
+	}
+	first := claim(t, b, "atlas", "workers")
+	publish(t, b, "work-2", api.LaneWork)
+	// A second delivery group on the same lane holds its own lease.
+	claim(t, b, "beacon", "other")
+	if got := collectGauge(t, reader); got["shared"] != 2 || got["quiet"] != 0 {
+		t.Fatalf("pending with two live leases = %v, want shared=2 quiet=0", got)
+	}
+	if err := b.Ack(ctx, "atlas", "shared", "workers", receipt(first)); err != nil {
+		t.Fatal(err)
+	}
+	if got := collectGauge(t, reader); got["shared"] != 1 || got["quiet"] != 0 {
+		t.Fatalf("pending after ack = %v, want shared=1 quiet=0", got)
+	}
+	// Past every lease term, nothing is pending even without a write.
+	b.now = func() time.Time { return time.Now().Add(2 * b.cfg.Lease) }
+	if got := collectGauge(t, reader); got["shared"] != 0 {
+		t.Fatalf("pending after lease expiry = %v, want shared=0", got)
+	}
+	// A lane whose group state cannot be read is omitted, not zeroed: a
+	// missing point must not read as an empty queue.
+	b.nc.Close()
+	if got := collectGauge(t, reader); len(got) != 0 {
+		t.Fatalf("pending with the broker connection closed = %v, want no points", got)
+	}
+}

@@ -126,6 +126,11 @@ spec:
 YAML
 ```
 
+That file shows the two keys every definition needs. The full schema —
+every key both the portable document and the bare per-agent file accept,
+with defaults and which backends honor each — is in
+[`docs/agent-definitions.md`](docs/agent-definitions.md).
+
 Then run it:
 
 ```sh
