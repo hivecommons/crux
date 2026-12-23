@@ -592,7 +592,8 @@ const WatchPolicyConditionKey = "policy"
 // no longer silently: while the failures last, reporter observes
 // ConditionClassUnavailable under WatchPolicyConditionKey and clears it on
 // recovery, with the last error and the age of the snapshot as diagnostics,
-// and every attempt is counted by the crux.hivecap.policy.refresh counter.
+// and every attempt except one cut short by shutdown is counted by the
+// crux.hivecap.policy.refresh counter.
 // The one silent outcome is a hive answering not_configured before any
 // snapshot was fetched: that is the nil seam a capability hive does not have
 // stands in for, not an outage. A nil reporter drops the condition; the

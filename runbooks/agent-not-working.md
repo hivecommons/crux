@@ -49,7 +49,9 @@ socket env var). `/v1/health` then carries a `hive_callback` object.
   `failed_calls` counts them. `last_error` and `since` say what and when.
 - A `hive_callback_unavailable` condition with key `policy` (not `endpoint`):
   `GET /v1/policy` keeps failing while the endpoint itself may still answer
-  (a 401/403/429, or the policy capability gone), so the runtime keeps
+  (a 401/403/429, or the policy capability gone after a snapshot was
+  fetched; a hive that never had it answers `not_configured` and raises no
+  condition), so the runtime keeps
   enforcing the last-good policy snapshot — `snapshot_age` in the
   diagnostics says how old it is, `snapshot=none` that there never was one.
   Fix what the diagnostics' `error` names; the condition clears on the next

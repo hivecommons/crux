@@ -34,6 +34,7 @@ in a row have the same attributes.
 | `crux.watchdog.liveness.transitions` | Counter | `from`, `to` |
 | `crux.callback.requests` | Counter | `capability`, `status_class`, `code` |
 | `crux.callback.request.duration` | Histogram | `capability`, `status_class`, `code` |
+| `crux.hivecap.policy.refresh` | Counter | `outcome` |
 | `crux.proxy.inference.requests` | Counter | `status_class`, `outcome` |
 | `crux.proxy.inference.duration` | Histogram | `status_class`, `outcome` |
 | `crux.proxy.inference.retries` | Counter | `route`, `status` |
@@ -90,6 +91,10 @@ Attribute domains:
   `forbidden`, `rate_limited`, or `panic`. `panic` means the handler panicked:
   it is counted as `5xx`, but the caller sees a dropped connection, not a 500
   body.
+- Hive policy refresh `outcome` is `ok`, `not_configured` (hive has no policy
+  capability and no snapshot was ever fetched; the runtime is on its own
+  configuration and no condition is raised), or `error` (any other failure,
+  including `not_configured` after a snapshot was fetched).
 - Inference translator `outcome` is `ok`, `unidentified_caller`, `no_route`,
   or `upstream_error`. Resilience `route` is the configured backend name,
   not the serve route pattern; retry `status` is the upstream HTTP status
@@ -146,6 +151,7 @@ ratios, not SLOs or alert thresholds.
 | Run failures | `crux.runs.outcomes` with `outcome=failed` or `outcome=unfinished` / all run outcomes. `failed` covers provisioning, launch, timeout and teardown failures; `unfinished` means the exit was never learned, so a spike usually coincides with `crux serve` restarts — check `uptime_seconds`. Each failed or unfinished run also logs a Warn line naming the run and the scrubbed reason to the server's stderr. | [Is the server up?](agent-not-working.md#1-is-the-server-up) |
 | Watchdog actions | `crux.watchdog.restarts` by `outcome` and `crux.watchdog.escalations` are event counts, not failure ratios: a restart is the watchdog already reacting, and any escalation means an agent hit the crash-loop cap and is paused until an operator resumes it. A rising `wedged_timeout` or `failed` rate means the restart path itself is suspect. `crux.watchdog.liveness.transitions` shows which classes agents are falling from and to; flapping (repeated transitions on one agent) shows as a high transition rate. | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
 | Callback failures | `crux.callback.requests` with `status_class=5xx` / all callback requests; inspect `capability` and `code`, and review 4xx refusals separately. Requests that never reach the callback server are not counted. | [Is the hive callback reachable?](agent-not-working.md#2-is-the-hive-callback-reachable) |
+| Stale hive policy | `crux.hivecap.policy.refresh` with `outcome=error` / all refreshes. Sustained `error` means the runtime is enforcing an old snapshot; the `hive_callback_unavailable` condition with key `policy` carries `error` and `snapshot_age`. A steady `not_configured` with no condition is a hive without the policy capability, not an outage. | [Is the hive callback reachable?](agent-not-working.md#2-is-the-hive-callback-reachable) |
 | Substrate kick failures | `crux.substratebridge.requests` with `status_class=5xx` / all bridge requests, and the same ratio for `crux.substratebroker.requests`; group by `route` and `code`. Review broker `forbidden` and `unprocessable` separately: they are usually writes the broker refused, but a sudden rise in `forbidden` across all routes can mean the egress gateway path is broken. | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
 | Lane broker failures | `crux.lanes.operations` with `outcome` in `unavailable`, `timeout` or `error` / all lane operations; group by `lane.operation` and `lane.id`. `empty` is an idle claim, not a failure; review `invalid`, `forbidden`, `conflict`, `cursor`, `stale` and `capacity` separately as caller-side refusals. A burst of `unavailable` across every operation means the NATS connection is down: look for the broker's disconnect log line. | [Is the server up?](agent-not-working.md#1-is-the-server-up) |
 | Lane backlog | `crux.lanes.pending` by `lane.id`: leases held but not acknowledged, summed over the lane's delivery groups. A value that stays pinned while claims return `capacity` means every group is at its `max_pending` ceiling: work is arriving faster than consumers ack. A value that stays nonzero while claims return `empty` means leases are held but idle (consumers stalled mid-lease). A lane whose point disappears is unreadable, not empty — check the broker's disconnect log line. | [Is the server up?](agent-not-working.md#1-is-the-server-up) |
