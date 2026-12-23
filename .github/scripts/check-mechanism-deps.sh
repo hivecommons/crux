@@ -127,7 +127,7 @@ for p in $EXAMPLE_PKGS; do
     bad="$(
       {
         sed -n '/^import (/,/^)$/p' "$f"
-        grep -E '^[[:space:]]*import[[:space:]]*"' "$f" || true
+        grep -E '^[[:space:]]*import[[:space:]]*([._[:alpha:]][[:alnum:]_]*[[:space:]]*)?"' "$f" || true
       } |
         grep -oE '"[^"]+"' | tr -d '"' |
         awk -F/ -v allow="$allow" '
