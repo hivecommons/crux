@@ -292,9 +292,13 @@ func (s *ghosttySession) Hangup() error {
 	pipe := s.pipe
 	s.mu.Unlock()
 	// The command's own process group first: closing the terminal reaches
-	// only the foreground one.
+	// only the foreground one. pty.Start makes the command a session
+	// leader, so -pid is its whole group (as Kill argues); the bare pid
+	// covers a group that is already gone.
 	if pid := s.cmd.Process.Pid; pid > 1 && !s.Exited() {
-		_ = syscall.Kill(pid, syscall.SIGHUP)
+		if err := syscall.Kill(-pid, syscall.SIGHUP); err != nil {
+			_ = syscall.Kill(pid, syscall.SIGHUP)
+		}
 	}
 	s.release()
 	if pipe != nil {
