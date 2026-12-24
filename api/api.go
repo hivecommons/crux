@@ -182,6 +182,10 @@ type LaneHealth struct {
 	// Every lane route answers 503 "lane broker unavailable" while it is
 	// not, so a health poller can see the lane surface failing.
 	Connected bool `json:"connected"`
+	// State is the broker's NATS connection state, lowercase: connected,
+	// reconnecting, disconnected, connecting, draining_subs, draining_pubs
+	// or closed. It says more than Connected when the broker is mid-retry.
+	State string `json:"state,omitempty"`
 }
 
 // HiveCallback is the wire form of the callback client's status.

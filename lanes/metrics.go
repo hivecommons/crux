@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hivecommons/crux/logscrub"
 	"github.com/nats-io/nats.go"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -174,21 +175,44 @@ func (b *Broker) registerPendingGauge(meter metric.Meter) {
 	b.pendingGauge = reg
 }
 
-// connectionHandlers log NATS disconnects and reconnects. With
+// connectionHandlers log NATS disconnects, reconnects and async errors. With
 // MaxReconnects(-1) an outage of any length is otherwise absorbed silently.
 // Lines carry status and error only, never the server URL: NATS URLs can embed
-// credentials.
-func connectionHandlers(logger *slog.Logger) []nats.Option {
+// credentials, and the async error text is scrubbed. nats.go keeps only the
+// last handler of each kind, so the broker's handlers chain whatever the
+// caller set instead of replacing it. The logger is read per event, so a
+// SetLogger after Open redirects connection logging too.
+func connectionHandlers(logger func() *slog.Logger, callerOptions ...nats.Option) []nats.Option {
+	var caller nats.Options
+	for _, option := range callerOptions {
+		if option != nil {
+			_ = option(&caller)
+		}
+	}
 	return []nats.Option{
-		nats.DisconnectErrHandler(func(_ *nats.Conn, err error) {
+		nats.DisconnectErrHandler(func(nc *nats.Conn, err error) {
 			if err == nil {
 				// A deliberate Close also disconnects; nothing to report.
 				return
 			}
-			logger.Warn("lanes: broker connection lost; reconnecting", "status", "disconnected", "error", err)
+			logger().Warn("lanes: broker connection lost; reconnecting", "status", "disconnected", "error", err)
+			if caller.DisconnectedErrCB != nil {
+				caller.DisconnectedErrCB(nc, err)
+			} else if caller.DisconnectedCB != nil {
+				caller.DisconnectedCB(nc)
+			}
 		}),
-		nats.ReconnectHandler(func(*nats.Conn) {
-			logger.Info("lanes: broker connection restored", "status", "reconnected")
+		nats.ReconnectHandler(func(nc *nats.Conn) {
+			logger().Info("lanes: broker connection restored", "status", "reconnected")
+			if caller.ReconnectedCB != nil {
+				caller.ReconnectedCB(nc)
+			}
+		}),
+		nats.ErrorHandler(func(nc *nats.Conn, sub *nats.Subscription, err error) {
+			logger().Warn("lanes: broker error", "status", "async_error", "error", logscrub.ScrubString(err.Error()))
+			if caller.AsyncErrorCB != nil {
+				caller.AsyncErrorCB(nc, sub, err)
+			}
 		}),
 	}
 }

@@ -41,3 +41,4 @@ TestRepeatFailureBashEnv_Overhead github.com/hivecommons/crux/agent # benchmark-
 TestSpawnPluk github.com/hivecommons/crux/agent/sessionbackend # libghostty subtest skips without -tags libghostty; the tmux subtest runs, and the libghostty CI job runs both
 TestTmuxParity github.com/hivecommons/crux/agent/sessionbackend # one parity subtest skips because tmux can drop the output of a pane that just died (parity_test.go); the rest run
 TestUserSessionVendorsMatchKnownBackends github.com/hivecommons/crux/agent # config/backends.conf is a hive-tree file, absent from a standalone crux checkout (#232 class)
+TestABChildTmuxDir github.com/hivecommons/crux/agent/sessionbackend # helper child process for TestABCrashChildKeepsParentTmuxDir; runs only when spawned with its env var

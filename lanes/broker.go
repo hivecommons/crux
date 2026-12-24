@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/hivecommons/crux/api"
@@ -33,7 +35,15 @@ type Broker struct {
 	// pendingGauge unregisters the per-lane pending-lease gauge callback
 	// when the broker closes, so a closed broker stops collecting.
 	pendingGauge metric.Registration
+	// log holds the optional logger; atomic because the NATS connection
+	// callbacks read it from their own goroutines. Never carries nil once
+	// Open returns.
+	log atomic.Pointer[slog.Logger]
 }
+
+// noopLogger is the broker's logger until SetLogger replaces it, so a broker
+// embedded without a logger records nothing rather than panicking on nil.
+var noopLogger = slog.New(slog.DiscardHandler)
 
 // Open owns a bounded NATS connection. The caller owns Close. Existing broker
 // resources must exactly match configuration; Open never rewrites retention or
@@ -49,8 +59,12 @@ func Open(ctx context.Context, cfg Config, options ...nats.Option) (*Broker, err
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	b := &Broker{cfg: cfg, streams: map[string]jetstream.Stream{}, registry: map[string]api.Lane{}, now: time.Now}
+	b.log.Store(noopLogger)
 	// Connection-event logging goes first so a caller option can replace it.
-	options = append(connectionHandlers(slog.Default()), options...)
+	// nats.go keeps only the last handler of each kind, so the broker's
+	// handlers chain whatever the caller set instead of replacing it.
+	options = append(connectionHandlers(b.logger, options...), options...)
 	options = append(options, nats.Name("crux-lanes"), nats.Timeout(cfg.Timeout),
 		nats.MaxReconnects(-1), nats.ReconnectWait(time.Second), nats.ReconnectBufSize(0))
 	nc, err := nats.Connect(cfg.URL, options...)
@@ -62,8 +76,8 @@ func Open(ctx context.Context, cfg Config, options ...nats.Option) (*Broker, err
 		nc.Close()
 		return nil, ErrUnavailable
 	}
-	b := &Broker{cfg: cfg, nc: nc, js: js, streams: map[string]jetstream.Stream{}, registry: map[string]api.Lane{}, now: time.Now,
-		metrics: globalLaneMetrics()}
+	b.nc, b.js = nc, js
+	b.metrics = globalLaneMetrics()
 	if err := b.initialize(ctx); err != nil {
 		nc.Close()
 		return nil, err
@@ -72,6 +86,25 @@ func Open(ctx context.Context, cfg Config, options ...nats.Option) (*Broker, err
 	// global meter is a delegating no-op until a host registers a provider.
 	b.registerPendingGauge(otel.Meter(instrumentationName))
 	return b, nil
+}
+
+// SetLogger sets the broker's operational logger; nil means discard (also the
+// default). Safe to call while the broker serves requests and while NATS
+// connection callbacks fire. The broker logs connection state changes, claim
+// capacity rejections, exhausted compare-and-set retries and recoveries at
+// Warn level.
+func (b *Broker) SetLogger(l *slog.Logger) {
+	if l == nil {
+		l = noopLogger
+	}
+	b.log.Store(l)
+}
+
+func (b *Broker) logger() *slog.Logger {
+	if l := b.log.Load(); l != nil {
+		return l
+	}
+	return noopLogger
 }
 
 func (b *Broker) Close() {
@@ -92,6 +125,19 @@ func (b *Broker) Connected() bool {
 		return false
 	}
 	return b.nc.Status() == nats.CONNECTED
+}
+
+// ConnectionState reports the broker's NATS connection state (lowercase, the
+// nats.Status name) and whether the connection is currently live, for health
+// reporting. Safe to call on a closed broker; the state is then "closed". A
+// nil broker reports disconnected, like the rest of the package's nil
+// handling.
+func (b *Broker) ConnectionState() (state string, connected bool) {
+	if b == nil || b.nc == nil {
+		return "disconnected", false
+	}
+	status := b.nc.Status()
+	return strings.ToLower(status.String()), status == nats.CONNECTED
 }
 
 func backend(err error) error {

@@ -1,6 +1,4 @@
-// Agent-pane guard, ported from hivecommons/hive's
-// internal/testutil/agentpane.go (hivecommons/hive#24860, #24954, #24949) so
-// crux's own tmux-driving test binaries get the same protection.
+// Ring-internal copy of internal/testutil/agentpane.go (hivecommons/hive#24860).
 
 package testutil
 
@@ -37,8 +35,8 @@ func AgentPaneRefusal(getenv func(string) string) string {
 	if marker == "" {
 		return ""
 	}
-	return fmt.Sprintf("crux's test suite must not run inside a relay pane: CI runs it. "+
-		"Detected %s. Commit, push and read `gh pr checks`. Humans can set %s=1 to override (ported from hivecommons/hive#24860).", marker, AllowAgentPaneTestsEnv)
+	return fmt.Sprintf("hive's test suite must not run inside a relay pane: CI runs it (see CLAUDE.md, \"Never run this repository's test suite from inside an agent pane\"). "+
+		"Detected %s. Commit, push and read `gh pr checks`. Humans can set %s=1 to override (hivecommons/hive#24860).", marker, AllowAgentPaneTestsEnv)
 }
 
 // RefuseInAgentPane exits the test binary at once, before any test runs, when
