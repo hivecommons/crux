@@ -28,6 +28,8 @@ TestEnsureClaudeRemoteControlDefault_ReplacesForeignOwnedSettings github.com/hiv
 TestFixEntrySkipsEntriesOwnedByOtherUsers github.com/hivecommons/crux/agent # skip arm is unreachable when the runner user IS DevUID (the CI runner's uid); the arm runs on any other uid
 TestLibghosttyParity github.com/hivecommons/crux/agent/sessionbackend # skips without -tags libghostty; the libghostty CI job runs it with the tag
 TestLibghosttySelection github.com/hivecommons/crux/agent/sessionbackend # skips without -tags libghostty; the libghostty CI job runs the shared conformance suite with the tag
+TestManagerCrashOnLibghostty github.com/hivecommons/crux/agent # needs a crux-tmux built with -tags libghostty on PATH; the libghostty CI job provides one and runs it
+TestManagerCrashRowDriver github.com/hivecommons/crux/agent # helper child process for the Manager crash row test; runs only when spawned by TestManagerCrashOnLibghostty
 TestManagerOnLibghostty github.com/hivecommons/crux/agent # needs a crux-tmux built with -tags libghostty on PATH; the libghostty CI job provides one and runs it
 TestOpenShellIntegration github.com/hivecommons/crux/sandbox # live-gateway test: needs OPENSHELL_GATEWAY_URL, deliberately unset in CI
 TestPaneClassifiers_AgreeWithSharedGoldenFixtures github.com/hivecommons/crux/agent # shared pane fixtures (bin/testdata/pane-fixtures) are hive-tree files, absent from a standalone crux checkout (#232 class)

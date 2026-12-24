@@ -281,20 +281,25 @@ jobs:
           if-no-files-found: error
           retention-days: 1
       - name: agent Manager on libghostty
-        # The Manager itself, launching and kicking an agent through crux-tmux.
-        # -v and the grep: a skipped test must not pass for a run one.
+        # The Manager itself, launching and kicking an agent through crux-tmux,
+        # and the Manager crash row of the A/B doc's restart-survival gate:
+        # kill -9 the Manager, restart it, adopt the surviving sessions.
+        # -v and the greps: a skipped test must not pass for a run one.
         run: |
           set -euo pipefail
           mkdir -p "${RUNNER_TEMP}/bin"
           PKG_CONFIG_PATH="${LGVT_PREFIX}/lib/pkgconfig" go build -tags libghostty -o "${RUNNER_TEMP}/bin/crux-tmux" ./cmd/crux-tmux
-          PATH="${RUNNER_TEMP}/bin:${PATH}" go test -race -count=1 -v ./agent -run '^TestManagerOnLibghostty$' | tee "${RUNNER_TEMP}/manager.log"
+          PATH="${RUNNER_TEMP}/bin:${PATH}" go test -race -count=1 -v ./agent -run '^TestManager(On|CrashOn)Libghostty$' | tee "${RUNNER_TEMP}/manager.log"
           grep -q '^--- PASS: TestManagerOnLibghostty' "${RUNNER_TEMP}/manager.log"
+          grep -q '^--- PASS: TestManagerCrashOnLibghostty' "${RUNNER_TEMP}/manager.log"
       - name: A/B arm 1 of 2 — tmux (TestAB, no -race)
         # docs/tmux-vs-libghostty-ab.md asks for both arms on the same
-        # Linux host, back to back. This job is the one host that can
-        # build libghostty-vt 1.1.0 — no contributor host could download
-        # the sources (#220) — so the arms run here, sequentially, as the
-        # two go test invocations below. No -race: the race detector
+        # Linux host, back to back. This job was long the one host that
+        # could build libghostty-vt 1.1.0 — no contributor host could
+        # download the sources (#220) — so the arms run here,
+        # sequentially, as the two go test invocations below (a contributor
+        # pod has since run the pair outside CI, 2026-12-24 rows in the
+        # doc). No -race: the race detector
         # roughly doubles memory and is not a measurement configuration
         # (TestABSmoke's -race numbers are explicitly not results). The
         # tmux arm measures the tmux server process, so running it from
