@@ -208,6 +208,14 @@ func (s *ghosttySession) readLoop(drained chan struct{}) {
 		s.pending = nil
 		if err != nil {
 			s.eof = true
+			// The stream is done, so a sequence held for the rest of
+			// itself never completes: write it, or the command's last
+			// bytes never reach the screen.
+			if !s.closed {
+				s.filter.flush(func(b []byte) { _, _ = s.term.Write(b) })
+				s.lastAt = time.Now()
+				s.wake()
+			}
 			if s.pipe != nil {
 				s.pipe.close()
 			}
