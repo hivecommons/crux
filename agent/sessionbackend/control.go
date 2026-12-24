@@ -132,9 +132,16 @@ func privateDir(dir string) error {
 
 // Close stops serving and removes the socket. The session keeps running.
 func (c *Control) Close() error {
+	err := c.Stop()
+	c.wg.Wait()
+	return err
+}
+
+// Stop is Close without waiting for open connections. The name is free for
+// another session when it returns.
+func (c *Control) Stop() error {
 	err := c.ln.Close() // also unlinks the socket
 	c.cancel()
-	c.wg.Wait()
 	return err
 }
 

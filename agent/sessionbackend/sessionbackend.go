@@ -4,10 +4,10 @@
 // tmux is the default backend. libghostty-vt is opt-in
 // (CRUX_SESSION_BACKEND=libghostty, built with -tags libghostty): an
 // in-process shadow terminal fed by a PTY, per docs/libghostty-pilot.md.
-// The Manager still drives tmux directly; this package is the seam
-// hive-lite (and other hosts) select through without forking Crux, and
-// the conformance tests here are the contract both backends must pass
-// before the Manager is rewired onto it.
+// This package is the seam hive-lite (and other hosts) select through
+// without forking Crux, and the conformance tests here are the contract both
+// backends must pass. The Manager speaks tmux's command line instead:
+// agent/tmuxcompat serves that on top of this package's libghostty backend.
 package sessionbackend
 
 import (
@@ -17,10 +17,23 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/hivecommons/crux/agent/tmux"
 )
 
 // EnvVar selects the backend: "tmux" (default) or "libghostty".
-const EnvVar = "CRUX_SESSION_BACKEND"
+const EnvVar = tmux.BackendEnv
+
+// Retention and capture depth both backends configure the same way, so
+// the A/B arms (crux#216) and Capture see the same window whatever
+// backend a host selects (crux#209): tmux's history-limit and
+// libghostty's scrollback line limit are one number, and Capture reads
+// the newest captureHistoryRows rows of history plus the visible screen
+// (tmux's capture-pane -S -5000).
+const (
+	scrollbackRows     = 50000
+	captureHistoryRows = 5000
+)
 
 // Kind identifies a backend implementation.
 type Kind string
@@ -41,6 +54,27 @@ type SpawnOptions struct {
 	// PipeCommand is run by sh -c with the session's raw output on its
 	// stdin, from the first byte the command prints. See Session.Pipe.
 	PipeCommand string
+
+	// The rest is honoured by backends whose sessions implement Pane.
+
+	// ExactEnv makes Env the command's whole environment, and gives pipe
+	// commands this process's own.
+	ExactEnv bool
+	// ScrollbackLines is the scrollback limit; 0 = 50000.
+	ScrollbackLines int
+	// NoAlternateScreen starts the session with SetAlternateScreen(false).
+	NoAlternateScreen bool
+	// OnClipboard receives text the command copies with OSC 52. It must
+	// not block or call the session.
+	OnClipboard func(text string)
+}
+
+// environ is the environment the session's command starts with.
+func (o *SpawnOptions) environ() []string {
+	if o.ExactEnv {
+		return o.Env
+	}
+	return scrubbedEnv(o.Env)
 }
 
 // Session is a live (or exited, retained for capture) agent session.
@@ -112,6 +146,11 @@ func encodePaste(text string, bracketed bool) string {
 	if !bracketed {
 		return text
 	}
+	return BracketPaste(text)
+}
+
+// BracketPaste marks text as a paste, without letting it end the paste.
+func BracketPaste(text string) string {
 	// Repeat: removing one marker can join its neighbours into another.
 	for strings.Contains(text, "\x1b[201~") {
 		text = strings.ReplaceAll(text, "\x1b[201~", "")

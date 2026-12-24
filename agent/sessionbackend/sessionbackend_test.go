@@ -3,6 +3,7 @@ package sessionbackend
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -31,7 +32,8 @@ func TestEncodePasteGating(t *testing.T) {
 }
 
 // conformance is the contract both backends must pass (crux#209):
-// spawn/capture/send/wait-idle/kill, incl. alt-screen output.
+// spawn/capture/send/wait-idle/kill, incl. alt-screen output, answered
+// terminal queries, joined wrapped lines and retained scrollback.
 func conformance(t *testing.T, b Backend) {
 	t.Helper()
 	s, err := b.Spawn(SpawnOptions{ID: "conformance", Dir: t.TempDir(), Argv: []string{"sh", "-c",
@@ -69,6 +71,9 @@ func conformance(t *testing.T, b Backend) {
 		t.Fatalf("Kill: %v", err)
 	}
 	conformAltScreenBracketedPaste(t, b)
+	conformAnswersQueries(t, b)
+	conformWrapsJoined(t, b)
+	conformScrollbackRetained(t, b)
 	conformExitRetained(t, b)
 	conformScrubbedEnv(t, b)
 }
@@ -115,6 +120,50 @@ func conformAltScreenBracketedPaste(t *testing.T, b Backend) {
 	out, _ = s.Capture()
 	if !strings.Contains(out, "got:![200~ping![201~") {
 		t.Fatalf("Capture after bracketed send = %q; want got:![200~ping![201~", out)
+	}
+}
+
+// An app that asks the terminal for its cursor position (DSR 6) and waits
+// for the reply, as agent TUIs do at startup. Without a reply the app
+// stalls or exits, so the backend must answer. ESC is shown as '!' so the
+// reply is visible in the capture.
+func conformAnswersQueries(t *testing.T, b Backend) {
+	t.Helper()
+	s := spawnIdle(t, b, SpawnOptions{ID: "conformance-dsr", Argv: []string{"sh", "-c",
+		"stty raw -echo min 0 time 20; printf '\\033[6n'; r=$(dd bs=32 count=1 2>/dev/null | tr '\\033' '!'); " +
+			"stty sane; printf 'reply=[%s]\\n' \"$r\"; exec sleep 60"}})
+	if out := abWaitFor(t, s, "reply=["); !strings.Contains(out, "reply=[!") {
+		t.Fatalf("cursor-position query went unanswered: %q", out)
+	}
+}
+
+// A line wider than the terminal must come back as one logical line, the
+// text tmux's capture-pane -J returns, or captures of wide TUI output are
+// split mid-word.
+func conformWrapsJoined(t *testing.T, b Backend) {
+	t.Helper()
+	wide := strings.Repeat("w", 300)
+	s := spawnIdle(t, b, SpawnOptions{ID: "conformance-wrap", Argv: []string{"sh", "-c",
+		"echo " + wide + "; echo end; exec sleep 60"}})
+	if out := abWaitFor(t, s, "end"); !strings.Contains(out, wide) {
+		t.Fatalf("wrapped line split across rows; capture lacks the 300-char run:\n%.200q", out)
+	}
+}
+
+// Output that scrolled off the visible screen must stay in the capture
+// (tmux -S): the first of 2000 rows is only reachable through retained
+// history. The rows are ~50 chars so the default libghostty scrollback
+// byte cap (10 KB) would drop them.
+func conformScrollbackRetained(t *testing.T, b Backend) {
+	t.Helper()
+	s := spawnIdle(t, b, SpawnOptions{ID: "conformance-scroll", Argv: []string{"sh", "-c",
+		fmt.Sprintf("echo top-marker; i=0; while [ $i -lt 2000 ]; do i=$((i+1)); "+
+			"echo \"row-$i %s\"; done; echo end-marker; exec sleep 60",
+			strings.Repeat("x", 40))}})
+	out := abWaitFor(t, s, "end-marker")
+	if !strings.Contains(out, "top-marker") || !strings.Contains(out, "row-1 ") {
+		t.Fatalf("scrollback lost: capture has top-marker=%v row-1=%v",
+			strings.Contains(out, "top-marker"), strings.Contains(out, "row-1 "))
 	}
 }
 

@@ -61,13 +61,18 @@ type ghosttySession struct {
 	// mu) can take.
 	inputMu sync.Mutex
 	replies chan []byte // terminal query answers, written by replyLoop
+	done    chan struct{}
+	pipeEnv []string
 
 	mu       sync.Mutex // guards everything below, and term
 	pending  []byte     // query answers produced by the current term.Write
 	lastAt   time.Time
 	exited   bool
+	status   int
 	closed   bool
 	eof      bool // the PTY has no more output
+	noAlt    bool // ignore switches to the alternate screen
+	filter   screenFilter
 	pipe     *outputPipe
 	watchers map[chan struct{}]struct{} // attached clients to wake on change
 }
@@ -83,12 +88,19 @@ func (b *LibghosttyBackend) Spawn(opts SpawnOptions) (Session, error) {
 	s := &ghosttySession{
 		id:       id,
 		replies:  make(chan []byte, 256),
+		done:     make(chan struct{}),
+		pipeEnv:  scrubbedEnv(nil),
+		noAlt:    opts.NoAlternateScreen,
 		lastAt:   time.Now(),
 		watchers: map[chan struct{}]struct{}{},
 	}
+	lines := scrollbackLines
+	if opts.ScrollbackLines > 0 {
+		lines = opts.ScrollbackLines
+	}
 	term, err := libghostty.NewTerminal(
 		libghostty.WithSize(uint16(opts.Cols), uint16(opts.Rows)),
-		libghostty.WithMaxScrollbackLines(scrollbackLines),
+		libghostty.WithMaxScrollbackLines(uint(lines)),
 		libghostty.WithMaxScrollbackBytes(scrollbackBytes),
 		// Without this, cursor position, device attribute and mode queries
 		// go unanswered and TUIs that wait for the reply stall at startup.
@@ -96,20 +108,35 @@ func (b *LibghosttyBackend) Spawn(opts SpawnOptions) (Session, error) {
 		libghostty.WithWritePty(func(_ *libghostty.Terminal, data []byte) {
 			s.pending = append(s.pending, data...)
 		}),
+		libghostty.WithClipboardWrite(func(_ *libghostty.Terminal, w libghostty.ClipboardWrite) libghostty.ClipboardWriteReply {
+			if opts.OnClipboard == nil {
+				return libghostty.ClipboardWriteReply{Result: libghostty.ClipboardWriteDenied}
+			}
+			for _, c := range w.Contents {
+				if strings.HasPrefix(c.MIME, "text/plain") {
+					opts.OnClipboard(string(c.Data))
+					break
+				}
+			}
+			return libghostty.ClipboardWriteReply{Result: libghostty.ClipboardWriteSuccess}
+		}),
 	)
 	if err != nil {
 		return nil, err
 	}
 	s.term = term
+	if opts.ExactEnv {
+		s.pipeEnv = os.Environ()
+	}
 	if opts.PipeCommand != "" {
-		if s.pipe, err = startPipe(opts.PipeCommand); err != nil {
+		if s.pipe, err = startPipe(opts.PipeCommand, s.pipeEnv); err != nil {
 			term.Close()
 			return nil, fmt.Errorf("pipe command: %w", err)
 		}
 	}
 	s.cmd = exec.Command(opts.Argv[0], opts.Argv[1:]...)
 	s.cmd.Dir = opts.Dir
-	s.cmd.Env = scrubbedEnv(opts.Env)
+	s.cmd.Env = opts.environ()
 	s.ptmx, err = pty.StartWithSize(s.cmd, &pty.Winsize{Rows: uint16(opts.Rows), Cols: uint16(opts.Cols)})
 	if err != nil {
 		if s.pipe != nil {
@@ -140,8 +167,10 @@ func (b *LibghosttyBackend) Spawn(opts SpawnOptions) (Session, error) {
 		}
 		s.mu.Lock()
 		s.exited = true
+		s.status = exitStatus(s.cmd.ProcessState)
 		s.wake()
 		s.mu.Unlock()
+		close(s.done)
 	}()
 	return s, nil
 }
@@ -168,7 +197,7 @@ func (s *ghosttySession) readLoop(drained chan struct{}) {
 		n, err := s.ptmx.Read(buf)
 		s.mu.Lock()
 		if n > 0 && !s.closed {
-			_, _ = s.term.Write(buf[:n])
+			s.filter.feed(buf[:n], func(b []byte) { _, _ = s.term.Write(b) }, s.rewrite)
 			s.lastAt = time.Now()
 			if s.pipe != nil {
 				s.pipe.write(buf[:n])
@@ -241,25 +270,25 @@ func (s *ghosttySession) Screen() (string, error) {
 	if s.closed {
 		return "", errClosed
 	}
-	_, rows, err := s.size()
+	cols, rows, err := s.size()
 	if err != nil {
 		return "", err
 	}
 	var b strings.Builder
 	for y := range rows {
-		line, err := s.row(y,
+		line, err := s.cells(libghostty.PointTagActive, y, 0, cols-1,
 			libghostty.WithFormatterFormat(libghostty.FormatterFormatPlain),
 			libghostty.WithFormatterTrim(true))
 		if err != nil {
 			return "", err
 		}
-		b.WriteString(line)
+		b.WriteString(strings.TrimRight(line, " "))
 		b.WriteByte('\n')
 	}
 	return b.String(), nil
 }
 
-// format, size and row need mu held.
+// format and size need mu held.
 func (s *ghosttySession) format(sel *libghostty.Selection, opts ...libghostty.FormatterOption) (string, error) {
 	if sel != nil {
 		opts = append(opts, libghostty.WithFormatterSelection(sel))
@@ -279,23 +308,6 @@ func (s *ghosttySession) size() (cols, rows int, err error) {
 	}
 	r, err := s.term.Rows()
 	return int(c), int(r), err
-}
-
-func (s *ghosttySession) row(y int, opts ...libghostty.FormatterOption) (string, error) {
-	cols, _, err := s.size()
-	if err != nil {
-		return "", err
-	}
-	start, err := s.term.GridRef(libghostty.Point{Tag: libghostty.PointTagActive, Y: uint32(y)})
-	if err != nil {
-		return "", err
-	}
-	end, err := s.term.GridRef(libghostty.Point{Tag: libghostty.PointTagActive, X: uint16(cols - 1), Y: uint32(y)})
-	if err != nil {
-		return "", err
-	}
-	out, err := s.format(&libghostty.Selection{Start: *start, End: *end}, opts...)
-	return strings.Trim(out, "\r\n"), err
 }
 
 // writeInput delivers user input. Input counts as activity: WaitIdle must
@@ -458,7 +470,7 @@ func (s *ghosttySession) Pipe(command string) error {
 	if command == "" {
 		return nil
 	}
-	p, err := startPipe(command)
+	p, err := startPipe(command, s.pipeEnv)
 	if err != nil {
 		return err
 	}
@@ -488,15 +500,6 @@ func (s *ghosttySession) Resize(cols, rows int) error {
 	return pty.Setsize(s.ptmx, &pty.Winsize{Rows: uint16(rows), Cols: uint16(cols)})
 }
 
-// attachModes are the application's input modes an attached terminal must
-// share, or it would encode pastes, arrows and mouse events differently.
-var attachModes = []libghostty.Mode{
-	libghostty.ModeCursorKeys, libghostty.ModeKeypadKeys,
-	libghostty.ModeBracketedPaste, libghostty.ModeFocusEvent,
-	libghostty.ModeMouseEventNormal, libghostty.ModeMouseEventButton,
-	libghostty.ModeMouseEventAny, libghostty.ModeMouseFormatSGR,
-}
-
 // frameInterval caps repaints of an attached client.
 const frameInterval = 30 * time.Millisecond
 
@@ -504,30 +507,26 @@ const frameInterval = 30 * time.Millisecond
 // ctx ends. It repaints from the terminal state rather than relaying raw
 // output: relayed queries would make the client's terminal answer them too.
 func (s *ghosttySession) Attach(ctx context.Context, w io.Writer) error {
-	ch := make(chan struct{}, 1)
-	s.mu.Lock()
-	s.watchers[ch] = struct{}{}
-	s.mu.Unlock()
-	defer func() {
-		s.mu.Lock()
-		delete(s.watchers, ch)
-		s.mu.Unlock()
-	}()
-	var v view
+	ch, stop := s.Watch()
+	defer stop()
+	var p Painter
 	for {
+		// Read before the frame: output that arrives in between is painted.
 		s.mu.Lock()
-		done := s.exited || s.closed
-		var frame string
-		var err error
-		if !s.closed {
-			frame, err = s.paint(&v)
-		}
+		done, closed := s.exited, s.closed
 		s.mu.Unlock()
+		if closed {
+			return nil
+		}
+		f, err := s.Frame(FrameRequest{})
+		if errors.Is(err, errClosed) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
-		if frame != "" {
-			if _, err := io.WriteString(w, frame); err != nil {
+		if out := p.Paint(f); out != "" {
+			if _, err := io.WriteString(w, out); err != nil {
 				return err
 			}
 		}
@@ -545,67 +544,6 @@ func (s *ghosttySession) Attach(ctx context.Context, w io.Writer) error {
 		case <-ch:
 		}
 	}
-}
-
-// view is what an attached client's terminal currently shows.
-type view struct {
-	cols   int
-	rows   []string
-	modes  map[libghostty.Mode]bool
-	cursor string
-}
-
-// paint returns the bytes that bring v up to date. mu is held.
-func (s *ghosttySession) paint(v *view) (string, error) {
-	cols, rows, err := s.size()
-	if err != nil {
-		return "", err
-	}
-	var b strings.Builder
-	if v.modes == nil {
-		v.modes = map[libghostty.Mode]bool{}
-	}
-	for _, m := range attachModes {
-		on, err := s.term.Mode(m)
-		if err != nil {
-			return "", err
-		}
-		if on != v.modes[m] {
-			v.modes[m] = on
-			fmt.Fprintf(&b, "\x1b[?%d%c", m.Value(), map[bool]byte{true: 'h', false: 'l'}[on])
-		}
-	}
-	if len(v.rows) != rows || v.cols != cols {
-		b.WriteString("\x1b[0m\x1b[2J")
-		v.rows, v.cols, v.cursor = make([]string, rows), cols, ""
-	}
-	for y := range rows {
-		line, err := s.row(y,
-			libghostty.WithFormatterFormat(libghostty.FormatterFormatVT),
-			libghostty.WithFormatterExtras(libghostty.FormatterExtrasNone),
-			libghostty.WithFormatterTrim(false))
-		if err != nil {
-			return "", err
-		}
-		if line != v.rows[y] {
-			v.rows[y] = line
-			// Clear first: after a full-width line the cursor still sits on
-			// the last cell, which a trailing erase would wipe.
-			fmt.Fprintf(&b, "\x1b[%d;1H\x1b[0m\x1b[2K%s\x1b[0m", y+1, line)
-		}
-	}
-	x, errX := s.term.CursorX()
-	y, errY := s.term.CursorY()
-	visible, errV := s.term.CursorVisible()
-	if err := errors.Join(errX, errY, errV); err != nil {
-		return "", err
-	}
-	cursor := fmt.Sprintf("\x1b[%d;%dH\x1b[?25%c", y+1, x+1, map[bool]byte{true: 'h', false: 'l'}[visible])
-	if b.Len() == 0 && cursor == v.cursor {
-		return "", nil
-	}
-	v.cursor = cursor
-	return "\x1b[?2026h\x1b[?25l" + b.String() + cursor + "\x1b[?2026l", nil
 }
 
 func (s *ghosttySession) Exited() bool {
@@ -645,6 +583,12 @@ func (s *ghosttySession) Kill() error {
 	for !s.Exited() && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
+	s.release()
+	return nil
+}
+
+// release closes the terminal and lets the pipe command finish.
+func (s *ghosttySession) release() {
 	s.mu.Lock()
 	pipe := s.pipe
 	if !s.closed {
@@ -660,5 +604,4 @@ func (s *ghosttySession) Kill() error {
 	if pipe != nil {
 		pipe.waitFlushed(time.Second)
 	}
-	return nil
 }

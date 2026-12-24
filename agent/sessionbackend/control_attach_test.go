@@ -190,7 +190,7 @@ func TestSpawnControlledKillsTheSessionItCannotServe(t *testing.T) {
 
 func TestOutputPipe(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "out")
-	p, err := startPipe("cat > " + quote(out))
+	p, err := startPipe("cat > "+quote(out), scrubbedEnv(nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,14 +207,14 @@ func TestOutputPipe(t *testing.T) {
 		t.Fatal("a closed pipe reads as open")
 	}
 
-	quits, err := startPipe("exec true")
+	quits, err := startPipe("exec true", scrubbedEnv(nil))
 	if err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, "a command that quit to be noticed", func() bool { return !quits.open() })
 	quits.waitFlushed(5 * time.Second)
 
-	stuck, err := startPipe("exec sleep 1")
+	stuck, err := startPipe("exec sleep 1", scrubbedEnv(nil))
 	if err != nil {
 		t.Fatal(err)
 	}

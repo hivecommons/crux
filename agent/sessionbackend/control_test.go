@@ -302,7 +302,7 @@ func TestParseKey(t *testing.T) {
 }
 
 func TestOutputPipeBacklogIsBounded(t *testing.T) {
-	p, err := startPipe("sleep 30")
+	p, err := startPipe("sleep 30", scrubbedEnv(nil))
 	if err != nil {
 		t.Fatal(err)
 	}

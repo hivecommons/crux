@@ -76,7 +76,9 @@ agents), k8s exec/attach (isolation, still needs a VT model).
    existing session interface.
 3. Packaging: pin libghostty-vt + zig versions, verify tarball
    signatures, cache the ~8.5 min native build in CI.
-4. Switch default only after pilot criteria pass; tmux stays as
+4. Switch default only after the switch criteria pass
+   ([tmux-vs-libghostty-ab.md](tmux-vs-libghostty-ab.md), "Before switching
+   the default"); tmux stays as
    fallback backend.
 
 ## Backend seam (crux#209)
@@ -86,8 +88,10 @@ tmux default, libghostty-vt opt-in via `CRUX_SESSION_BACKEND=libghostty`
 and `-tags libghostty` (default builds refuse cleanly, so the native
 dependency never enters the default binary). Shared conformance tests
 cover capture, send with bracketed-paste gating, wait-idle and kill.
-The Manager still drives tmux directly — rewiring it onto the seam is
-the next step, after A/B on real harnesses. A/B so far: ~0.16 vs 0.21
+The Manager follows the same variable: it runs `crux-tmux`, which takes
+tmux's command line and keeps the sessions on this seam
+([crux-tmux.md](crux-tmux.md)). A/B on real harnesses is still open.
+A/B so far: ~0.16 vs 0.21
 MB/session marginal, 65 µs vs ~5 ms capture (table above).
 
 CI compiles the tagged backend on every change (crux#215): a dedicated
@@ -96,6 +100,14 @@ release tarballs (cacheing the ~8.5 min native build, per packaging
 step 3 above), then runs `go build`/`go vet` with `-tags libghostty`
 and the shared conformance suite against the real backend, so the
 opt-in path cannot rot silently.
+
+Capture parity with tmux is part of that contract, not just a probe:
+the backend answers terminal queries (the write-pty callback queues DSR
+and mode replies and `replyLoop` writes them back to the PTY, so a TUI
+that waits for a cursor-position reply does not stall), rejoins
+soft-wrapped lines (`-J`), and retains 50000 lines like the tmux arm's
+`history-limit` (bounded also by a 64 MiB byte cap per session). The
+conformance suite asserts all three on both backends.
 
 ## pluk
 

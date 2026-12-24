@@ -34,7 +34,7 @@ func (b *TmuxBackend) Kind() Kind { return KindTmux }
 // so passing the supervisor's full environ here would leak its secrets
 // into agent sessions no matter what Spawn passes with -e.
 func (b *TmuxBackend) cmd(args ...string) *exec.Cmd {
-	c := tmux.Command(append([]string{"-L", b.socket}, args...)...)
+	c := exec.Command(tmux.Binary, append([]string{"-L", b.socket}, args...)...)
 	c.Env = tmuxClientEnv()
 	return c
 }
@@ -64,7 +64,7 @@ func (b *TmuxBackend) Spawn(opts SpawnOptions) (Session, error) {
 	if err := opts.defaults(); err != nil {
 		return nil, err
 	}
-	if _, err := tmux.LookPath(); err != nil {
+	if _, err := exec.LookPath(tmux.Binary); err != nil {
 		return nil, fmt.Errorf("tmux backend: %w", err)
 	}
 	id := opts.ID
@@ -80,7 +80,7 @@ func (b *TmuxBackend) Spawn(opts SpawnOptions) (Session, error) {
 	// the session environment.
 	args := []string{
 		"set-option", "-g", "remain-on-exit", "on", ";",
-		"set-option", "-g", "history-limit", "50000", ";",
+		"set-option", "-g", "history-limit", fmt.Sprint(scrollbackRows), ";",
 		"set-option", "-g", "update-environment", "", ";",
 		"new-session", "-d", "-s", id,
 		"-x", fmt.Sprint(opts.Cols), "-y", fmt.Sprint(opts.Rows)}
@@ -119,7 +119,7 @@ func (b *TmuxBackend) Spawn(opts SpawnOptions) (Session, error) {
 func (s *tmuxSession) ID() string { return s.id }
 
 func (s *tmuxSession) Capture() (string, error) {
-	out, err := s.backend.cmd("capture-pane", "-t", exact(s.id), "-p", "-J", "-S", "-5000").Output()
+	out, err := s.backend.cmd("capture-pane", "-t", exact(s.id), "-p", "-J", "-S", fmt.Sprintf("-%d", captureHistoryRows)).Output()
 	if err != nil {
 		return "", fmt.Errorf("tmux capture-pane: %w", err)
 	}

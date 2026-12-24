@@ -22,11 +22,11 @@ type outputPipe struct {
 	flushed chan struct{}
 }
 
-func startPipe(command string) (*outputPipe, error) {
-	// Like a tmux server's, the pipe command's environment is not the
-	// supervisor's: its secrets stay out.
+// startPipe runs command with the environment env. It must not hold the
+// supervisor's secrets.
+func startPipe(command string, env []string) (*outputPipe, error) {
 	cmd := exec.Command("sh", "-c", command)
-	cmd.Env = scrubbedEnv(nil)
+	cmd.Env = env
 	// Own process group: killing the session, or C-c at the host's
 	// terminal, must not take the command down before it has seen EOF.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
