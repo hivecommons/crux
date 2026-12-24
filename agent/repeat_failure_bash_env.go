@@ -186,9 +186,23 @@ func renderRepeatFailureBashEnv(agentName, backend, route, recordPath, chain str
 	// saves `$?` before the subshell and ends in `exit $r`, which keeps the
 	// command's status on every path where bash hands the trap a true
 	// status; and where there is no /proc, the `-ef` identity check against
-	// /dev/fd/9 cannot be trusted (macOS stats the fdesc node), so the write
-	// falls back to "a regular file that is not a symlink", the guard that
-	// remains without /proc.
+	// /dev/fd/9 cannot be trusted (macOS stats the fdesc node — and `-ef`
+	// is a stat dev:ino comparison of its operands, so comparing inodes via
+	// stat through /dev/fd/9 hits the same node and binds nothing either;
+	// without /proc a descriptor cannot be asked what it is open on). The
+	// darwin arm of the guard is therefore the path, checked twice: before
+	// the open — a regular file or nothing, so a symlink, fifo or device is
+	// never opened at all (an append-open of a fifo blocks until a reader
+	// arrives, which would hang the command's exit) — and after it — still
+	// a regular file, still not a symlink. It is best-effort by design: it
+	// verifies the path, not fd 9. A path swapped for a symlink for exactly
+	// the open and restored before the post-check can still aim the append
+	// at the planted target, and a different regular file swapped in across
+	// the open sends the line to the old inode — a lost record where
+	// Linux's -ef would close and retry. Both windows sit inside the
+	// microseconds between two checks on a path in a 0700 directory owned
+	// by the user the trap itself runs as; that is the guard that remains
+	// without /proc.
 	//
 	// One darwin fact the route cannot work around, only document: when a
 	// command dies of a word-expansion error (set -u on an unbound
@@ -231,6 +245,7 @@ func renderRepeatFailureBashEnv(agentName, backend, route, recordPath, chain str
 		`l="$h$d\",\"raw_command\":\"$e\",\"exit_code\":$r,\"failed\":$x"` + shellQuote(tail) + `"$t}"`,
 		`[[ -L $f ]] && exit`,
 		`for i in 1 2 3; do`,
+		`[[ ! -e $f || ( -f $f && ! -L $f ) ]] || exit`,
 		`exec 9>>"$f" || exit`,
 		`command -v flock >/dev/null && flock -s 9`,
 		`if [[ /dev/fd/9 -ef $f || ( ! -e /proc/self/fd/9 && -f $f && ! -L $f ) ]]; then printf '%s\n' "$l" >&9; exit; fi`,

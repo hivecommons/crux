@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -9,6 +10,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -248,6 +250,71 @@ func TestRepeatFailureBashEnv_CutsLongCommandToOneLine(t *testing.T) {
 	recs := readRFRecords(t, fx.record)
 	if len(recs) != 1 || !recs[0].Truncated || !strings.HasPrefix(cmd, recs[0].RawCommand) || len(recs[0].RawCommand) < 1000 {
 		t.Fatalf("records = %d, truncated=%v, raw prefix ok=%v", len(recs), len(recs) == 1 && recs[0].Truncated, len(recs) == 1 && strings.HasPrefix(cmd, recs[0].RawCommand))
+	}
+}
+
+// TestRepeatFailureBashEnv_RecordPathPlanted guards the write against a
+// planted record path (the darwin review of crux#302): the trap must not
+// follow a symlink at the record path, and it must not open a fifo there —
+// an append-open of a fifo blocks until a reader arrives, which would hang
+// the command's exit — so the pre-open check refuses both, the command is
+// untouched and the planted target receives nothing.
+func TestRepeatFailureBashEnv_RecordPathPlanted(t *testing.T) {
+	requireBash(t)
+	for _, kind := range []string{"symlink", "fifo"} {
+		t.Run(kind, func(t *testing.T) {
+			fx := newRFFixture(t, "")
+			decoy := filepath.Join(fx.dir, "decoy")
+			if err := os.WriteFile(decoy, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			switch kind {
+			case "symlink":
+				if err := os.Symlink(decoy, fx.record); err != nil {
+					t.Fatal(err)
+				}
+			case "fifo":
+				if err := syscall.Mkfifo(fx.record, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// The run is bounded because a fifo with no reader would block
+			// the append-open forever: the guard must refuse the open.
+			// stdout goes to a file, not a pipe, so a bash killed at the
+			// deadline cannot leave cmd.Run waiting on a pipe the blocked
+			// trap subshell still holds.
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, repeatFailureShell, "-c", "echo out; exit 3")
+			cmd.Dir = fx.dir
+			cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + fx.dir, "BASH_ENV=" + fx.script}
+			out := filepath.Join(fx.dir, "out.txt")
+			f, err := os.Create(out)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd.Stdout = f
+			err = cmd.Run()
+			f.Close()
+			if ctx.Err() != nil {
+				t.Fatalf("command still running after 10s: the trap opened the planted %s", kind)
+			}
+			var exitErr *exec.ExitError
+			if !errors.As(err, &exitErr) || exitErr.ExitCode() != 3 {
+				t.Errorf("command error %v, want exit 3", err)
+			}
+			stdout, rerr := os.ReadFile(out)
+			if rerr != nil {
+				t.Fatal(rerr)
+			}
+			if string(stdout) != "out\n" {
+				t.Errorf("stdout = %q, want %q", stdout, "out\n")
+			}
+			data, rerr := os.ReadFile(decoy)
+			if rerr != nil || len(data) != 0 {
+				t.Errorf("planted target holds %d bytes (err %v), want nothing", len(data), rerr)
+			}
+		})
 	}
 }
 
