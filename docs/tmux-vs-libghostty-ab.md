@@ -4,14 +4,18 @@ Refs [#216](https://github.com/hivecommons/crux/issues/216),
 [#209](https://github.com/hivecommons/crux/issues/209),
 [#272](https://github.com/hivecommons/crux/issues/272).
 
-**Status: tmux arm filed (synthetic, codex, pi, omp); the libghostty arm runs
-in CI, paired with a fresh tmux arm on the same runner (see "Running it in
-CI"), with rows filed from its `sessionbackend-ab` artifact; real-CLI rows
-still need a host run.** The libghostty figures in
+**Status: deciding rows filed 2026-12-24 from one host — both arms back to
+back, synthetic N=1/20/50 and codex N=1/20/50 — and the Manager crash row
+filed as a CI-enforced test; the gates read on them fail gate 1 (memory:
+libghostty's marginal PSS is ~3.2× tmux's on the same pair), so tmux stays
+the default and libghostty-vt stays the opt-in backend. The libghostty arm
+also runs in CI, paired with a fresh tmux arm on the same runner (see
+"Running it in CI"), with rows filed from its `sessionbackend-ab`
+artifact.** The libghostty figures in
 [libghostty-pilot.md](libghostty-pilot.md) are synthetic and come from the
-pilot supervisor, not from `agent/sessionbackend`. tmux stays the default
-until the gates in "Before switching the default" below are met; that
-section is the definition of what "A/B proves switch" means (#209, #272).
+pilot supervisor, not from `agent/sessionbackend`. The gates in "Before
+switching the default" below are the definition of what "A/B proves switch"
+means (#209, #272).
 
 ## Running it
 
@@ -57,11 +61,12 @@ they are not results.
 
 The `libghostty` job in `.github/workflows/ci.yml` runs both arms back to
 back on one runner and publishes the JSON lines as the `sessionbackend-ab`
-artifact, with the pair rendered as a table on the run page. It exists
-because that job is the one host that can build libghostty-vt 1.1.0: the
-contributor hosts that tried this arm could not download the sources (the
-2026-12-21 notes below). Every PR refreshes the pair, and a
-`workflow_dispatch` run on `main` refreshes it without a PR.
+artifact, with the pair rendered as a table on the run page. It existed
+because that job was long the one host that could build libghostty-vt 1.1.0
+(the contributor hosts that tried this arm could not download the sources,
+2026-12-21 notes below; the 2026-12-24 host run changed that). Every PR
+refreshes the pair, and a `workflow_dispatch` run on `main` refreshes it
+without a PR.
 
 Read a CI pair as a paired measurement, not a host result. Both arms share
 one runner, so the marginal PSS per session and the capture-latency ratio
@@ -122,6 +127,10 @@ The restart gap is the one that matters before any switch:
 | 2026-12-21 | sandbox VM, 8 vCPU, 6 GB, Linux 6.18, tmux 3.3a | pi 1.8.0, idle | tmux | 1 / 5 / 10 | 9 KiB | 2.97 / 2.98 ms (N=1); 2.60 / 3.10 ms (N=10) | none |
 | 2026-12-21 | sandbox VM, 8 vCPU, 6 GB, Linux 6.18, tmux 3.3a | omp 19.6.0, idle | tmux | 1 / 5 / 10 | 8 KiB | 3.07 / 3.17 ms (N=1); 2.70 / 3.27 ms (N=10) | none; screen blank at N=1 and N=5 (see notes) |
 | 2026-12-21 | sandbox VM, 8 vCPU, 6 GB, Linux 6.18, tmux 3.3a | claude 2.1.337, idle | tmux | — | not measured | — | exits at startup without network access (see notes) |
+| 2026-12-24 | hive contributor pod, 2 vCPU / 4 GiB cgroup cap, 80-core Xeon Icelake node, Linux 5.14, tmux 3.3a (see notes) | synthetic (2000 rows) | tmux | 1 / 20 / 50 | 704.5 KiB | 15.90 / 16.55 ms (N=1); 13.75 / 19.36 ms (N=20); 13.23 / 17.97 ms (N=50) | none |
+| 2026-12-24 | hive contributor pod (same pair) | synthetic (2000 rows) | libghostty | 1 / 20 / 50 | 2278.8 KiB | 3.95 / 4.12 ms (N=1); 3.02 / 4.38 ms (N=20); 3.20 / 5.18 ms (N=50) | none |
+| 2026-12-24 | hive contributor pod (same pair) | codex-cli 0.177.4, idle | tmux | 1 / 20 / 50 | 45.7 KiB | 10.66 / 12.51 ms (N=1); 9.97 / 18.96 ms (N=20); 9.34 / 21.10 ms (N=50) | none; screen blank at N=1 (see notes) |
+| 2026-12-24 | hive contributor pod (same pair) | codex-cli 0.177.4, idle | libghostty | 1 / 20 / 50 | 408.6 KiB | 0.053 / 0.107 ms (N=1); 0.015 / 0.080 ms (N=20); 0.076 / 0.254 ms (N=50) | none; screen blank at N=20 (see notes) |
 
 Add one row per run, and attach its JSON line to the PR that files it. Rows
 from CI come from the `sessionbackend-ab` artifact of the
@@ -157,6 +166,54 @@ filed them):
 - The tmux failure-mode probes gave the same answers for every workload as
   the table above, including `restarted_supervisor_reaches_session: false`.
 
+Notes on the 2026-12-24 runs (their JSON lines are in the PR that filed
+them; all four ran back to back, 00:36–00:41 UTC, non-race builds):
+
+- **The host is a container, not a VM**: a hive contributor pod with a
+  2-vCPU CPU quota and a 4 GiB memory cap (cgroup) on an 80-core Xeon
+  Icelake node, Linux 5.14, tmux 3.3a, go 1.27.5. It is the first
+  contributor host whose egress reached `release.files.ghostty.org`, so the
+  libghostty arm ran outside CI: libghostty-vt 1.1.0 was built with zig
+  0.17.1 exactly per the CI recipe, every pinned SHA256 verifying. The host
+  has no system C toolchain, so cgo was compiled with `zig cc` standing in
+  for the gcc CI uses; the measured library is the same pinned build either
+  way.
+- **The CPU quota inflates absolute latencies on both arms.** The same
+  synthetic workload measures libghostty p50 ~0.33 ms on an unthrottled CI
+  runner and ~3 ms here; the 2026-12-21 VM measured tmux at ~4.6 ms where
+  this pod measures ~13 ms. Both arms of the pair ran back to back under
+  the same quota, so the pair is internally comparable — which is what the
+  gates read.
+- **Gate 1 (memory) fails on this pair**: libghostty's marginal PSS per
+  session is 2278.8 KiB against tmux's 704.5 KiB — 3.2× — at N=20 and N=50
+  on the synthetic workload, and 2.2× the 1 MiB/session bar. Each side is
+  corroborated by an independent run: the libghostty figure matches the CI
+  pairs (~2.1 MiB marginal on the runner), and the tmux figure matches the
+  2026-12-21 sandbox VM (707 KiB) — the CI runner's tmux arm (~3.0 MiB,
+  tmux 3.4) is the outlier, not the host runs. **Gate 2 (latency) passes**:
+  libghostty's p95 (4.38 ms at N=20, 5.18 ms at N=50) sits under tmux's p50
+  (13.75 / 13.23 ms), and on the codex workload the gap is two orders of
+  magnitude (p95 0.08–0.25 ms against p50 ~9–10 ms), matching the pilot.
+  **Gate 3 (fidelity)** held: the failure-mode probes of all four runs
+  answer exactly as the table above. **Gate 4 (restart survival)** is filed
+  as `TestManagerCrashOnLibghostty` (see "Before switching the default").
+- **Read on these rows: tmux stays the default.** Gate 1 is the gate the
+  doc says there is no case for switching without, and it fails by 3.2× on
+  a pair whose every number is corroborated by an independent run. The
+  switch is not re-opened without new evidence — a new mitigation, or a
+  materially different libghostty-vt release.
+- **codex ran at N=1, 20 and 50** — the pod's 4 GiB cap held 50 idle codex
+  CLIs — and drew its UI on both arms (`first_screen_lines` in the JSON
+  lines: the sign-in screen on the tmux arm, the update notice on the
+  libghostty arm, which ran second against the same scratch HOME). One
+  session per arm showed a blank screen at one N (N=1 on tmux, N=20 on
+  libghostty), the same settle behavior the 2026-12-21 omp rows saw. The
+  codex rows count for capture latency and fidelity, not memory: the CLIs'
+  own memory is not in either backend's owner process.
+- The failure-mode probes of all four runs answer as the table above,
+  including `restarted_supervisor_reaches_session: false` on both arms and
+  `session_survives_supervisor_sigkill` true on tmux, false on libghostty.
+
 ## Before switching the default
 
 This section is the definition #209's "tmux stays default until A/B proves
@@ -173,6 +230,14 @@ calendar date: once they are in, the gates are read once, and either the
 switch PR is opened or tmux is recorded as staying. The gates are not
 re-opened without new evidence — a new mitigation, or a materially different
 libghostty-vt release.
+
+**The gates were read once, on the 2026-12-24 deciding rows: gate 1 (memory)
+fails — libghostty's marginal PSS per session is 3.2× tmux's on the same
+pair and 2.2× the 1 MiB bar — so tmux is recorded as staying.** Gates 2
+(latency) and 3 (fidelity) pass, and gate 4 (restart survival) is filed as
+`TestManagerCrashOnLibghostty`; gate 1 is the one this doc says there is no
+case for switching without. The read and its numbers are in the 2026-12-24
+notes under "Results".
 
 ### Gates
 
@@ -214,6 +279,20 @@ All of the following must hold at the same time, on deciding rows.
      (recovery found each one; nothing was spawned twice), and no process was
      orphaned. Until that row exists, restart survival is treated as a
      blocker.
+   - Filed 2026-12-24, as a test that keeps filing it:
+     `TestManagerCrashOnLibghostty`
+     ([agent/manager_crash_row_e2e_test.go](../agent/manager_crash_row_e2e_test.go))
+     runs the Manager under test in a child process, kicks three sessions
+     through it, `kill -9`s that process, restarts the Manager in a second
+     child, and asserts the row's every clause: the sessions and the
+     crux-tmux server survived the kill with their pane pids and CLI
+     processes unchanged (the stub CLI stamps its replies with a startup id,
+     so the same id answering the second generation's kick proves the same
+     process), each surviving pane was adopted by the skip-launch path with
+     `restart_count` 0 instead of being relaunched, and after the sessions
+     are killed the server exits on its own — nothing is orphaned. The
+     `libghostty` CI job runs it on every push, so the row cannot silently
+     rot.
    - What no backend survives: `kill -9` of the server itself — the tmux
      server or the crux-tmux server — kills its sessions. That is symmetric
      between the arms and weighs neither way.
@@ -237,11 +316,17 @@ All of the following must hold at the same time, on deciding rows.
   either backend, so their rows count for capture latency and fidelity, not
   for the memory comparison.
 - The host must be able to build libghostty-vt 1.1.0. The contributor hosts
-  that tried this arm could not download the sources (2026-12-21 notes
-  above), and the `libghostty` CI job is today the one host that builds it,
-  so the deciding rows need a maintainer host or the pilot host (karnataka)
-  to run the pair. Until one does, the deciding rows cannot be filed — and
-  the switch does not happen on CI pairs alone.
+  that tried this arm at first could not download the sources (2026-12-21
+  notes above), and for a while the `libghostty` CI job was the one host
+  that built it, so the deciding rows waited on a maintainer host or the
+  pilot host (karnataka). The 2026-12-24 rows below are from a contributor
+  pod whose egress reached `release.files.ghostty.org` (the pinned SHA256s
+  from ci.yml all verified), so the pair ran outside CI for the first time;
+  they are filed as the deciding rows, and a maintainer who wants the pilot
+  host's confirmation can rerun the same pair on karnataka — the memory
+  read is unlikely to move, because the libghostty figure matches the CI
+  pairs (~2.1 MiB marginal) and the tmux figure matches the 2026-12-21 host
+  run (~0.7 MiB), so each arm is corroborated by an independent run.
 - CI pairs (the `sessionbackend-ab` artifact) are regression evidence. They
   keep the arms comparable over time; a pair in which libghostty's marginal
   PSS per session exceeds tmux's, or its capture p95 rises above tmux's p50,
