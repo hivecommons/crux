@@ -142,7 +142,15 @@ func TestManagerCrashOnLibghostty(t *testing.T) {
 	}
 
 	// No process was orphaned: with every session killed, the server — the
-	// process the dead Manager left holding them — exits on its own.
+	// process the dead Manager left holding them — exits on its own, and
+	// the panes it held follow it down. A pane's death is asynchronous:
+	// kill-session's SIGHUP (sessionbackend's Hangup) and the pty the dying
+	// server closes both reach the pane through signal delivery, nothing
+	// the parent observes, so the last-killed session's pane can still be
+	// mid-exit when the server's death is already visible — on a loaded
+	// runner that window is the whole race. Poll for the panes like for the
+	// server instead of checking once: orphaned means it never died, not
+	// that it had not died yet.
 	for _, name := range crashRowAgents {
 		if err := tmux.Command("-L", socket, "kill-session", "-t", "hive-"+name).Run(); err != nil {
 			t.Fatalf("kill-session %s: %v", name, err)
@@ -150,11 +158,21 @@ func TestManagerCrashOnLibghostty(t *testing.T) {
 	}
 	testutil.Eventually(t, 15*time.Second, func() bool { return !crashRowAlive(after.ServerPid) },
 		"the crux-tmux server outlived its last session")
-	for name, pid := range before.Sessions {
-		if crashRowAlive(pid) {
-			t.Fatalf("pane pid %d of agent %s outlived its session", pid, name)
+	testutil.EventuallyEveryFunc(t, 15*time.Second, 50*time.Millisecond, func() bool {
+		for _, pid := range before.Sessions {
+			if crashRowAlive(pid) {
+				return false
+			}
 		}
-	}
+		return true
+	}, func() string {
+		for name, pid := range before.Sessions {
+			if crashRowAlive(pid) {
+				return fmt.Sprintf("pane pid %d of agent %s outlived its session", pid, name)
+			}
+		}
+		return "every pane died with its session"
+	})
 	t.Logf("Manager crash row: %d sessions survived kill -9 of the Manager (server pid %d), were adopted by the restarted Manager without a respawn, and left nothing behind",
 		len(before.Sessions), before.ServerPid)
 }
