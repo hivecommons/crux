@@ -127,8 +127,7 @@ var attachModes = []int{1, 66, 1000, 1002, 1003, 1004, 1006, 2004}
 // screenFilter adjusts a command's output where libghostty-vt and tmux treat
 // the same sequence differently. It passes everything to write unchanged
 // except CSI sequences ending in h, l or J, which csi may rewrite. A
-// sequence split over two reads is held back until it is complete, and
-// flush writes it out when the stream ends before it does.
+// sequence split over two reads is held back until it is complete.
 type screenFilter struct{ held []byte }
 
 // maxCSI is the longest sequence worth holding back.
@@ -168,19 +167,6 @@ func (f *screenFilter) feed(b []byte, write func([]byte), csi func([]byte) []byt
 	if start < len(b) {
 		write(b[start:])
 	}
-}
-
-// flush writes what feed held back for a sequence that never completed, as
-// when the PTY ends mid-sequence: without it the command's last bytes never
-// reach the screen. The bytes pass through unchanged, the way feed passes a
-// sequence it does not rewrite.
-func (f *screenFilter) flush(write func([]byte)) {
-	if len(f.held) == 0 {
-		return
-	}
-	held := f.held
-	f.held = nil
-	write(held)
 }
 
 // csiEnd returns the length of the CSI sequence b starts with, or 1 if the

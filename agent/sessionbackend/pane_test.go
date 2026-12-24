@@ -100,39 +100,3 @@ func TestExactEnv(t *testing.T) {
 		t.Errorf("default environment is %v", got)
 	}
 }
-
-func TestScreenFilterFlushWritesHeldBytesOnce(t *testing.T) {
-	mark := func(seq []byte) []byte { return []byte("<" + string(seq) + ">") }
-	for _, tc := range []struct {
-		name string
-		in   string
-	}{
-		{"partial sequence", "end\x1b[?1049"},
-		{"lone escape", "end\x1b"},
-	} {
-		var f screenFilter
-		var out strings.Builder
-		f.feed([]byte(tc.in), func(b []byte) { out.Write(b) }, mark)
-		if out.String() != "end" {
-			t.Errorf("%s: feed wrote %q before EOF, want %q", tc.name, out.String(), "end")
-		}
-		f.flush(func(b []byte) { out.Write(b) })
-		if got, want := out.String(), tc.in; got != want {
-			t.Errorf("%s: flush wrote %q, want the held %q", tc.name, got, want)
-		}
-		f.flush(func(b []byte) { out.Write(b) })
-		if got, want := out.String(), tc.in; got != want {
-			t.Errorf("%s: second flush re-wrote %q", tc.name, got)
-		}
-	}
-}
-
-func TestScreenFilterFlushWithNothingHeld(t *testing.T) {
-	var f screenFilter
-	var out strings.Builder
-	f.feed([]byte("done\x1b[2J"), func(b []byte) { out.Write(b) }, func(seq []byte) []byte { return seq })
-	f.flush(func(b []byte) { out.Write(b) })
-	if got, want := out.String(), "done\x1b[2J"; got != want {
-		t.Errorf("flush after a complete stream wrote %q, want %q", got, want)
-	}
-}
