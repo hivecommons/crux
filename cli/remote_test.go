@@ -24,6 +24,8 @@ type fakeAPI struct {
 	requests []string
 	run      api.RunRequest
 	kick     string
+	// build is the server's Health.Build; empty names no version.
+	build string
 	// hold keeps a followed log stream open until closed.
 	hold chan struct{}
 }
@@ -58,6 +60,9 @@ func (f *fakeAPI) handler() http.Handler {
 		return true
 	}
 	started := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	mux.HandleFunc("GET "+api.PathHealth, wrap(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(api.Health{Version: api.Version, Build: f.build})
+	}))
 	mux.HandleFunc("GET "+api.PathAgents, wrap(func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(api.ProcessList{Processes: []api.Process{
 			{Name: "fixer", ID: "f1", State: "running", Backend: "claude", Model: "opus", StartedAt: &started, RestartCount: 2},
@@ -454,5 +459,62 @@ func TestLogsBufferFollowHelp(t *testing.T) {
 	}
 	if !strings.Contains(helpText, "ring buffer") || !strings.Contains(helpText, "always") {
 		t.Fatalf("logs -h does not mention -f always reads the ring buffer:\n%s", helpText)
+	}
+}
+
+// TestRemoteVersionSkewWarns covers the wire API's same-version policy
+// (#279): a remote command whose build differs from the server's warns on
+// stderr and still runs, a matching build is silent, and a client that
+// names no version does not probe at all.
+func TestRemoteVersionSkewWarns(t *testing.T) {
+	t.Setenv(config.ServerEnvVar, "")
+	t.Setenv(config.ServeTokenEnvVar, "")
+	f := &fakeAPI{token: "tok", build: "v9.9.9"}
+	socket := startFakeAPI(t, f)
+
+	h := newHarness(t)
+	h.env.Version = "v9.9.9"
+	if code := h.run("--server", socket, "--token", "tok", "ps"); code != ExitOK {
+		t.Fatalf("ps: %d %s", code, h.stderr)
+	}
+	if h.stderr.String() != "" {
+		t.Fatalf("matching build warned: %q", h.stderr)
+	}
+	if !strings.Contains(f.seen(), "GET /v1/health") {
+		t.Fatalf("known client did not probe health:\n%s", f.seen())
+	}
+
+	h = newHarness(t)
+	h.env.Version = "v9.8.0"
+	if code := h.run("--server", socket, "--token", "tok", "ps"); code != ExitOK {
+		t.Fatalf("ps: %d %s", code, h.stderr)
+	}
+	if out := h.stderr.String(); !strings.Contains(out, "same-version only") || !strings.Contains(out, "v9.9.9") || !strings.Contains(out, "v9.8.0") {
+		t.Fatalf("skewed build did not warn: %q", out)
+	}
+
+	// A client that names no version (DefaultVersion) cannot be checked
+	// and must not pay the probe.
+	f.mu.Lock()
+	f.requests = nil
+	f.mu.Unlock()
+	h = newHarness(t)
+	if code := h.run("--server", socket, "--token", "tok", "ps"); code != ExitOK {
+		t.Fatalf("ps: %d %s", code, h.stderr)
+	}
+	if strings.Contains(f.seen(), "GET /v1/health") {
+		t.Fatalf("dev client probed health:\n%s", f.seen())
+	}
+
+	// A server that does not answer the probe is the command's own failure
+	// to report: the version check stays silent, never adds an error.
+	h = newHarness(t)
+	h.env.Version = "v9.8.0"
+	code := h.run("--server", socket+"-gone", "--token", "tok", "ps")
+	if code != ExitError {
+		t.Fatalf("ps against a dead socket: %d %s", code, h.stderr)
+	}
+	if strings.Contains(h.stderr.String(), "same-version") {
+		t.Fatalf("version warning on an unreachable server: %q", h.stderr)
 	}
 }

@@ -13,7 +13,13 @@
 #   - examples/effectdemo: the in-repo consumer may additionally import the
 #     mechanism packages (effectledger, audit, gate, sandbox) and nothing
 #     else of this module — an import of any other crux package means the
-#     example stopped being a mechanism consumer;
+#     example stopped being a mechanism consumer. Two checks hold that line:
+#     the example's own import blocks may name only the standard library and
+#     the allowed mechanism packages, and its full dependency closure may
+#     add nothing beyond what those mechanism packages already bring with
+#     them (the sandbox Profile types ride on the host runtime package, so
+#     importing that mechanism carries its baggage; that is the mechanism's,
+#     not the example's, choice);
 #   - sandbox/profile.go: the mechanism inside sandbox is that one file, so
 #     the gate checks its import block directly — every import must be
 #     standard library. The rest of the sandbox package is the host runtime
@@ -83,18 +89,26 @@ for p in $EXAMPLE_PKGS; do
   self="$self $MODULE/$p"
 done
 
-# The example consumer: stdlib, own module only when listed, other modules
-# never.
+# What the allowed mechanism packages bring with them. The sandbox Profile
+# types ride on the host runtime package (runbooks/ROADMAP.md, "Dependency
+# rule"), so importing that mechanism carries own-module and third-party
+# packages the example did not choose; those are tolerated in the example's
+# dep closure below. What the example DIRECTLY imports is held to the allow
+# list by the import-block check after it, so the closure cannot smuggle a
+# non-mechanism import into the consumer.
+mapfile -t closure_args < <(pkgs_of "$MECH_ALLOW")
+mech_closure="$(deps_of "${closure_args[@]}" | tr '\n' ' ')"
+
+# The example consumer: standard library, itself, and whatever the allowed
+# mechanism packages bring with them — nothing else.
 mapfile -t example_args < <(pkgs_of "$EXAMPLE_PKGS")
 example_bad="$(
   deps_of "${example_args[@]}" |
-    awk -F/ -v m="${MODULE}/" -v allow="$allow" -v self="$self" '
-      BEGIN { n = split(allow, a, " "); s = split(self, e, " ") }
+    awk -F/ -v allow="$allow $self $mech_closure" '
+      BEGIN { n = split(allow, a, " ") }
       $1 !~ /\./ { next }                     # standard library
-      index($0, m) != 1 { print; next }        # another module: never allowed
       { for (i = 1; i <= n; i++) if ($0 == a[i]) next }
-      { for (i = 1; i <= s; i++) if ($0 == e[i]) next }
-      { print }                                # own module, not in the list
+      { print }
     '
 )"
 if [ -n "$example_bad" ]; then
@@ -102,6 +116,37 @@ if [ -n "$example_bad" ]; then
   while IFS= read -r dep; do
     echo "::error::${EXAMPLE_PKGS}: non-mechanism dependency ${dep}" >&2
   done <<<"$example_bad"
+fi
+
+# The example's own import blocks: standard library plus the allowed
+# mechanism packages only. The closure above tolerates what a mechanism
+# brings with it; an import the example writes itself must name a mechanism.
+example_imports=0
+for p in $EXAMPLE_PKGS; do
+  while IFS= read -r -d '' f; do
+    bad="$(
+      {
+        sed -n '/^import (/,/^)$/p' "$f"
+        grep -E '^[[:space:]]*import[[:space:]]*([._[:alpha:]][[:alnum:]_]*[[:space:]]*)?"' "$f" || true
+      } |
+        grep -oE '"[^"]+"' | tr -d '"' |
+        awk -F/ -v allow="$allow" '
+          BEGIN { n = split(allow, a, " ") }
+          $1 !~ /\./ { next }                   # standard library
+          { for (i = 1; i <= n; i++) if ($0 == a[i]) next }
+          { print }
+        '
+    )"
+    if [ -n "$bad" ]; then
+      example_imports=1
+      while IFS= read -r dep; do
+        echo "::error::${p}: non-mechanism import ${dep} in ${f}" >&2
+      done <<<"$bad"
+    fi
+  done < <(find "$p" -type f -name '*.go' ! -name '*_test.go' -print0)
+done
+if [ "$example_imports" -ne 0 ]; then
+  status=1
 fi
 
 # The mechanism packages themselves: stdlib and own module only.

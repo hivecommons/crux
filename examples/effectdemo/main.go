@@ -1,63 +1,129 @@
-// Command effectdemo runs one external write through the effect ledger and
-// records the result in the audit chain.
+// Command effectdemo runs one external write through all four governance
+// mechanisms: a size rule in the gate pipeline admits it, a sandbox profile
+// launches it, the effect ledger journals it, and the audit chain records
+// the outcome.
 //
-// The fake service applies the write and then loses the answer, which is the
-// ambiguous case the ledger exists for. The next call reconciles against the
-// service's own state instead of writing twice.
+// The sandboxed writer applies the write and then loses the answer, which is
+// the ambiguous case the ledger exists for. The next call reconciles against
+// the written note itself instead of writing twice.
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
-	"sync"
+	"strconv"
+	"strings"
+	"time"
 
 	"github.com/hivecommons/crux/audit"
 	"github.com/hivecommons/crux/effectledger"
+	"github.com/hivecommons/crux/gate"
+	"github.com/hivecommons/crux/sandbox"
 )
 
-// fakeService is an external service that applies a write before its response
-// is lost.
-type fakeService struct {
-	mu      sync.Mutex
-	records map[string]struct{}
-	writes  int
+// sizeLimit bounds the note the demo writes. A payload over it is denied by
+// the gate pipeline before anything launches.
+const sizeLimit = 4096
+
+// writerScript is the untrusted writer the sandbox launches. It applies the
+// note from standard input and then reports a lost response, which is the
+// ambiguous outcome the ledger exists to resolve.
+const writerScript = `cat > "$EFFECTDEMO_NOTE"
+echo 'connection reset after the write' >&2
+exit 1`
+
+// sizeHook is a gate.Hook that denies a write whose payload is over the
+// limit. A payload with no declared size is an error, and the pipeline turns
+// a hook error into a denial.
+type sizeHook struct {
+	limit int
 }
 
-func newFakeService() *fakeService {
-	return &fakeService{records: map[string]struct{}{}}
+// Name implements gate.Hook.
+func (h sizeHook) Name() string { return "size" }
+
+// Check implements gate.Hook.
+func (h sizeHook) Check(_ context.Context, op gate.Operation) (gate.Verdict, error) {
+	n, err := strconv.Atoi(op.Meta["bytes"])
+	if err != nil {
+		return gate.Verdict{}, fmt.Errorf("operation %q declares no byte count: %w", op.Target, err)
+	}
+	if n > h.limit {
+		return gate.Verdict{Decision: gate.Deny, Reason: fmt.Sprintf("%d bytes is over the %d-byte limit", n, h.limit)}, nil
+	}
+	return gate.Verdict{Decision: gate.Allow}, nil
 }
 
-func (s *fakeService) Write(_ context.Context, payload []byte) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.writes++
-	s.records[string(payload)] = struct{}{}
-	return errors.New("connection reset after the write")
+// operationFor describes e as a gate operation carrying a payload size.
+func operationFor(e effectledger.Effect, size int) gate.Operation {
+	return gate.Operation{
+		Kind:   e.Kind,
+		Target: e.Target,
+		Meta:   map[string]string{"bytes": strconv.Itoa(size)},
+	}
 }
 
-func (s *fakeService) Has(_ context.Context, payload []byte) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	_, ok := s.records[string(payload)]
-	return ok
+// admit runs the size rule twice: over a payload past the limit, to show the
+// rule refusing it, and over the real payload. The write may proceed only
+// when the first verdict is Deny and the second is Allow.
+func admit(ctx context.Context, p *gate.Pipeline, e effectledger.Effect) (denied, allowed gate.Verdict, err error) {
+	denied, err = p.Evaluate(ctx, operationFor(e, sizeLimit+1))
+	if err != nil {
+		return denied, allowed, err
+	}
+	if denied.Decision != gate.Deny {
+		return denied, allowed, fmt.Errorf("size rule admitted %d bytes", sizeLimit+1)
+	}
+	allowed, err = p.Evaluate(ctx, operationFor(e, len(e.Payload)))
+	if err != nil {
+		return denied, allowed, err
+	}
+	if allowed.Decision != gate.Allow {
+		return denied, allowed, fmt.Errorf("size rule: %s", allowed.Reason)
+	}
+	return denied, allowed, nil
 }
 
-func (s *fakeService) Writes() int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.writes
+// runWriter launches the writer under the profile. An exit with no
+// acknowledgment is reported as a plain error, which the ledger classifies
+// as ambiguous rather than failed.
+func runWriter(ctx context.Context, p sandbox.Profile, cmd sandbox.Command) error {
+	res, err := p.Run(ctx, cmd)
+	// A non-zero exit reaches us as both a Result and an exec.ExitError; the
+	// exit code is the outcome to classify, not a launch failure to return.
+	var exitErr *exec.ExitError
+	if err != nil && !errors.As(err, &exitErr) {
+		return err
+	}
+	if res.ExitCode != 0 {
+		return fmt.Errorf("writer exited %d: %s", res.ExitCode, strings.TrimSpace(res.Stderr))
+	}
+	return nil
 }
 
-// serviceReconciler answers from the service's own state.
-type serviceReconciler struct{ service *fakeService }
+// fileReconciler answers from the note file the sandboxed writer leaves
+// behind.
+type fileReconciler struct {
+	path string
+}
 
-func (r serviceReconciler) Reconcile(ctx context.Context, e effectledger.Effect) (effectledger.Outcome, error) {
-	if r.service.Has(ctx, e.Payload) {
+// Reconcile implements effectledger.Reconciler.
+func (r fileReconciler) Reconcile(_ context.Context, e effectledger.Effect) (effectledger.Outcome, error) {
+	data, err := os.ReadFile(r.path)
+	if errors.Is(err, os.ErrNotExist) {
+		return effectledger.NotApplied, nil
+	}
+	if err != nil {
+		return effectledger.Unknown, err
+	}
+	if bytes.Equal(data, e.Payload) {
 		return effectledger.Applied, nil
 	}
 	return effectledger.NotApplied, nil
@@ -74,21 +140,39 @@ func entry(out io.Writer, dir string) error {
 	if err != nil {
 		return err
 	}
-	service := newFakeService()
-	gate := &effectledger.Gate{
-		Ledger:     ledger,
-		Reconciler: serviceReconciler{service: service},
-	}
 	e := effectledger.Effect{
-		Kind:           "record.write",
-		Target:         "record/42",
-		Payload:        []byte(`{"name":"demo"}`),
+		Kind:           "note.write",
+		Target:         "note.txt",
+		Payload:        []byte("the demo note\n"),
 		IdempotencyKey: "demo-1",
 	}
-	write := func(context.Context) error { return service.Write(ctx, e.Payload) }
-
-	first, firstErr := gate.Execute(ctx, e, write)
-	second, err := gate.Execute(ctx, e, write)
+	denied, allowed, err := admit(ctx, gate.New(sizeHook{limit: sizeLimit}), e)
+	if err != nil {
+		return err
+	}
+	profile := sandbox.Profile{
+		Runtime:   sandbox.RuntimeProcess,
+		Network:   sandbox.NetworkEnabled,
+		Workspace: dir,
+		Timeout:   30 * time.Second,
+	}
+	command := sandbox.Command{
+		Argv:  []string{"/bin/sh", "-c", writerScript},
+		Dir:   dir,
+		Env:   map[string]string{"EFFECTDEMO_NOTE": filepath.Join(dir, "note.txt")},
+		Stdin: e.Payload,
+	}
+	launches := 0
+	write := func(ctx context.Context) error {
+		launches++
+		return runWriter(ctx, profile, command)
+	}
+	effectGate := &effectledger.Gate{
+		Ledger:     ledger,
+		Reconciler: fileReconciler{path: command.Env["EFFECTDEMO_NOTE"]},
+	}
+	first, firstErr := effectGate.Execute(ctx, e, write)
+	second, err := effectGate.Execute(ctx, e, write)
 	if err != nil {
 		return err
 	}
@@ -96,7 +180,7 @@ func entry(out io.Writer, dir string) error {
 		Actor:   "effectdemo",
 		Subject: e.Target,
 		Action:  "effect." + string(second),
-		Detail:  json.RawMessage(fmt.Sprintf(`{"kind":%q,"target":%q}`, e.Kind, e.Target)),
+		Detail:  json.RawMessage(fmt.Sprintf(`{"kind":%q,"target":%q,"gate":%q}`, e.Kind, e.Target, allowed.Decision)),
 	})
 	if err != nil {
 		return err
@@ -105,8 +189,8 @@ func entry(out io.Writer, dir string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "first=%s ambiguous=%v outcome=%s writes=%d seq=%d audit_ok=%v\n",
-		first, errors.Is(firstErr, effectledger.ErrAmbiguous), second, service.Writes(), rec.Seq, report.OK())
+	fmt.Fprintf(out, "denied=%s gate=%s sandbox=%s first=%s ambiguous=%v outcome=%s writes=%d seq=%d audit_ok=%v\n",
+		denied.Decision, allowed.Decision, profile.Runtime, first, errors.Is(firstErr, effectledger.ErrAmbiguous), second, launches, rec.Seq, report.OK())
 	return nil
 }
 

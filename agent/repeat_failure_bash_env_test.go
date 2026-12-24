@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -25,24 +26,31 @@ func requireBash(t *testing.T) {
 	}
 }
 
-// bashLosesExpansionErrorStatus reports whether the host /bin/bash loses the
-// exit status of a command killed by a word-expansion error (set -u on an
-// unbound variable) before the EXIT trap runs. bash 3.2 — Apple's /bin/bash
-// on macOS, frozen at 3.2.57 — runs the EXIT trap on that path holding the
-// status of the last COMPLETED command (0 when only `set -u` ran before the
-// failing expansion), and any EXIT trap then replaces the shell's exit status
-// with that stale value, however the trap is written: the true status is
-// dropped inside bash's own expansion-error unwind before any trap body can
-// observe it (checked against the bash-3.2.57 sources; none of the official
-// patches 1-57 touches that path, and bash 4.0 hands the trap the true
-// status). Probing the behaviour rather than parsing `--version` keeps the
-// strict assertion alive on any host whose /bin/bash carries the fix.
-func bashLosesExpansionErrorStatus(t *testing.T) bool {
+// rfBashArmsTrap reports whether the host's /bin/bash is new enough for the
+// route to arm its EXIT trap (issue #349: bash 3.2, macOS's /bin/bash, is
+// left unhooked, so it records nothing).
+func rfBashArmsTrap(t *testing.T) bool {
+	t.Helper()
+	out, err := exec.Command(repeatFailureShell, "-c", `echo "${BASH_VERSINFO[0]}"`).Output()
+	if err != nil {
+		t.Fatalf("reading the bash version: %v", err)
+	}
+	major, err := strconv.Atoi(strings.TrimSpace(string(out)))
+	if err != nil {
+		t.Fatalf("bash major version %q: %v", out, err)
+	}
+	return major >= repeatFailureMinBashMajor
+}
+
+// requireRecordingBash skips a test that asserts a record is written when the
+// host's /bin/bash is too old for the route to arm (issue #349); the
+// command-unchanged and no-record tests still run there.
+func requireRecordingBash(t *testing.T) {
 	t.Helper()
 	requireBash(t)
-	res := runRFBash(t, t.TempDir(), nil, "-c",
-		"trap 'r=$?; exit $r' EXIT\nset -euo pipefail\necho \"${PROBE_UNSET_X}\"\n")
-	return res.code != 1
+	if !rfBashArmsTrap(t) {
+		t.Skipf("%s is older than bash %d, where the route records nothing (issue #349)", repeatFailureShell, repeatFailureMinBashMajor)
+	}
 }
 
 type rfFixture struct {
@@ -109,13 +117,15 @@ func readRFRecords(t *testing.T, path string) []RepeatFailureRecord {
 	return recs
 }
 
-// TestRepeatFailureBashEnv_ParsesOnBash32 guards the route for macOS
-// (issue #337): /bin/bash there is Apple's last GPLv2 3.2.57 build, and the
-// hook runs under `2>/dev/null || :`, so a construct bash 3.2 cannot parse
-// kills the script mid-way and the route silently records nothing on every
-// macOS host. The hosts running this test have a newer bash, where such a
-// script keeps passing, so this checks the constructs by content: the
-// %(fmt)T printf format needs bash 4.2 and {var} fd allocation needs 4.1.
+// TestRepeatFailureBashEnv_ParsesOnBash32 keeps the script within the oldest
+// bash it can meet (issue #337). On macOS /bin/bash (Apple's 3.2.57 build) the
+// trap is not armed (issue #349), but the version guard and a chained BASH_ENV
+// must still parse, or the chain would be skipped: the hook runs under
+// `2>/dev/null || :`, so a parse failure is silent. On bash 4.0 and 4.1 the
+// trap is armed and its body must parse there. The hosts running this test
+// have a newer bash, where such a script keeps passing, so this checks the
+// constructs by content: the %(fmt)T printf format needs bash 4.2 and {var}
+// fd allocation needs 4.1.
 func TestRepeatFailureBashEnv_ParsesOnBash32(t *testing.T) {
 	fx := newRFFixture(t, "")
 	data, err := os.ReadFile(fx.script)
@@ -133,8 +143,26 @@ func TestRepeatFailureBashEnv_ParsesOnBash32(t *testing.T) {
 	}
 }
 
+// TestRepeatFailureBashEnv_ArmsOnlyOnBash4 guards issue #349: on bash 3.2
+// any EXIT trap turns a `set -e` expansion-error exit (unbound variable, bad
+// substitution, readonly assignment) from 1 into 0, and no trap body can see
+// the lost status. CI's bash is newer, so this checks by content that the
+// trap is armed only behind a bash >= 4 test, and that a chained BASH_ENV is
+// sourced outside that test so it still runs on bash 3.2.
+func TestRepeatFailureBashEnv_ArmsOnlyOnBash4(t *testing.T) {
+	script := string(renderRepeatFailureBashEnv("scanner", "claude", RepeatFailureRouteBashEnv, "/r/records.jsonl", "/etc/user_env.sh"))
+	guard := "if [[ ${BASH_VERSINFO[0]-0} -ge " + strconv.Itoa(repeatFailureMinBashMajor) + " && "
+	gi, ti, fi, ci := strings.Index(script, guard), strings.Index(script, "\ntrap -- "), strings.Index(script, "\nfi\n"), strings.Index(script, ". '/etc/user_env.sh'")
+	if gi < 0 || ti < 0 || fi < 0 || ci < 0 {
+		t.Fatalf("script lacks the bash-version guard, trap, fi or chain:\n%s", script)
+	}
+	if !(gi < ti && ti < fi && fi < ci) {
+		t.Errorf("the trap must sit inside the bash >= 4 guard and the chain after it:\n%s", script)
+	}
+}
+
 func TestRepeatFailureBashEnv_RecordsOnlyTheAgentsCommand(t *testing.T) {
-	requireBash(t)
+	requireRecordingBash(t)
 	cases := []struct {
 		name     string
 		args     []string
@@ -225,7 +253,7 @@ func TestRepeatFailureBashEnv_ForeignMarkerSkips(t *testing.T) {
 }
 
 func TestRepeatFailureBashEnv_EscapesCommand(t *testing.T) {
-	requireBash(t)
+	requireRecordingBash(t)
 	fx := newRFFixture(t, "")
 	cmd := "echo 'q\" b\\s' >/dev/null\nprintf '%s\\n' \"t\there\" héllo ✓ >/dev/null\r"
 	runRFBash(t, fx.dir, []string{"BASH_ENV=" + fx.script}, "-c", cmd)
@@ -236,7 +264,7 @@ func TestRepeatFailureBashEnv_EscapesCommand(t *testing.T) {
 }
 
 func TestRepeatFailureBashEnv_CutsLongCommandToOneLine(t *testing.T) {
-	requireBash(t)
+	requireRecordingBash(t)
 	fx := newRFFixture(t, "")
 	cmd := ": " + strings.Repeat(`a"\`, 5000)
 	runRFBash(t, fx.dir, []string{"BASH_ENV=" + fx.script}, "-c", cmd)
@@ -323,24 +351,15 @@ func TestRepeatFailureBashEnv_RecordPathPlanted(t *testing.T) {
 // when the script is missing or the record file cannot be written.
 func TestRepeatFailureBashEnv_NeverChangesTheCommand(t *testing.T) {
 	requireBash(t)
-	losesExpansionStatus := bashLosesExpansionErrorStatus(t)
 	commands := []struct {
 		name  string
 		extra []string
 		args  []string
-		// diesOfExpansionError marks the one command class the route cannot
-		// keep byte-identical on every bash: a shell killed by a
-		// word-expansion error (set -u on an unbound variable). bash 3.2
-		// loses that status before the EXIT trap runs
-		// (bashLosesExpansionErrorStatus), so on such a bash the hooked run
-		// exits with the stale status instead. stdout and stderr are still
-		// compared byte for byte.
-		diesOfExpansionError bool
 	}{
 		{name: "success", args: []string{"-c", "echo out; echo err >&2"}},
 		{name: "failure", args: []string{"-c", "echo out; echo err >&2; exit 4"}},
 		{name: "strict script", args: []string{"-c", "set -euo pipefail\ntrue | false\necho unreachable"}},
-		{name: "strict unset", args: []string{"-c", "set -euo pipefail\necho \"$LINENO ${UNSET_X}\""}, diesOfExpansionError: true},
+		{name: "strict unset", args: []string{"-c", "set -euo pipefail\necho \"$LINENO ${UNSET_X}\""}},
 		{name: "strict flags", args: []string{"-euo", "pipefail", "-c", "echo $-; false | true; ls /nonexistent; echo unreachable"}},
 		{name: "exported SHELLOPTS", extra: []string{"SHELLOPTS=errexit:nounset"}, args: []string{"-c", "echo \"$SHELLOPTS\"; false; echo unreachable"}},
 		{name: "own EXIT trap", args: []string{"-c", "trap 'echo mine; exit 6' EXIT; false"}},
@@ -367,19 +386,7 @@ func TestRepeatFailureBashEnv_NeverChangesTheCommand(t *testing.T) {
 			for hook, h := range hooks {
 				got := runRFBash(t, fx.dir, append(append([]string(nil), tc.extra...), "BASH_ENV="+h.script), tc.args...)
 				if got.code != want.code {
-					if tc.diesOfExpansionError && losesExpansionStatus {
-						// bash 3.2 (macOS /bin/bash) drops the status of a
-						// shell killed by a word-expansion error before the
-						// EXIT trap runs, so no route can uphold C-AC14's
-						// identical-exit-status leg for this one command
-						// class there (bashLosesExpansionErrorStatus); the
-						// record still gets the stale status, and the run
-						// exits with it. Documented, not waived silently:
-						// stdout and stderr are still compared below.
-						t.Logf("%s: exit %d, want %d: this bash loses the expansion-error status through an EXIT trap", hook, got.code, want.code)
-					} else {
-						t.Errorf("%s: exit %d, want %d", hook, got.code, want.code)
-					}
+					t.Errorf("%s: exit %d, want %d", hook, got.code, want.code)
 				}
 				if got.stdout != want.stdout {
 					t.Errorf("%s: stdout differs:\n got %.300q\nwant %.300q", hook, got.stdout, want.stdout)
@@ -391,8 +398,12 @@ func TestRepeatFailureBashEnv_NeverChangesTheCommand(t *testing.T) {
 			if tc.name == "own EXIT trap" {
 				return
 			}
-			if recs := readRFRecords(t, fx.record); len(recs) != 1 {
-				t.Errorf("route on: got %d records, want 1", len(recs))
+			wantRecs := 1
+			if !rfBashArmsTrap(t) {
+				wantRecs = 0 // issue #349: bash < 4 is left unhooked
+			}
+			if recs := readRFRecords(t, fx.record); len(recs) != wantRecs {
+				t.Errorf("route on: got %d records, want %d", len(recs), wantRecs)
 			}
 		})
 	}
@@ -401,7 +412,7 @@ func TestRepeatFailureBashEnv_NeverChangesTheCommand(t *testing.T) {
 // TestRepeatFailureBashEnv_ChainsExistingBashEnv is C-AC16: an existing
 // BASH_ENV still runs and a record is still written.
 func TestRepeatFailureBashEnv_ChainsExistingBashEnv(t *testing.T) {
-	requireBash(t)
+	requireRecordingBash(t)
 	dir := t.TempDir()
 	mark := filepath.Join(dir, "chained")
 	chain := filepath.Join(dir, "user_env.sh")
@@ -440,7 +451,7 @@ func TestRepeatFailureChainedBashEnv(t *testing.T) {
 // TestRepeatFailureBashEnv_Overhead is C-AC15: the median time the route
 // adds to 200 `true` commands stays under 5 ms.
 func TestRepeatFailureBashEnv_Overhead(t *testing.T) {
-	requireBash(t)
+	requireRecordingBash(t)
 	if testing.Short() {
 		t.Skip("benchmark-style test")
 	}

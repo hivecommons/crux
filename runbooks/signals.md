@@ -1,9 +1,9 @@
 # Runbook: OpenTelemetry signals
 
 Use these signals to locate user impact, then follow the linked incident steps.
-The `crux` binary exports metrics over OTLP/HTTP when an OTLP endpoint is
-configured and metrics are enabled. Without an SDK provider, instruments are
-no-ops. Hive running Crux in-process installs its own telemetry provider; the
+The `crux` binary exports metrics (and, with a logs endpoint, its slog records)
+over OTLP/HTTP when an OTLP endpoint is configured and the signal is enabled.
+Without an SDK provider, instruments are no-ops. Hive running Crux in-process installs its own telemetry provider; the
 callback instruments are recorded by the process serving the callback API,
 and the contained-run instruments by the process serving `/v1/runs`.
 Server spans (serve, callback, inference translator) continue an inbound W3C
@@ -25,19 +25,29 @@ in a row have the same attributes.
 | `crux.serve.request.duration` | Histogram | `method`, `route`, `status_class` |
 | `crux.serve.auth.rejections` | Counter | `reason` |
 | `crux.serve.logs.follow.gaps` | Counter | `cause` |
+| `crux.serve.events.subscribers.dropped` | Counter | (none) |
 | `crux.agent.kick.outcomes` | Counter | `agent.role`, `outcome` |
+| `crux.agent.kick_queue.depth` | Gauge | `agent.role` |
+| `crux.agent.kick_queue.oldest_wait` | Gauge | `agent.role` |
+| `crux.agent.kick_queue.wait_time` | Histogram | `agent.role` |
+| `crux.agent.kick_queue.outcomes` | Counter | `agent.role`, `outcome` |
 | `crux.agent.kick.duration` | Histogram | `agent.role`, `outcome` |
 | `crux.runs.outcomes` | Counter | `outcome` |
 | `crux.runs.duration` | Histogram | `outcome` |
 | `crux.watchdog.restarts` | Counter | `outcome` |
 | `crux.watchdog.escalations` | Counter | (none) |
 | `crux.watchdog.liveness.transitions` | Counter | `from`, `to` |
+| `crux.sandbox.runs` | Counter | `outcome`, `timeout_phase` (timeouts), `publish` (when applicable) |
 | `crux.callback.requests` | Counter | `capability`, `status_class`, `code` |
 | `crux.callback.request.duration` | Histogram | `capability`, `status_class`, `code` |
+| `crux.hivecap.policy.refresh` | Counter | `outcome` |
 | `crux.proxy.inference.requests` | Counter | `status_class`, `outcome` |
 | `crux.proxy.inference.duration` | Histogram | `status_class`, `outcome` |
 | `crux.proxy.inference.retries` | Counter | `route`, `status` |
 | `crux.proxy.inference.timeouts` | Counter | `route`, `kind` |
+| `crux.proxy.tunnel.requests` | Counter | `kind`, `outcome`, `error_class` |
+| `crux.proxy.tunnel.duration` | Histogram | `kind`, `outcome`, `error_class` |
+| `crux.proxy.blocked.requests` | Counter | `reason` |
 | `crux.substratebridge.requests` | Counter | `surface`, `route`, `status_class`, `code` |
 | `crux.substratebridge.request.duration` | Histogram | `surface`, `route`, `status_class`, `code` |
 | `crux.substratebroker.requests` | Counter | `route`, `status_class`, `code` |
@@ -45,6 +55,8 @@ in a row have the same attributes.
 | `crux.lanes.operations` | Counter | `lane.operation`, `lane.id`, `outcome` |
 | `crux.lanes.operation.duration` | Histogram | `lane.operation`, `lane.id`, `outcome` |
 | `crux.lanes.pending` | Gauge | `lane.id` |
+| `crux.checkout.outcomes` | Counter | `outcome` |
+| `crux.checkout.duration` | Histogram | `outcome` |
 
 Attribute domains:
 
@@ -55,6 +67,27 @@ Attribute domains:
   `3xx`, `4xx`, or `5xx`; callback uses `2xx`, `4xx`, or `5xx`.
 - Serve rejection `reason` is `project_forbidden`, `no_token_configured`, or
   `missing_or_invalid_token`.
+- Queued-kick instruments cover kicks that wait in an agent's FIFO because
+  the agent is busy or the sandbox concurrency cap is reached. They reuse
+  the kick `agent.role` domain, but their `outcome` is a different, disjoint
+  enum: `delivered` (the prompt reached the agent), `completed` (its turn
+  ended), `queue_full` (EnqueueKick refused: the FIFO is at capacity, so the
+  kick was never queued), `wait_timeout` (the agent never became idle),
+  `turn_timeout` (the delivered turn never ended), or `deliver_error`
+  (delivery itself failed). Do not group or join these with the synchronous
+  kick counter's `outcome` (`ok`, `error`, `cancelled`): the two enums share
+  no values, so a join on `outcome` silently yields empty or unlabeled
+  series. `delivered` and `completed` are stages of one kick, not
+  alternatives — a kick that is delivered and whose turn then ends counts
+  both — and a turn that ends during a failing delivery can leave the same
+  kick in `completed` and `deliver_error`; how the turn itself went is
+  measured by the run and kick signals, not here. `wait_time` is enqueue to
+  delivery, recorded only on successful delivery. The `depth` and
+  `oldest_wait` gauges are observed only for a queue holding waiting kicks:
+  an empty or drained queue reports no series, not zero. Each terminal
+  queued-kick failure (`wait_timeout`, `turn_timeout`, `deliver_error`) also
+  logs a Warn line naming the agent and the kick ID to the server's stderr,
+  so terminal loss stays visible without an OTLP endpoint.
 - Kick `agent.role` is a configured agent name, or `unknown` for an unknown
   name. `outcome` is `ok`, `error`, or `cancelled`. `cancelled` means a kick
   dropped by an agent restart or by an operator pause or stop while delivery
@@ -81,6 +114,21 @@ Attribute domains:
   `shell-prompt`, `auth-required`, `stuck-overlay`, `no-output`,
   `no-session`, `unknown`); an agent's first classification is a baseline,
   not a transition, so it is logged but not counted.
+- Sandbox run `outcome` is `succeeded`, `timed_out`, `failed`, or `cancelled`
+  (a run ended by an operator: a cancel while resuming, or a pause, stop,
+  removal or relaunch that cancelled the run mid-flight — a fleet-wide
+  maintenance pause therefore does not spike the `failed` rate). It is recorded
+  when the run completes, not when the kick is delivered, so a kick that was
+  accepted and later failed counts here, not in the kick counters. On timeouts
+  only, `timeout_phase` is `running agent`, `setting up then running agent`,
+  `preparing workspace`, `verifying (publish gate)`, `publishing`,
+  `scheduling`, or `other`. `publish` is `pushed` (the branch or PR landed),
+  `pr_withheld` (commits were left unpushed: the agent reported failure, a
+  verify command failed, the kick was review-only, or the push broker
+  published a different tip during the run), or `pr_refused` (the target PR
+  was no longer pushable, or it could not be re-read before the push — a
+  transient PR-read failure reads the same); it is absent when the run
+  produced no publish signal.
 - Callback `capability` is `tokens`, `github_rest`, `usage`, `canary`,
   `text`, `conditions`, `linear`, `pulls`, `policy`, `inference_routes`,
   `inference_activity`, `effects`, `agent_mint`, `bob`, `knowledge_advise`,
@@ -90,12 +138,29 @@ Attribute domains:
   `forbidden`, `rate_limited`, or `panic`. `panic` means the handler panicked:
   it is counted as `5xx`, but the caller sees a dropped connection, not a 500
   body.
+- Hive policy refresh `outcome` is `ok`, `not_configured` (hive has no policy
+  capability and no snapshot was ever fetched; the runtime is on its own
+  configuration and no condition is raised), or `error` (any other failure,
+  including `not_configured` after a snapshot was fetched).
 - Inference translator `outcome` is `ok`, `unidentified_caller`, `no_route`,
   or `upstream_error`. Resilience `route` is the configured backend name,
   not the serve route pattern; retry `status` is the upstream HTTP status
   triggering the retry (429 or a retriable 5xx). Timeout `kind` is `connect`,
   `response_header`, or `idle`. Retry and timeout settings are opt-in, so
   absence of those events does not rule out an upstream problem.
+- Proxy egress `kind` is `connect` (one leg per explicit HTTP CONNECT
+  connection: tunnel, intercepted relay or refusal), `transparent` (one leg
+  per iptables-redirected TLS connection), `mitm` (one leg per request
+  relayed on an intercepted connection), or `plain_forward` (one per
+  forwarded plain HTTP request). `outcome` is `established`, `ok`, `blocked`,
+  `refused`, `upstream_dial_failed`, `tls_handshake_failed`, `forge_failed`,
+  `client_error`, `upstream_error`, or `rate_limited`; `error_class` appears
+  only on dial and client-TLS failures and carries the same bounded enums as
+  the `error_class` log field. A `blocked` or `refused` leg is the policy
+  working as configured, not a proxy failure. Blocked-request `reason` is a
+  denial-reason code (`repo_paused`, `mode_denied`, `loopback`,
+  `egress_policy`, `sni_refused`, `unspecified`, and the rest of the fixed
+  denial-code set), never an agent name, host or path.
 - Substrate bridge (the server inside a Substrate actor that hive drives a
   kick through) `surface` is `bridge` or `kick`; `route` is `health`,
   `workspace_put`, `workspace_get`, `run`, `stop`, `done`, or `unknown`.
@@ -127,6 +192,12 @@ Attribute domains:
   omitted for that collection: a missing point means the lane's total is
   unknown (during a NATS outage, look for the disconnect log line), never
   that the queue is empty.
+- Checkout `outcome` is `created`, `bad_request`, `above_ceiling`,
+  `repo_refused`, `git_error`, `sha_mismatch`, `too_large`, `unsupported`,
+  or `error`. A `too_large` checkout (over `max_bytes`) or an
+  `unsupported` one (size could not be measured) was cloned and then
+  deleted; each is also a `Warn` line `checkout: evicted checkout during
+  size-cap enforcement`. No repo URL, owner or commit id is recorded.
 
 ## User-impact signals
 
@@ -142,17 +213,29 @@ ratios, not SLOs or alert thresholds.
 | Serve errors | `crux.serve.requests` with `status_class=5xx` / all `crux.serve.requests`; group by `route` or `method` to localize. | [Is the server up?](agent-not-working.md#1-is-the-server-up) |
 | Serve authentication rejections | `crux.serve.auth.rejections` / (all `crux.serve.requests` + all `crux.serve.auth.rejections`); inspect `reason`. Rejected 401s never reach the request counter, so the 5xx ratio excludes them. | [Is the server up?](agent-not-working.md#1-is-the-server-up) |
 | Log follow gaps | `crux.serve.logs.follow.gaps` increments; inspect `cause`. `ring_wrapped` means a follower fell more than the agent's ring buffer behind the writer; `window_overlap_lost` means a runtime without by-position reads produced more than one polled window between polls, or the agent's output was replaced (an agent restart, or a switch from its pane to its ring buffer), so the new window shares no line with the last; in the replaced case nothing was lost and there is no slow consumer to chase. It can also fire once with nothing lost when exactly one window's worth of new lines arrives between polls. Each gap is also a `Warn` log naming the agent and the skipped line count, and the next `agent.log` chunk carries a `gap` field; `crux logs -f` and `crux run` print it on stderr as `crux: output NAME: log stream skipped …`. | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
+| Event stream drops | `crux.serve.events.subscribers.dropped` increments. Each is one `/v1/events` subscriber that fell more than 64 events behind and had its stream ended; the request counter still records it as `2xx`. Each drop is also a `Warn` line `crux serve: dropping slow events subscriber`. A consumer whose stream ended must re-derive state from `GET /v1/agents`. | [Is the server up?](agent-not-working.md#1-is-the-server-up) |
 | Kick errors | `crux.agent.kick.outcomes` with `outcome=error` / all kick outcomes; group by `agent.role`. Track `cancelled` separately: it is work dropped by an agent restart or an operator pause or stop, not a delivery error. | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
 | Run failures | `crux.runs.outcomes` with `outcome=failed` or `outcome=unfinished` / all run outcomes. `failed` covers provisioning, launch, timeout and teardown failures; `unfinished` means the exit was never learned, so a spike usually coincides with `crux serve` restarts — check `uptime_seconds`. Each failed or unfinished run also logs a Warn line naming the run and the scrubbed reason to the server's stderr. | [Is the server up?](agent-not-working.md#1-is-the-server-up) |
 | Watchdog actions | `crux.watchdog.restarts` by `outcome` and `crux.watchdog.escalations` are event counts, not failure ratios: a restart is the watchdog already reacting, and any escalation means an agent hit the crash-loop cap and is paused until an operator resumes it. A rising `wedged_timeout` or `failed` rate means the restart path itself is suspect. `crux.watchdog.liveness.transitions` shows which classes agents are falling from and to; flapping (repeated transitions on one agent) shows as a high transition rate. | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
+| Sandbox run failures | `crux.sandbox.runs` with `outcome=failed` / all sandbox runs; track `timed_out` separately and group by `timeout_phase`, and inspect `publish=pr_withheld` and `publish=pr_refused` rates: a withheld publish is the agent's own verdict or a failed verify command, not a sandbox fault. Operator pauses and stops of mid-flight runs count as `cancelled`, not `failed`, so a maintenance window does not read as a failure spike. | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
 | Callback failures | `crux.callback.requests` with `status_class=5xx` / all callback requests; inspect `capability` and `code`, and review 4xx refusals separately. Requests that never reach the callback server are not counted. | [Is the hive callback reachable?](agent-not-working.md#2-is-the-hive-callback-reachable) |
+| Stale hive policy | `crux.hivecap.policy.refresh` with `outcome=error` / all refreshes. Sustained `error` means the runtime is enforcing an old snapshot; the `hive_callback_unavailable` condition with key `policy` carries `error` and `snapshot_age`. A steady `not_configured` with no condition is a hive without the policy capability, not an outage. | [Is the hive callback reachable?](agent-not-working.md#2-is-the-hive-callback-reachable) |
 | Substrate kick failures | `crux.substratebridge.requests` with `status_class=5xx` / all bridge requests, and the same ratio for `crux.substratebroker.requests`; group by `route` and `code`. Review broker `forbidden` and `unprocessable` separately: they are usually writes the broker refused, but a sudden rise in `forbidden` across all routes can mean the egress gateway path is broken. | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
 | Lane broker failures | `crux.lanes.operations` with `outcome` in `unavailable`, `timeout` or `error` / all lane operations; group by `lane.operation` and `lane.id`. `empty` is an idle claim, not a failure; review `invalid`, `forbidden`, `conflict`, `cursor`, `stale` and `capacity` separately as caller-side refusals. A burst of `unavailable` across every operation means the NATS connection is down: look for the broker's disconnect log line. | [Is the server up?](agent-not-working.md#1-is-the-server-up) |
 | Lane backlog | `crux.lanes.pending` by `lane.id`: leases held but not acknowledged, summed over the lane's delivery groups. A value that stays pinned while claims return `capacity` means every group is at its `max_pending` ceiling: work is arriving faster than consumers ack. A value that stays nonzero while claims return `empty` means leases are held but idle (consumers stalled mid-lease). A lane whose point disappears is unreadable, not empty — check the broker's disconnect log line. | [Is the server up?](agent-not-working.md#1-is-the-server-up) |
 | Inference failures | `crux.proxy.inference.requests` with `status_class=5xx` / all inference requests; inspect `outcome` and 4xx separately. | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
+| Proxy egress failures | `crux.proxy.tunnel.requests` with `outcome` in `upstream_dial_failed`/`tls_handshake_failed`/`upstream_error` / all tunnel requests; group by `kind` and `error_class`. `blocked` and `refused` are policy decisions: read their rate via `crux.proxy.blocked.requests` by `reason` instead. | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
 
-For slow serve, kick, callback, substrate, lane or inference operations, inspect the matching
+For slow serve, kick, callback, substrate, lane, checkout or inference operations, inspect the matching
 `duration` histogram by its attributes and follow the same investigation link.
+For kicks that waited in a queue, inspect `crux.agent.kick_queue.wait_time` by
+`agent.role` the same way. A rising `wait_timeout`, `turn_timeout` or
+`deliver_error` rate in `crux.agent.kick_queue.outcomes`, or a sustained
+non-zero `crux.agent.kick_queue.depth` with a rising `oldest_wait`, means
+kicks arrive faster than the agent finishes turns: read it alongside the
+kick error ratio above, not as part of it — the queued `outcome` enum is
+disjoint, `queue_full` counts rejections at capacity, and `delivered` and
+`completed` are stages of one kick, not alternatives.
 Inference retries and timeouts are event counts, not necessarily failed
 requests: several retries can belong to one request, and an idle timeout can
 occur after streaming starts. Inspect their rates by backend and status or

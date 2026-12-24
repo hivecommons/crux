@@ -39,6 +39,28 @@ func TestHealthTmuxMissingIs503(t *testing.T) {
 	}
 }
 
+// The server states its build on /v1/health (#279): the wire API is
+// same-version only, and Health.Build is what clients compare against.
+func TestHealthReportsServerBuild(t *testing.T) {
+	t.Setenv("PATH", t.TempDir()) // tmux missing; the 503 body still carries the build
+	f := newFamServer(t)
+	f.srv.Version = "v1.2.3"
+	var h api.Health
+	f.expect(http.MethodGet, api.PathHealth, nil, http.StatusServiceUnavailable, &h)
+	if h.Build != "v1.2.3" {
+		t.Fatalf("health build: %+v", h)
+	}
+	// A server that was told no version reports none. Decode into a fresh
+	// value: build is omitempty, so an absent field leaves a reused struct's
+	// stale value in place.
+	f.srv.Version = ""
+	var reset api.Health
+	f.expect(http.MethodGet, api.PathHealth, nil, http.StatusServiceUnavailable, &reset)
+	if reset.Build != "" {
+		t.Fatalf("health build after reset: %+v", reset)
+	}
+}
+
 // An unknown CRUX_SESSION_BACKEND is its own cause: the error names the
 // variable, not a program missing from PATH.
 func TestHealthUnknownBackendIs503(t *testing.T) {

@@ -149,15 +149,22 @@ crux logs -f scout                       # follows over SSE
 
 The runtime records OpenTelemetry spans (`agent.send_kick`, …), the kick
 metrics and the contained-run lifecycle metrics (`crux.runs.outcomes`,
-`crux.runs.duration`) through the OTel API. Both run instruments carry a
+`crux.runs.duration`) through the OTel API, and the binary's `slog` records are
+bridged onto the OTel logs signal. Both run instruments carry a
 single `outcome` attribute — the run's terminal status (`completed`,
 `failed`, `cancelled` or `unfinished`); a run whose duration is not
 knowable, such as one marked unfinished by a restart, is counted without a
 duration point. The `crux` binary exports them
 over OTLP/HTTP only when the standard `OTEL_EXPORTER_OTLP_ENDPOINT` (or a
 per-signal `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` /
-`OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`) is set; with none set nothing is
-installed and nothing is sent. There is no
+`OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` / `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`) is
+set; with none set nothing is installed and nothing is sent. Logs honor
+`OTEL_LOGS_EXPORTER=none` as an opt-out (alongside
+`OTEL_TRACES_EXPORTER=none` / `OTEL_METRICS_EXPORTER=none`), and
+`OTEL_EXPORTER_OTLP_LOGS_PROTOCOL` selects the logs transport. Only records
+that pass `CRUX_LOG_LEVEL` (warn by default) reach the collector, with
+credential-shaped text redacted; the manager runtime, `crux serve` and the runs
+service all log through the bridged handler. There is no
 `/metrics` endpoint: point crux at an OpenTelemetry Collector and export from
 there. Variables and instruments are listed in Hive's
 [`crux-cli.md`](https://github.com/hivecommons/hive/blob/v6/src/docs/crux-cli.md#telemetry).

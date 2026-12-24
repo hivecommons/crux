@@ -16,7 +16,8 @@ decision taken by hive: option A of that issue — adopt the checks for the
 root packages): CI's `genericity` job runs
 `.github/scripts/check-neutral-vocabulary.sh` and
 `.github/scripts/check-mechanism-deps.sh`, and the additive-only versioning
-rule is written policy in CONTRIBUTING.md ("The mechanism contract"). The
+rule is written policy in CONTRIBUTING.md ("The mechanism contract") — and,
+since crux#251, CI-enforced as well (see "The stability bar" below). The
 enforcement paragraphs below name the as-shipped scope. The rules, admission
 test and sequencing below are otherwise the proposal as written.
 
@@ -546,22 +547,28 @@ nothing else of this module. The sandbox mechanism is scoped to
 `profile.go`, whose import block must be standard library only; the rest of
 the `sandbox` package is the host runtime (openshell, grpc, substrate
 adapters) the Profile types ride on, and importing any of it from
-`profile.go` fails the gate. The module already imports NATS, CEL, an
-OpenShell SDK and OpenTelemetry in the runtime, serve and proxy packages;
-the mechanisms get a clean scope and do not inherit those dependencies.
-Hive packages are never imported anywhere in this module, and that stays
-true — enforced by the "Module is standalone" step of the build job, which
-greps the whole tree.
+`profile.go` fails the gate. Because the Profile types ride on that host
+runtime package, importing the sandbox mechanism from the example carries
+the baggage of the package it lives in; the gate holds the example's own
+import block to the mechanism list and tolerates in its dependency closure
+only what the allowed mechanisms already bring with them, so the baggage
+is the mechanism's, never a choice the example made. The module already
+imports NATS, CEL, an OpenShell SDK and OpenTelemetry in the runtime,
+serve and proxy packages; the mechanisms get a clean scope and do not
+inherit those dependencies. Hive packages are never imported anywhere in
+this module, and that stays true — enforced by the "Module is standalone"
+step of the build job, which greps the whole tree.
 
 ### In-repo non-Hive example consumer
 
 The leak guard is a small consumer that is deliberately not Hive-shaped:
 as shipped it is `examples/effectdemo/` (the sketch named
-`examples/plainstore/`), a service that runs one external write through the
-effect ledger and records it in the audit chain. It imports only the
-mechanism packages and the standard library and contains none of the banned
-words. CI builds it and runs its tests, the vocabulary gate scans it, and
-the dependency gate confines its imports to the standard library plus the
+`examples/plainstore/`), a service that gates one external write with a
+size rule, launches it in a sandbox profile, runs it through the effect
+ledger and records it in the audit chain. It imports only the mechanism
+packages and the standard library and contains none of the banned words.
+CI builds it and runs its tests, the vocabulary gate scans it, and the
+dependency gate confines its own imports to the standard library plus the
 mechanism packages.
 
 Because the example is not Hive, a mechanism API that leaks a Hive concept
@@ -585,9 +592,89 @@ releases and 90 days, whichever is longer. It carries a `// Deprecated:`
 comment naming its replacement. Removal happens only in a major release, and
 the release notes list every removal.
 
-Enforcement (as shipped, crux#225): this rule is written policy in
-CONTRIBUTING.md ("The mechanism contract"), applied in review; there is no
-automated check.
+Enforcement (as shipped, crux#225; extended by crux#251): this rule is
+written policy in CONTRIBUTING.md ("The mechanism contract") and, since
+crux#251, a CI check: `.github/scripts/check-mechanism-api.sh` renders the
+exported surface of the four mechanisms with `go doc`, compares it with the
+last tagged release, and fails a pull request that removes or changes a
+released line, or adds an unrecorded one. The deprecation window (how long a `// Deprecated:` symbol must survive)
+and the rule against adding a method to an existing exported interface
+stay review-enforced: the gate sees such a method as an ordinary addition.
+
+## The stability bar: the v0 promise and v1.0
+
+The four mechanisms are marketed as the supported third-party governance
+API ([#224](https://github.com/hivecommons/crux/issues/224) recorded the
+decision, PR #229 delivered the README pointer), which at v0.x
+is a promise semver does not carry: a v0 module may break its consumers in
+any release. Until a major version is justified, this bar stands in for it
+(crux#251).
+
+### The v0 stability promise (in force now)
+
+Within the v0 line, the mechanism packages are held to the additive-only
+contract above exactly as a 1.x line would be:
+
+- No released exported symbol of `effectledger`, `audit`, `gate` or the
+  `Profile` types in `sandbox/profile.go` is removed or changed in place,
+  and no method is added to an existing exported interface, outside a
+  major-version decision.
+- Removals and in-place changes are enforced by CI, not by review alone:
+  the `mechanism-api` job (`.github/scripts/check-mechanism-api.sh`)
+  renders the exported surface of the four mechanisms with `go doc`,
+  compares it with the last tagged release, and fails a pull request that
+  loses or changes a released line or adds an unrecorded one.
+  `runbooks/API-CHANGELOG.md` is the record: every addition and every
+  removal has an entry there, and every release's notes embed it.
+- A method added to an existing exported interface is the one clause the
+  gate cannot tell apart: it sees the new method as an ordinary addition
+  and passes it once it is recorded. That clause stays review-enforced:
+  the reviewer of an `API-CHANGELOG.md` entry checks that the new line is
+  not a method on an interface that already shipped.
+- A breaking change before v1.0 is a maintainer decision, recorded on an
+  issue, with every lost line listed in the changelog entry that ships it.
+  The gate makes such a change impossible to miss, not impossible to make.
+
+What v0 still honestly means: new mechanism packages may appear, and the
+module as a whole (the runtime, the CLI, `crux serve`) follows ordinary
+v0 semver and may break freely. The stability promise covers only the
+four mechanism surfaces.
+
+### The v1.0 bar
+
+v1.0 is tagged for the mechanism packages when all of the following hold.
+Until they do, the v0 promise above is the contract, and v1.0 is not owed
+to a date:
+
+1. **Second consumer.** The admission test's strictest row: a named
+   consumer other than Hive and `examples/effectdemo` — a project, not a
+   sketch — with a tracked commitment to adopt the mechanisms, recorded
+   as an issue in this repository.
+2. **A clean soak.** Two consecutive minor releases and 90 days,
+   whichever is longer, in which the changelog records no breaking change
+   to the mechanism surface — the same window a deprecation must outlive.
+3. **Gates green throughout.** The genericity gates (vocabulary and
+   dependencies), the API ratchet and the per-package coverage floors
+   pass on every release in the soak, with no mechanism-package exception
+   open.
+4. **The record sustained.** Every minor release since the changelog
+   started (v0.5.0) lists its mechanism API additions, and that practice
+   has held for the whole soak.
+
+The bar is evaluated at every minor release, and the outcome recorded in
+that release's changelog section. The working target for the first
+evaluation is v0.8.0, three minors of runway from v0.5.0, and earlier if a
+second consumer commits first. If a release arrives without the criteria
+met, the v0 promise stays and the evaluation moves to the next minor.
+
+### What v1.0 changes
+
+Only the version number's meaning. The additive-only rule, the deprecation
+window and the CI enforcement stay as they are; the difference is that
+semver then carries what the v0 promise already enforces, and a consumer
+can depend on the mechanism packages without reading this roadmap first.
+Removals still happen only in a major release, still listed in the release
+notes.
 
 ## Admission test for future extractions
 

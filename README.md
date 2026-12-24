@@ -59,7 +59,7 @@ brew install hivecommons/hive/crux
 go install github.com/hivecommons/crux/cmd/crux@latest
 
 # Container image (amd64 and arm64; tmux is already inside)
-docker run --rm ghcr.io/hivecommons/crux:0.5.0 --help
+docker run --rm ghcr.io/hivecommons/crux:0.6.0 --help
 ```
 
 The container build and release Dockerfiles pin their base images by digest;
@@ -75,13 +75,13 @@ flags below are required: cosign refuses to run without them, and a
 wildcard would accept a signature from anyone. To check:
 
 ```sh
-# from the v0.5.0 release page, download these three files first
+# from the v0.6.0 release page, download these three files first
 cosign verify-blob checksums.txt \
   --bundle checksums.txt.sigstore.json \
   --certificate-identity-regexp '^https://github\.com/hivecommons/crux/\.github/workflows/release\.yml@' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 sha256sum -c checksums.txt --ignore-missing
-tar xzf crux_0.5.0_linux_amd64.tar.gz
+tar xzf crux_0.6.0_linux_amd64.tar.gz
 ./crux --version
 ```
 
@@ -92,15 +92,15 @@ the selected archive against its signed checksum before extracting it:
 
 ```sh
 # Apple Silicon example; use darwin_amd64 in both places on Intel
-grep 'crux_0.5.0_darwin_arm64.tar.gz$' checksums.txt | shasum -a 256 -c -
-tar xzf crux_0.5.0_darwin_arm64.tar.gz
+grep 'crux_0.6.0_darwin_arm64.tar.gz$' checksums.txt | shasum -a 256 -c -
+tar xzf crux_0.6.0_darwin_arm64.tar.gz
 ./crux --version
 ```
 
 The container image is signed the same way:
 
 ```sh
-cosign verify ghcr.io/hivecommons/crux:0.5.0 \
+cosign verify ghcr.io/hivecommons/crux:0.6.0 \
   --certificate-identity-regexp '^https://github\.com/hivecommons/crux/\.github/workflows/release\.yml@' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
@@ -298,13 +298,23 @@ Hive's control plane:
 | `sandbox` profiles ([`sandbox/profile.go`](sandbox/profile.go)) | Can untrusted work launch with a known boundary? A `sandbox.Profile` declares the runtime, image, mounts, network policy, secret sources and limits; `Profile.Run` runs a command under it. |
 
 `examples/effectdemo/` is the runnable consumer that is deliberately not
-Hive-shaped: it pushes one write through the effect ledger, reconciles the
-ambiguous failure against the service's own state, records the outcome in
-the audit chain and verifies the chain. From a checkout:
+Hive-shaped: it admits one write through a `gate` pipeline (a size rule
+that refuses an oversized payload first), launches the writer under a
+`sandbox.Profile`, pushes the write through the effect ledger, reconciles
+the ambiguous failure against the note the writer left behind, records the
+outcome in the audit chain and verifies the chain. From a checkout:
 
 ```sh
 go run ./examples/effectdemo
 ```
+
+The packages carry a stability promise ahead of their version number: CI
+diffs their exported surface against the last tagged release, nothing
+ships a removal or an in-place change outside a major-version decision,
+and every change is recorded in the
+[API changelog](runbooks/API-CHANGELOG.md). The roadmap's
+[stability bar](runbooks/ROADMAP.md) defines what has to be true before
+they are called 1.0.
 
 Standalone crux being supervision plus these packages is a scope decision,
 not an unfinished wire-up. The roadmap's
@@ -375,10 +385,13 @@ checkout, run it contained, hold it at a human gate, read the command log
 and turn signals, run schema-checked steps — and get saved records of
 what happened. The finish line the RFC set for them, a first end-to-end
 driver, is a tracked commitment: the Nous v2 session backend
-([#289](https://github.com/hivecommons/crux/issues/289)), sequenced after
-the release decision ([#256](https://github.com/hivecommons/crux/issues/256)).
-The [integration guide](docs/work-services-integration-guide.md) it wires up
-from is already in this repository. The work-card contracts companion spec
+([#289](https://github.com/hivecommons/crux/issues/289)). Its crux-side
+prerequisites are met: the release decision
+([#256](https://github.com/hivecommons/crux/issues/256)) is settled and
+v0.6.0 is the tagged release to build it against, and the
+[integration guide](docs/work-services-integration-guide.md) it wires up
+from is in this repository. What remains is the driver itself, which is
+built outside crux. The work-card contracts companion spec
 stays parked behind that first product-to-product handoff, as the RFC
 already says.
 
@@ -394,7 +407,7 @@ the global `--socket`; it sets the listening socket for `crux serve --socket`.
 
 ## Status
 
-Current release: v0.5.0. This is early software.
+Current release: v0.6.0. This is early software.
 
 Releases are the consumer surface for the install paths above: one is cut
 from `main` every two weeks whenever anything user-visible has merged —
@@ -474,16 +487,16 @@ eleven smaller interfaces, one per job:
 
 | Role | Methods |
 |---|---|
-| `Lifecycle` | `Start`, `Stop`, `Restart`, `RestartWithBootstrap`, `Pause`, `PauseBy`, `Resume`, `IsPaused`, `ResetRestartCount` |
+| `Lifecycle` | `Start`, `Stop`, `Restart`, `RestartWithBootstrap`, `RestartAfterModelChange`, `Pause`, `PauseBy`, `Resume`, `IsPaused`, `ResetRestartCount` |
 | `Observer` | `GetStatus`, `GetStatusFast`, `AllStatuses`, `ResolveAgent`, `GetOutput`, `GetBufferOutput`, `CaptureFullLog`, `FullLogHeader` |
-| `Kicker` | `SendKick`, `SendKickAsync`, `ValidateKick`, `KickDispatchState`, `ListKickLogs`, `ReadKickLog`, `SetKickObserver` |
+| `Kicker` | `SendKick`, `SendKickAsync`, `SendKickWithSource`, `ValidateKick`, `KickDispatchState`, `ListKickLogs`, `ReadKickLog`, `SetKickObserver` |
 | `Definitions` | `AddAgent`, `RemoveAgent`, `UpdateConfig`, `ReconcileAgents`, `SetModelOverride`, `SetBackendOverride`, `PinCLI`, `PinModel`, `UnpinCLI`, `UnpinModel`, `ClearModeOverrides`, `SyncModeFiles`, `RefreshInferenceRoutes` |
 | `Fleet` | `BreakerState`, `EngageBreaker`, `ReleaseBreaker`, `SetACMMLevel`, `GetACMMLevel` (the fleet trust level), `RelaunchBobAgentsAwaitingKey`, `SharedDevUID` |
-| `Credentials` | `SubmitLoginCode`, `CopilotToken`, `CopilotTokenSource`, `SetCopilotToken`, `ActivateCopilotToken`, `ReloadClaudeToken`, `ClaudeCredentialCandidatePaths` |
+| `Credentials` | `SubmitLoginCode`, `CopilotToken`, `CopilotTokenSource`, `SetCopilotToken`, `ActivateCopilotToken`, `ReloadClaudeToken`, `ClaudeCredentialCandidatePaths`, `OmpAgentHomes` |
 | `Resumer` | `ResumeHandle`, `SendResumeKick`, `SessionID`, `SessionMissing` |
 | `Supervisor` | `GovernorMayStart`, `MarkStartupLaunchQueued`, `CheckAndRestartCrashedAgents`, `ConsentWedgedAgents`, `RefreshAgentTokens`, `RefreshAgentTokenFor`, `AgentCredentialRefreshable`, `AgentHasValidCredential`, `AgentCapabilities`, `EffectiveBackend`, `InvocationMetadata`, `RestartTelemetry`, `StartFailureState`, `ProviderErrorBackoffRemaining`, `PauseByCause`, `ArchiveAllKickLogs`, `CountAgentsWithModel`, `CrashOOMSuspected`, `BackendAuthAvailable`, `AgentAuthAvailable`, `SendGitHubAPIBudgetNudge`, `RecordAudit`, `TrajectoryAgents` |
 | `Restorer` | `SeedPauseState`, `SeedRestartTelemetry`, `SeedTurnLoss`, `SeedLastKick`, `SeedKickHistory`, `RestoreBreaker` |
-| `Background` | `StartAgentTokenRefresh`, `StartCredentialWatchdog`, `StartCopilotSessionRefresh`, `StartTranscriptActivityRefresh` |
+| `Background` | `StartAgentTokenRefresh`, `StartCredentialWatchdog`, `StartCopilotSessionRefresh`, `StartTranscriptActivityRefresh`, `StartRepeatFailureMonitor` |
 | `Authorizer` | `AuthorizePROpen`, `AuthorizePushBranch`, `AuthorizeIssueOpen`, `AuthorizeMerge`, `AuthorizeReviewRequest` |
 
 In short: `Lifecycle` starts and stops agents. `Observer` reads their state
@@ -515,7 +528,7 @@ Routes that mirror a CLI verb:
 
 | Route | Verb | What it does |
 |---|---|---|
-| `/v1/health` | GET | Server is up. Agent count, uptime, hive callback state. |
+| `/v1/health` | GET | Server is up. Agent count, uptime, hive callback state, server build. |
 | `/v1/agents` | GET | List agents (`crux ps`). |
 | `/v1/agents` | POST | Add a definition and start it (`crux run`). |
 | `/v1/agents/{name}` | GET | One agent's status. |
@@ -524,7 +537,7 @@ Routes that mirror a CLI verb:
 | `/v1/agents/{name}/kick` | POST | Send work (`crux kick`). |
 | `/v1/agents/{name}/kick` | GET | State of the last async kick. |
 | `/v1/agents/{name}/stop` | POST | Stop it (`crux stop`). |
-| `/v1/events` | GET | Runtime events as a stream. |
+| `/v1/events` | GET | Runtime events as a stream. A subscriber more than 64 events behind is dropped and its stream ends; re-sync via `GET /v1/agents`. |
 
 Per-agent routes for the rest of the runtime:
 
@@ -588,6 +601,26 @@ routes: `Health`, `List`, `Get`, `Run`, `Logs`, `FollowLogs`, `Kick`,
 other route. [`api/client`](api/client) goes one step further:
 `client.Runtime` is a full `crux.Runtime` over the API, and is what
 `runtime.New` returns when `CRUX_MODE=sidecar`.
+
+#### Wire API compatibility
+
+The wire API is **same-version only**: a client and a server must come
+from the same release, or from the same commit. The `v1` in the route
+paths is a namespace, not a compatibility promise — routes are still added
+during 0.x, and no route change is marked as breaking. The server states
+its build on `/v1/health` (`build`, what `crux --version` prints in the
+serving process), and the clients this repository ships check it:
+`crux --server` warns on stderr when the server's build is known and
+differs from its own, and `client.Runtime` (the sidecar mode) logs the
+same warning through its `Logger` on `Ready` and offers `CheckVersion`
+for a host that wants to refuse the skew instead of warning. A build
+without a version — a plain `go build`, which reports `dev` — names no
+release and no commit, so it is never warned about. Revisit this when a
+second consumer exists or the governance packages' stability bar
+([#251](https://github.com/hivecommons/crux/issues/251)) reaches the wire
+API: the alternative is a supported skew window (a client from release N
+against a server from N or N-1) with a CI lane that builds the two sides
+from different commits.
 
 #### Opt-in lane routes
 
@@ -704,11 +737,20 @@ workflow; that mirror was retired in
 `v0.4.0` was the last release cut from that copy; `v0.5.0` and later are cut
 here.
 
+Hive `v6` still carries a frozen copy of this module at `src/crux`
+(back-ports by recorded exception only since 2026-12-23,
+[#255](https://github.com/hivecommons/crux/issues/255)); changes to Crux
+belong here, and Hive `v7` consumes this repository directly as a Go
+module.
+
 CI here is the gate for this code: build, vet, `go test -short -race`,
 per-package coverage floors
 ([`.github/scripts/coverage-floors.sh`](.github/scripts/coverage-floors.sh)),
 golangci-lint, govulncheck, gosec (advisory), action-pin resolution, the Go
-file-size ratchet, a `crux serve` smoke and a goreleaser snapshot.
+file-size ratchet, a `crux serve` smoke and a goreleaser snapshot. The test
+run also re-derives this README's factual tables from the code (the role
+table, Commands table, backend list, serve flags and the paths it names),
+so a README that falls behind the code fails CI.
 
 Commits must be signed off (`git commit -s`, the DCO), and PR titles start
 with an emoji: ✨ feature, 🐛 fix, 📖 docs, 🌱 chore, ⚠️ breaking. Releases

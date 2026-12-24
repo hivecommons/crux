@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/hivecommons/crux/api"
 	"github.com/hivecommons/crux/config"
@@ -31,6 +32,12 @@ func (o *globalOptions) remoteSelected() bool {
 	return o.server != ""
 }
 
+// versionProbeTimeout bounds the /v1/health probe remote mode makes to
+// apply the wire API's same-version policy (#279). A server that does not
+// answer it is a server the command itself is about to fail on, so the
+// probe must not add a wait of its own.
+const versionProbeTimeout = 5 * time.Second
+
 // remote routes a subcommand to a `crux serve` over the Crux API. Every
 // verb maps onto one client call; `run` without -detach follows the log
 // stream and stops the agent when ctx ends, as the in-process `run` does.
@@ -40,6 +47,7 @@ func (e *Env) remote(ctx context.Context, opts globalOptions, name string, args 
 		fmt.Fprintf(e.Stderr, "crux: --server %q: %v\n", opts.server, err)
 		return ExitUsage
 	}
+	e.warnVersionSkew(ctx, c)
 	switch name {
 	case "run":
 		return e.remoteRun(ctx, c, opts, args)
@@ -66,6 +74,29 @@ func (e *Env) remote(ctx context.Context, opts globalOptions, name string, args 
 	default:
 		fmt.Fprintf(e.Stderr, "crux: %q is not available with --server; it runs where the runtime is\n", name)
 		return ExitUsage
+	}
+}
+
+// warnVersionSkew applies the wire API's same-version policy (#279): when
+// both this client's build and the server's (Health.Build) are known and
+// differ, say so on stderr and carry on. The policy is a warning here, not
+// a refusal, because two builds of one commit can report differently
+// (ci-<sha> against a release tag) and a build that names no version
+// (DefaultVersion) can never be checked; a host that wants the strict form
+// has it in client.Runtime.CheckVersion.
+func (e *Env) warnVersionSkew(ctx context.Context, c *api.Client) {
+	v := e.version()
+	if v == DefaultVersion {
+		return // this build names no version; nothing to compare
+	}
+	pctx, cancel := context.WithTimeout(ctx, versionProbeTimeout)
+	defer cancel()
+	h, err := c.Health(pctx)
+	if err != nil {
+		return // the command reports reachability itself
+	}
+	if err := api.CheckVersion(v, h.Build); err != nil {
+		fmt.Fprintf(e.Stderr, "crux: warning: %v; the /v1 wire API is same-version only\n", err)
 	}
 }
 

@@ -14,3 +14,11 @@ Start here when something is wrong with a Crux release or a running server.
 
 [ROADMAP.md](ROADMAP.md) records the mechanisms Crux takes on next and the
 boundary it keeps while doing it. It is a planning document, not a runbook.
+
+## Reference
+
+[API-CHANGELOG.md](API-CHANGELOG.md) records every change to the exported
+surface of the four mechanism packages (`effectledger`, `audit`, `gate`,
+`sandbox/profile.go`), in the release that shipped it. CI enforces the
+record: an API change without an entry there fails the pull request
+(crux#251).

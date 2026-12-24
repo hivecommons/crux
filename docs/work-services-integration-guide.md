@@ -11,9 +11,12 @@ on `crux serve`, a CLI verb, and a Go package.
 
 The floor release is **v0.4.0**, the first tagged release that carries the
 work-services routes; build against a tag, never a moving branch or a
-pseudo-version pin. That is the RFC's own pin rule, and it is why the
-first driver is sequenced behind the release decision
-([#256](https://github.com/hivecommons/crux/issues/256)).
+pseudo-version pin. That is the RFC's own pin rule. The release decision
+([#256](https://github.com/hivecommons/crux/issues/256)) is settled —
+tagged releases are the vehicle consumers build against — and the current
+release is **v0.6.0**, so a new driver pins v0.6.0 or later
+(`go get github.com/hivecommons/crux@v0.6.0`) and its operator runs the
+`crux serve` from that release.
 
 Everything a request or response block below shows was produced against a
 scratch project on a live `crux serve` unless the surrounding text says it

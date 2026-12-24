@@ -6,6 +6,30 @@ here. (Until 2026-12-14 this repository was a published copy of Hive's
 `src/crux`; the mirror was retired in
 [hivecommons/hive#23890](https://github.com/hivecommons/hive/pull/23890).)
 
+## Hive v6's in-tree copy is frozen
+
+Hive's `v6` branch still carries a copy of this module at `src/crux`, but
+that copy is **frozen** as of 2026-12-23
+([#255](https://github.com/hivecommons/crux/issues/255), option B): every
+change to Crux — feature, fix or refactor — is made here on `main`, and a
+Hive v6 pull request that touches `src/crux` is redirected to this
+repository rather than merged and ported (Hive's crux port reminder is
+being updated to say so on the PR). Hive `v7` consumes this module directly
+(`github.com/hivecommons/crux` pinned in its `src/go.mod`), so a change
+landed here reaches v7 through the usual pin bump, with no port step.
+
+Back-porting a change into v6's frozen `src/crux` happens only by recorded
+exception — when v6 itself needs a fix before its release line moves to
+the external module. To record one, add a line to the list below in a
+crux pull request opened alongside (and merged before) the v6
+back-port, naming the v6 pull request, the crux change it back-ports,
+and why the exception is needed; the v6 back-port pull request names
+its entry.
+
+Recorded back-port exceptions (none yet):
+
+- <!-- each entry: hivecommons/hive#<n> back-ports crux PR #<m> — why the exception is needed, recorded YYYY-MM-DD -->
+
 ## Making a change
 
 1. Open an issue first for anything larger than a small fix, so the approach
@@ -26,10 +50,17 @@ here. (Until 2026-12-14 this repository was a published copy of Hive's
    file-size ratchet in `.github/go-file-size-ratchet.txt` (split a file
    rather than raising its entry), the mechanism genericity gates in
    `.github/scripts/check-neutral-vocabulary.sh` and
-   `.github/scripts/check-mechanism-deps.sh` (see "The mechanism contract"
+   `.github/scripts/check-mechanism-deps.sh`, the mechanism API ratchet in
+   `.github/scripts/check-mechanism-api.sh` (see "The mechanism contract"
    below), shellcheck over the bash gate scripts (`.github/scripts/*.sh`
    and `scripts/smoke.sh`; `make lint-scripts` runs it locally) and a
-   `crux serve` smoke.
+   `crux serve` smoke. The `go test` run also carries the README
+   reference-drift checks (`readme_reference_test.go`): the factual tables
+   README.md states — the `crux.Runtime` role table, the Commands table,
+   the backend list, the `crux serve` flags, the repository paths it
+   names — are re-derived from the code, so adding a method, verb,
+   backend, serve flag or renaming a path goes red until the README
+   follows (#285).
 
 The module stays standalone: it must never import
 `github.com/hivecommons/hive`. Host-specific behaviour belongs behind the
@@ -51,7 +82,10 @@ gates keep them neutral:
 - **Dependencies** (`.github/scripts/check-mechanism-deps.sh`):
   `effectledger`, `audit` and `gate` depend only on the Go standard library
   (and this module); `examples/effectdemo` additionally imports only the
-  mechanism packages; the import block of `sandbox/profile.go` is standard
+  mechanism packages (the sandbox Profile types ride on the host runtime
+  package, so that import carries the package's baggage with it — the gate
+  confines the example's own imports, not what a mechanism transitively
+  brings); the import block of `sandbox/profile.go` is standard
   library only.
 
 Their public contract is additive only within a minor release: new fields,
@@ -61,10 +95,26 @@ is added to an existing exported interface — ship new capabilities as a
 separate optional interface callers type-assert. A deprecated symbol keeps
 its `// Deprecated:` comment (naming its replacement) for at least two
 minor releases and 90 days, whichever is longer, and is removed only in a
-major release with every removal listed in the release notes. This part of
-the contract is enforced in review, not by CI.
+major release with every removal listed in the release notes.
+
+The compatibility half of this contract is CI-enforced (crux#251):
+`.github/scripts/check-mechanism-api.sh` renders the exported surface of
+`effectledger`, `audit`, `gate` and `sandbox/profile.go` with `go doc`,
+compares it with the last tagged release, and fails the pull request when
+a released line is removed or changed, or when an addition is not recorded
+under "Unreleased" in `runbooks/API-CHANGELOG.md`. A breaking change
+before a major release additionally needs a maintainer decision on an
+issue. What v1.0 requires of these packages is defined in
+`runbooks/ROADMAP.md` ("The stability bar"). The deprecation window and the rule against adding a method to an existing
+exported interface remain review-enforced: the gate sees such a method as
+an ordinary addition.
 
 ## Releases
+
+Before tagging, rename the "Unreleased" section of
+`runbooks/API-CHANGELOG.md` to the coming tag and start a fresh, empty
+"Unreleased" section; the release notes embed that file, so the mechanism
+API record ships with the release.
 
 A release is the consumer vehicle for the install paths the README front
 door serves — Homebrew, `go install`, the container image and the release
@@ -92,7 +142,7 @@ taken by Hive: option A, a release is a consumer checkpoint). The policy:
 
 To cut one: push a signed `vX.Y.Z` tag on `main`. `release.yml` builds the
 archives, the cosign-signed checksums and the `ghcr.io/hivecommons/crux`
-image, with release notes generated from the commits. Then bump
+image, with release notes that carry the mechanism API record. Then bump
 `Formula/crux.rb` in hivecommons/homebrew-hive, and — when Hive wants to
 consume a specific tag instead of `main` — open a PR in Hive that runs
 `go get github.com/hivecommons/crux@vX.Y.Z && go mod tidy` in `src/`.

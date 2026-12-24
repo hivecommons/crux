@@ -186,8 +186,11 @@ func (h *hiveCallback) install(ctx context.Context, rt crux.Runtime, srv *serve.
 // watchPolicy polls hive's policy snapshot (GET /v1/policy) until ctx ends
 // and feeds it to rt's crux.Host policy setters (#14138 stage 4). A runtime
 // without them is left alone; a hive without the policy capability answers
-// not_configured and the runtime keeps its own configuration.
-func (h *hiveCallback) watchPolicy(ctx context.Context, rt crux.Runtime, w, errw io.Writer) {
+// not_configured and the runtime keeps its own configuration. Refresh
+// failures surface as a condition on reporter (the server's stream reporter:
+// during a transport outage the condition could not travel over the callback
+// anyway), so a snapshot gone stale cannot pass unnoticed (crux#281).
+func (h *hiveCallback) watchPolicy(ctx context.Context, rt crux.Runtime, reporter crux.ConditionReporter, w, errw io.Writer) {
 	m, ok := rt.(hivePolicyTarget)
 	if !ok {
 		return
@@ -196,7 +199,7 @@ func (h *hiveCallback) watchPolicy(ctx context.Context, rt crux.Runtime, w, errw
 	if kt, ok := rt.(hiveKnowledgeTarget); ok {
 		applier.knowledge, applier.adviser = kt, h.set.Knowledge
 	}
-	go hivecap.WatchPolicy(ctx, h.set.Policy, 0, applier.apply)
+	go hivecap.WatchPolicy(ctx, h.set.Policy, 0, applier.apply, reporter)
 	fmt.Fprintf(w, "hive callback %s: host policy\n", addressString(h.client.Address()))
 }
 

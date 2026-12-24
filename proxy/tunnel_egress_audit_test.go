@@ -52,7 +52,7 @@ func echoTunnel(t *testing.T, p *GitHubProxy, payload string) (string, string) {
 
 	done := make(chan struct{})
 	go func() {
-		p.tunnelDirect(proxyClient, req)
+		p.tunnelDirect(proxyClient, req, &tunnelResult{})
 		close(done)
 	}()
 
@@ -185,7 +185,7 @@ func TestRefusedConnectEmitsRow(t *testing.T) {
 	defer func() { _ = clientConn.Close() }()
 	req, _ := http.NewRequest(http.MethodConnect, "http://127.0.0.1:9", nil)
 	req.Host = "127.0.0.1:9"
-	go p.tunnelDirect(proxyClient, req)
+	go p.tunnelDirect(proxyClient, req, &tunnelResult{})
 
 	_ = clientConn.SetReadDeadline(time.Now().Add(5 * time.Second))
 	resp := make([]byte, 4096)

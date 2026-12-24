@@ -30,6 +30,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"os"
 	"os/exec"
@@ -37,6 +38,9 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/codes"
 
 	"github.com/hivecommons/crux/logscrub"
 	"github.com/hivecommons/crux/sandbox"
@@ -264,7 +268,26 @@ func prefixMatches(repo, p string) bool {
 }
 
 // Create provisions a checkout for req, recorded as owned by req.Owner.
+// The call is instrumented (hivecommons/crux#273): one span on the global
+// tracer covers the clone, fetch and cap check — a clone may run for minutes,
+// so the in-flight span is what makes a slow one visible — and its duration
+// and outcome are recorded as bounded metrics.
 func (s *Service) Create(ctx context.Context, req Request) (Record, error) {
+	start := time.Now()
+	ctx, span := otel.Tracer(instrumentationName).Start(ctx, spanCreateName)
+	rec, err := s.create(ctx, req)
+	outcome := createOutcome(err)
+	span.SetAttributes(attrOutcome.String(outcome))
+	if err != nil {
+		span.SetStatus(codes.Error, outcome)
+	}
+	span.End()
+	recordCreate(start, err)
+	return rec, err
+}
+
+// create is Create's body once the span is in place.
+func (s *Service) create(ctx context.Context, req Request) (Record, error) {
 	rec, err := s.validate(req)
 	if err != nil {
 		return Record{}, err
@@ -293,6 +316,12 @@ func (s *Service) Create(ctx context.Context, req Request) (Record, error) {
 	}
 	if err := s.enforceCap(&rec); err != nil {
 		_ = s.trees.Remove(ctx, rec.Source, rec.Path)
+		// The eviction is destructive — a multi-gigabyte clone is deleted —
+		// and leaves no record in the index or anywhere but the error
+		// returned to the caller; warn server-side so it is never silent
+		// (hivecommons/crux#273).
+		slog.Default().Warn("checkout: evicted checkout during size-cap enforcement",
+			"id", rec.ID, "owner", rec.Owner, "bytes", rec.Bytes, "max_bytes", rec.MaxBytes, "err", err)
 		return Record{}, err
 	}
 	if err := s.store.put(rec); err != nil {

@@ -15,7 +15,7 @@ import (
 // non-interactive shell and the plain interactive pane shell write none, and a
 // leftover line with the script gone does nothing (C14).
 func TestRepeatFailureAiderBashrc_RecordsInteractiveDashC(t *testing.T) {
-	requireBash(t)
+	requireRecordingBash(t)
 	home := t.TempDir()
 	shared := filepath.Join(t.TempDir(), ".bashrc")
 	if err := os.WriteFile(shared, []byte("export HIVE_RF_SHARED_RC=1\n"), 0o644); err != nil {
