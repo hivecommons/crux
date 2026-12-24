@@ -39,10 +39,14 @@ import (
 // sent to /dev/null, and ends in `|| :`, so a missing or unwritable record
 // file means no record and nothing else. The command's exit status survives
 // the trap by construction, not by bash's leave-it-alone rule: the trap
-// saves it in `r` before the subshell opens and ends in `exit $r` with what
-// it saved — bash 4 and later, the only versions the trap is armed on
-// (issue #349), keep the original status only through an EXIT trap that
-// does not call exit itself, and this one does. A command that sets its own
+// saves it in `__HIVE_RF_STATUS` before the subshell opens and ends in
+// `exit $__HIVE_RF_STATUS` with what it saved — bash 4 and later, the only
+// versions the trap is armed on (issue #349), keep the original status only
+// through an EXIT trap that does not call exit itself, and this one does.
+// The saved status is namespaced like the marker so a command holding a
+// plain `r` readonly is untouched: assigning to a readonly variable fails
+// on the command's stderr, and `exit $r` would exit with the command's own
+// value (the crux#302 review). A command that sets its own
 // EXIT trap replaces Hive's and is not recorded (accepted; the
 // not-receiving-data safeguard catches systematic loss).
 //
@@ -177,10 +181,13 @@ func renderRepeatFailureBashEnv(agentName, backend, route, recordPath, chain str
 	fixed := len(head) + len(`","raw_command":"`) + len(`","exit_code":`) + len(`,"failed":`) + len(tail)
 	budget := max(RepeatFailureRecordMaxLine-fixed-repeatFailureBashEnvSlack, repeatFailureBashEnvMinCommand)
 
-	// The trap body. The command's status is saved in `r` before the
-	// subshell opens and restored by the `exit $r` after it, so nothing the
-	// body does (options, variables, fds, a failing redirection) reaches
-	// the exiting shell or its exit status. Escaping runs
+	// The trap body. The command's status is saved in the namespaced
+	// `__HIVE_RF_STATUS` before the subshell opens and restored by the
+	// `exit $__HIVE_RF_STATUS` after it, so nothing the body does (options,
+	// variables, fds, a failing redirection) reaches the exiting shell or
+	// its exit status — and because the name is Hive's, like the marker's,
+	// a command holding a plain `r` readonly keeps its value, its stderr
+	// and its exit status to itself. Escaping runs
 	// in the C locale so lengths are bytes; the command is cut before
 	// escaping (escaping at most doubles it), so no escape is ever split.
 	// The write follows the record-file protocol: a shared flock while
@@ -197,17 +204,19 @@ func renderRepeatFailureBashEnv(agentName, backend, route, recordPath, chain str
 	// because the body is a subshell.
 	//
 	// Darwin fact (crux#302's macOS leg): the trap saves `$?` before the
-	// subshell and ends in `exit $r`, so the command's status survives it; and
-	// where there is no /proc, the `-ef` identity check against
-	// /dev/fd/9 cannot be trusted (macOS stats the fdesc node — and `-ef`
-	// is a stat dev:ino comparison of its operands, so comparing inodes via
-	// stat through /dev/fd/9 hits the same node and binds nothing either;
-	// without /proc a descriptor cannot be asked what it is open on). The
-	// darwin arm of the guard is therefore the path, checked twice: before
-	// the open — a regular file or nothing, so a symlink, fifo or device is
-	// never opened at all (an append-open of a fifo blocks until a reader
-	// arrives, which would hang the command's exit) — and after it — still
-	// a regular file, still not a symlink. It is best-effort by design: it
+	// subshell and exits with what it saved, so the command's status
+	// survives it; and where there is no /proc, the `-ef` identity check
+	// against /dev/fd/9 cannot be trusted (macOS stats the fdesc node — and
+	// `-ef` is a stat dev:ino comparison of its operands, so comparing
+	// inodes via stat through /dev/fd/9 hits the same node and binds
+	// nothing either; without /proc a descriptor cannot be asked what it is
+	// open on). The darwin arm of the guard is therefore the path, checked
+	// twice: before the open — not a symlink, and a regular file or nothing,
+	// so a symlink (even a dangling one, which a bare existence check
+	// reads as an empty path), a fifo or a device is never opened at all
+	// (an append-open of a fifo blocks until a reader arrives, which would
+	// hang the command's exit) — and after it — still a regular file, still
+	// not a symlink. It is best-effort by design: it
 	// verifies the path, not fd 9. A path swapped for a symlink for exactly
 	// the open and restored before the post-check can still aim the append
 	// at the planted target, and a different regular file swapped in across
@@ -217,7 +226,7 @@ func renderRepeatFailureBashEnv(agentName, backend, route, recordPath, chain str
 	// by the user the trap itself runs as; that is the guard that remains
 	// without /proc.
 	body := strings.Join([]string{
-		`r=$?`,
+		`__HIVE_RF_STATUS=$?`,
 		`(`,
 		`set +euxEo pipefail`,
 		`trap - ERR`,
@@ -240,20 +249,19 @@ func renderRepeatFailureBashEnv(agentName, backend, route, recordPath, chain str
 		`t=',"truncated":true'`,
 		`done`,
 		`x=false`,
-		`(( r )) && x=true`,
+		`(( __HIVE_RF_STATUS )) && x=true`,
 		`d=$(date +%Y-%m-%dT%H:%M:%S%z)`,
 		`d=${d:0:22}:${d:22}`,
-		`l="$h$d\",\"raw_command\":\"$e\",\"exit_code\":$r,\"failed\":$x"` + shellQuote(tail) + `"$t}"`,
-		`[[ -L $f ]] && exit`,
+		`l="$h$d\",\"raw_command\":\"$e\",\"exit_code\":$__HIVE_RF_STATUS,\"failed\":$x"` + shellQuote(tail) + `"$t}"`,
 		`for i in 1 2 3; do`,
-		`[[ ! -e $f || ( -f $f && ! -L $f ) ]] || exit`,
+		`[[ ! -L $f && ( ! -e $f || -f $f ) ]] || exit`,
 		`exec 9>>"$f" || exit`,
 		`command -v flock >/dev/null && flock -s 9`,
 		`if [[ /dev/fd/9 -ef $f || ( ! -e /proc/self/fd/9 && -f $f && ! -L $f ) ]]; then printf '%s\n' "$l" >&9; exit; fi`,
 		`exec 9>&-`,
 		`done`,
 		`) 2>/dev/null || :`,
-		`exit $r`,
+		`exit $__HIVE_RF_STATUS`,
 	}, "\n")
 
 	var b strings.Builder

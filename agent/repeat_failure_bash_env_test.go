@@ -286,19 +286,29 @@ func TestRepeatFailureBashEnv_CutsLongCommandToOneLine(t *testing.T) {
 // follow a symlink at the record path, and it must not open a fifo there —
 // an append-open of a fifo blocks until a reader arrives, which would hang
 // the command's exit — so the pre-open check refuses both, the command is
-// untouched and the planted target receives nothing.
+// untouched and the planted target receives nothing. A dangling symlink is
+// its own case: a bare existence check reads it as an empty path, so only
+// the -L refusal keeps the append-open from creating the target. The whole
+// guard lives in the trap body, which bash < 4 never arms (issue #349), so
+// the test skips there instead of passing vacuously.
 func TestRepeatFailureBashEnv_RecordPathPlanted(t *testing.T) {
-	requireBash(t)
-	for _, kind := range []string{"symlink", "fifo"} {
+	requireRecordingBash(t)
+	for _, kind := range []string{"symlink", "dangling symlink", "fifo"} {
 		t.Run(kind, func(t *testing.T) {
 			fx := newRFFixture(t, "")
 			decoy := filepath.Join(fx.dir, "decoy")
 			if err := os.WriteFile(decoy, nil, 0o600); err != nil {
 				t.Fatal(err)
 			}
+			target := decoy
 			switch kind {
 			case "symlink":
 				if err := os.Symlink(decoy, fx.record); err != nil {
+					t.Fatal(err)
+				}
+			case "dangling symlink":
+				target = filepath.Join(fx.dir, "missing-target")
+				if err := os.Symlink(target, fx.record); err != nil {
 					t.Fatal(err)
 				}
 			case "fifo":
@@ -338,8 +348,14 @@ func TestRepeatFailureBashEnv_RecordPathPlanted(t *testing.T) {
 			if string(stdout) != "out\n" {
 				t.Errorf("stdout = %q, want %q", stdout, "out\n")
 			}
-			data, rerr := os.ReadFile(decoy)
-			if rerr != nil || len(data) != 0 {
+			data, rerr := os.ReadFile(target)
+			if kind == "dangling symlink" {
+				// opening through the link is the only way the target
+				// can come to exist
+				if !errors.Is(rerr, os.ErrNotExist) {
+					t.Errorf("planted target was created (err %v), want nothing", rerr)
+				}
+			} else if rerr != nil || len(data) != 0 {
 				t.Errorf("planted target holds %d bytes (err %v), want nothing", len(data), rerr)
 			}
 		})
@@ -363,6 +379,13 @@ func TestRepeatFailureBashEnv_NeverChangesTheCommand(t *testing.T) {
 		{name: "strict flags", args: []string{"-euo", "pipefail", "-c", "echo $-; false | true; ls /nonexistent; echo unreachable"}},
 		{name: "exported SHELLOPTS", extra: []string{"SHELLOPTS=errexit:nounset"}, args: []string{"-c", "echo \"$SHELLOPTS\"; false; echo unreachable"}},
 		{name: "own EXIT trap", args: []string{"-c", "trap 'echo mine; exit 6' EXIT; false"}},
+		{
+			// The trap saves the status in a namespaced variable (like the
+			// marker): a command holding a plain `r` readonly must keep its
+			// value, its stderr and its exit status (crux#302 review).
+			name: "readonly r",
+			args: []string{"-c", "readonly r=9; echo out; exit 3"},
+		},
 		{
 			name: "lists its state",
 			args: []string{"-c", "set -o; shopt; declare -F; printf '%q\\n' \"$IFS\"; trap -p ERR; " +
