@@ -3,7 +3,6 @@ package agent
 import (
 	"errors"
 	"fmt"
-	"log/slog"
 	"strings"
 	"sync"
 	"testing"
@@ -24,14 +23,7 @@ const (
 // recorder and polls fast. idle decides the agent's idleness.
 func newKickQueueManager(t *testing.T, idle func(string) bool, deliver func(string, string) error) *Manager {
 	t.Helper()
-	return newKickQueueManagerWithLogger(t, discardLogger(), idle, deliver)
-}
-
-// newKickQueueManagerWithLogger is newKickQueueManager with the manager's
-// logger replaced, so tests can assert on the queue's warn lines.
-func newKickQueueManagerWithLogger(t *testing.T, logger *slog.Logger, idle func(string) bool, deliver func(string, string) error) *Manager {
-	t.Helper()
-	m := NewManager(map[string]config.AgentConfig{kqTestAgent: {Backend: "claude"}}, logger, ProjectContext{})
+	m := NewManager(map[string]config.AgentConfig{kqTestAgent: {Backend: "claude"}}, discardLogger(), ProjectContext{})
 	m.kickQueuePollInterval = kqTestPoll
 	m.kickQueueIdleFn = idle
 	m.kickQueueDeliverFn = deliver

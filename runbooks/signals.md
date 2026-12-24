@@ -27,11 +27,11 @@ in a row have the same attributes.
 | `crux.serve.logs.follow.gaps` | Counter | `cause` |
 | `crux.serve.events.subscribers.dropped` | Counter | (none) |
 | `crux.agent.kick.outcomes` | Counter | `agent.role`, `outcome` |
-| `crux.agent.kick.duration` | Histogram | `agent.role`, `outcome` |
-| `crux.agent.kick_queue.outcomes` | Counter | `agent.role`, `outcome` |
-| `crux.agent.kick_queue.wait_time` | Histogram | `agent.role` |
 | `crux.agent.kick_queue.depth` | Gauge | `agent.role` |
 | `crux.agent.kick_queue.oldest_wait` | Gauge | `agent.role` |
+| `crux.agent.kick_queue.wait_time` | Histogram | `agent.role` |
+| `crux.agent.kick_queue.outcomes` | Counter | `agent.role`, `outcome` |
+| `crux.agent.kick.duration` | Histogram | `agent.role`, `outcome` |
 | `crux.runs.outcomes` | Counter | `outcome` |
 | `crux.runs.duration` | Histogram | `outcome` |
 | `crux.watchdog.restarts` | Counter | `outcome` |
@@ -67,21 +67,32 @@ Attribute domains:
   `3xx`, `4xx`, or `5xx`; callback uses `2xx`, `4xx`, or `5xx`.
 - Serve rejection `reason` is `project_forbidden`, `no_token_configured`, or
   `missing_or_invalid_token`.
+- Queued-kick instruments cover kicks that wait in an agent's FIFO because
+  the agent is busy or the sandbox concurrency cap is reached. They reuse
+  the kick `agent.role` domain, but their `outcome` is a different, disjoint
+  enum: `delivered` (the prompt reached the agent), `completed` (its turn
+  ended), `queue_full` (EnqueueKick refused: the FIFO is at capacity, so the
+  kick was never queued), `wait_timeout` (the agent never became idle),
+  `turn_timeout` (the delivered turn never ended), or `deliver_error`
+  (delivery itself failed). Do not group or join these with the synchronous
+  kick counter's `outcome` (`ok`, `error`, `cancelled`): the two enums share
+  no values, so a join on `outcome` silently yields empty or unlabeled
+  series. `delivered` and `completed` are stages of one kick, not
+  alternatives — a kick that is delivered and whose turn then ends counts
+  both — and a turn that ends during a failing delivery can leave the same
+  kick in `completed` and `deliver_error`; how the turn itself went is
+  measured by the run and kick signals, not here. `wait_time` is enqueue to
+  delivery, recorded only on successful delivery. The `depth` and
+  `oldest_wait` gauges are observed only for a queue holding waiting kicks:
+  an empty or drained queue reports no series, not zero. Each terminal
+  queued-kick failure (`wait_timeout`, `turn_timeout`, `deliver_error`) also
+  logs a Warn line naming the agent and the kick ID to the server's stderr,
+  so terminal loss stays visible without an OTLP endpoint.
 - Kick `agent.role` is a configured agent name, or `unknown` for an unknown
   name. `outcome` is `ok`, `error`, or `cancelled`. `cancelled` means a kick
   dropped by an agent restart or by an operator pause or stop while delivery
   was in flight, not a delivery error; `ok` can include a
   deferred kick, not just immediate delivery.
-- Queued-kick (`crux.agent.kick_queue.*`) `agent.role` is a configured agent
-  name. On `crux.agent.kick_queue.outcomes`, `outcome` is how the kick left
-  the queue, not the kick `outcome` above: `delivered`, `completed`,
-  `queue_full`, `wait_timeout`, `turn_timeout`, or `deliver_error`. A kick
-  that is delivered and then finishes its turn counts once as `delivered`
-  and once as `completed`, so the values are events, not a partition of
-  kicks. `depth` is the number of kicks waiting undelivered and
-  `oldest_wait` is the age in seconds of the oldest one; an agent with
-  nothing waiting reports no point. `wait_time` is the time from enqueue to
-  delivery.
 - Run `outcome` is a contained run's terminal status: `completed`, `failed`,
   `cancelled`, or `unfinished`. `completed` means the command ran to its own
   end — a non-zero exit is still `completed`; `failed` means the runtime
@@ -204,7 +215,6 @@ ratios, not SLOs or alert thresholds.
 | Log follow gaps | `crux.serve.logs.follow.gaps` increments; inspect `cause`. `ring_wrapped` means a follower fell more than the agent's ring buffer behind the writer; `window_overlap_lost` means a runtime without by-position reads produced more than one polled window between polls, or the agent's output was replaced (an agent restart, or a switch from its pane to its ring buffer), so the new window shares no line with the last; in the replaced case nothing was lost and there is no slow consumer to chase. It can also fire once with nothing lost when exactly one window's worth of new lines arrives between polls. Each gap is also a `Warn` log naming the agent and the skipped line count, and the next `agent.log` chunk carries a `gap` field; `crux logs -f` and `crux run` print it on stderr as `crux: output NAME: log stream skipped …`. | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
 | Event stream drops | `crux.serve.events.subscribers.dropped` increments. Each is one `/v1/events` subscriber that fell more than 64 events behind and had its stream ended; the request counter still records it as `2xx`. Each drop is also a `Warn` line `crux serve: dropping slow events subscriber`. A consumer whose stream ended must re-derive state from `GET /v1/agents`. | [Is the server up?](agent-not-working.md#1-is-the-server-up) |
 | Kick errors | `crux.agent.kick.outcomes` with `outcome=error` / all kick outcomes; group by `agent.role`. Track `cancelled` separately: it is work dropped by an agent restart or an operator pause or stop, not a delivery error. | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
-| Queued kick loss | `crux.agent.kick_queue.outcomes` with `outcome` `queue_full`, `wait_timeout`, `turn_timeout` or `deliver_error` are event counts, not a ratio: each one is a queued kick that was dropped. Group by `agent.role`. Each also writes a `Warn` log line that starts `queued kick rejected:` or `queued kick failed:` and names the agent. A `crux.agent.kick_queue.depth` or `crux.agent.kick_queue.oldest_wait` that keeps rising for one `agent.role` means that agent is not becoming idle. | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
 | Run failures | `crux.runs.outcomes` with `outcome=failed` or `outcome=unfinished` / all run outcomes. `failed` covers provisioning, launch, timeout and teardown failures; `unfinished` means the exit was never learned, so a spike usually coincides with `crux serve` restarts — check `uptime_seconds`. Each failed or unfinished run also logs a Warn line naming the run and the scrubbed reason to the server's stderr. | [Is the server up?](agent-not-working.md#1-is-the-server-up) |
 | Watchdog actions | `crux.watchdog.restarts` by `outcome` and `crux.watchdog.escalations` are event counts, not failure ratios: a restart is the watchdog already reacting, and any escalation means an agent hit the crash-loop cap and is paused until an operator resumes it. A rising `wedged_timeout` or `failed` rate means the restart path itself is suspect. `crux.watchdog.liveness.transitions` shows which classes agents are falling from and to; flapping (repeated transitions on one agent) shows as a high transition rate. | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
 | Sandbox run failures | `crux.sandbox.runs` with `outcome=failed` / all sandbox runs; track `timed_out` separately and group by `timeout_phase`, and inspect `publish=pr_withheld` and `publish=pr_refused` rates: a withheld publish is the agent's own verdict or a failed verify command, not a sandbox fault. Operator pauses and stops of mid-flight runs count as `cancelled`, not `failed`, so a maintenance window does not read as a failure spike. | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
@@ -218,6 +228,14 @@ ratios, not SLOs or alert thresholds.
 
 For slow serve, kick, callback, substrate, lane, checkout or inference operations, inspect the matching
 `duration` histogram by its attributes and follow the same investigation link.
+For kicks that waited in a queue, inspect `crux.agent.kick_queue.wait_time` by
+`agent.role` the same way. A rising `wait_timeout`, `turn_timeout` or
+`deliver_error` rate in `crux.agent.kick_queue.outcomes`, or a sustained
+non-zero `crux.agent.kick_queue.depth` with a rising `oldest_wait`, means
+kicks arrive faster than the agent finishes turns: read it alongside the
+kick error ratio above, not as part of it — the queued `outcome` enum is
+disjoint, `queue_full` counts rejections at capacity, and `delivered` and
+`completed` are stages of one kick, not alternatives.
 Inference retries and timeouts are event counts, not necessarily failed
 requests: several retries can belong to one request, and an idle timeout can
 occur after streaming starts. Inspect their rates by backend and status or
