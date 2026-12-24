@@ -42,6 +42,14 @@ import (
 //     an exclusive flock on the renamed file before reading it, so a writer
 //     that opened the file before the rename either finishes first or notices
 //     the rename and writes to the fresh file. No record is lost or torn.
+//     Descriptor identity needs /proc (`-ef` against /dev/fd/9); where
+//     there is none (darwin), the bash-env producer's condition degrades
+//     to checking the record path before and after the open — best-effort:
+//     a different regular file swapped in across the open sends the line
+//     to the old inode, a lost record where descriptor identity would
+//     close and retry — while the rename race above is still handled (the
+//     path vanishes, the writer reopens). See the darwin-facts comment in
+//     repeat_failure_bash_env.go.
 
 const (
 	// RepeatFailureRecordMaxLine bounds one record line, newline included.

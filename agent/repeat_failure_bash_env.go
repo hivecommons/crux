@@ -37,12 +37,14 @@ import (
 // export SHELLOPTS: the only thing it leaves visible is the trap and the
 // marker. The trap body runs in a subshell with its own options and stderr
 // sent to /dev/null, and ends in `|| :`, so a missing or unwritable record
-// file means no record and nothing else; the command's exit status is
-// untouched because bash 4 and later, the only versions the trap is armed
-// on, keep the original status unless an EXIT trap calls exit itself
-// (bash 3.2 does not; issue #349). A command that sets its own EXIT trap
-// replaces Hive's and is not recorded (accepted; the not-receiving-data
-// safeguard catches systematic loss).
+// file means no record and nothing else. The command's exit status survives
+// the trap by construction, not by bash's leave-it-alone rule: the trap
+// saves it in `r` before the subshell opens and ends in `exit $r` with what
+// it saved — bash 4 and later, the only versions the trap is armed on
+// (issue #349), keep the original status only through an EXIT trap that
+// does not call exit itself, and this one does. A command that sets its own
+// EXIT trap replaces Hive's and is not recorded (accepted; the
+// not-receiving-data safeguard catches systematic loss).
 //
 // An existing BASH_ENV in Hive's environment is chained, not overwritten: its
 // path is baked into the script, which sources it after installing the trap.
@@ -175,9 +177,10 @@ func renderRepeatFailureBashEnv(agentName, backend, route, recordPath, chain str
 	fixed := len(head) + len(`","raw_command":"`) + len(`","exit_code":`) + len(`,"failed":`) + len(tail)
 	budget := max(RepeatFailureRecordMaxLine-fixed-repeatFailureBashEnvSlack, repeatFailureBashEnvMinCommand)
 
-	// The trap body. It runs in a subshell so nothing it does (options,
-	// variables, fds, a failing redirection) reaches the exiting shell, and
-	// `$?` inside the subshell is still the command's status. Escaping runs
+	// The trap body. The command's status is saved in `r` before the
+	// subshell opens and restored by the `exit $r` after it, so nothing the
+	// body does (options, variables, fds, a failing redirection) reaches
+	// the exiting shell or its exit status. Escaping runs
 	// in the C locale so lengths are bytes; the command is cut before
 	// escaping (escaping at most doubles it), so no escape is ever split.
 	// The write follows the record-file protocol: a shared flock while
