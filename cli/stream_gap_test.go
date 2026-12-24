@@ -10,11 +10,41 @@ import (
 	"github.com/hivecommons/crux"
 )
 
+// pollWatch reports each buffer read stream makes on a channel, so a test can
+// wait for a tick's poll to finish before it mutates the buffer again.
+// Receiving a tick does not prove the poll ran: without the wait, a step can
+// write while the previous poll is still reading and wrap the ring past lines
+// that poll should have returned.
+type pollWatch struct {
+	crux.Runtime
+	polled chan struct{}
+}
+
+func (p *pollWatch) GetBufferOutput(name string, n int) ([]string, error) {
+	defer func() { p.polled <- struct{}{} }()
+	return p.Runtime.GetBufferOutput(name, n)
+}
+
+// seqPollWatch is a pollWatch that also serves by offset, so stream still
+// takes its by-offset path when the wrapped runtime does.
+type seqPollWatch struct{ pollWatch }
+
+func (p *seqPollWatch) GetBufferSince(name string, seq uint64) ([]string, uint64, error) {
+	defer func() { p.polled <- struct{}{} }()
+	return p.Runtime.(crux.BufferSinceReader).GetBufferSince(name, seq)
+}
+
 // streamStderr runs stream over rt, ticking once per step (each step runs
 // before its tick), and returns stdout and stderr.
 func streamStderr(t *testing.T, rt crux.Runtime, steps ...func()) (stdout, stderr string) {
 	t.Helper()
 	h := newHarness(t)
+	watch := pollWatch{Runtime: rt, polled: make(chan struct{})}
+	if _, ok := rt.(crux.BufferSinceReader); ok {
+		rt = &seqPollWatch{watch}
+	} else {
+		rt = &watch
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
@@ -24,9 +54,10 @@ func streamStderr(t *testing.T, rt crux.Runtime, steps ...func()) (stdout, stder
 	for _, step := range steps {
 		step()
 		h.ticks <- time.Time{}
+		<-watch.polled
 	}
-	// The unbuffered tick proves the previous poll finished.
 	h.ticks <- time.Time{}
+	<-watch.polled
 	cancel()
 	<-done
 	return h.stdout.String(), h.stderr.String()
