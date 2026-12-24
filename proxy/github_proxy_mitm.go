@@ -58,15 +58,21 @@ func (p *GitHubProxy) proxyHTTPHostFor(client net.Conn, upstream net.Conn, host,
 			p.logClientRead("proxy client request read timed out", err, "agent", agentName)
 			return
 		}
+		// One server span and one request record per relayed MITM request
+		// (#242), finished at exactly one of this iteration's terminal points
+		// below. A read failure has no request to attribute, so it records
+		// nothing.
+		reqSpan := startTunnelSpan("mitm_request", tunnelKindMITMRequest)
 		// #19223: a request naming another host, or a path the upstream could
 		// resolve differently from the gates below, is refused before any gate
 		// reads it, and the connection is closed behind it.
 		if reason, refused := relayRequestTargetRefusal(req, host); refused {
 			_ = client.SetReadDeadline(time.Time{})
-			p.recordViolation(agentName, req.Method, reason)
+			p.recordViolationReason(agentName, req.Method, reason, blockedReasonRelayTarget)
 			_ = client.SetWriteDeadline(time.Now().Add(httpWriteTimeout))
 			_ = writeRelayBadRequest(client, reason)
 			_ = client.SetWriteDeadline(time.Time{})
+			reqSpan.finish(tunnelOutcomeBlocked, "")
 			return
 		}
 
@@ -194,6 +200,7 @@ func (p *GitHubProxy) proxyHTTPHostFor(client net.Conn, upstream net.Conn, host,
 			if readErr != nil {
 				_ = client.SetReadDeadline(time.Time{})
 				p.logTimeout("proxy GraphQL request body read timed out", readErr, "agent", agentName, "path", req.URL.Path)
+				reqSpan.finish(tunnelOutcomeClientError, "")
 				return
 			}
 			graphQLBody = body
@@ -292,6 +299,7 @@ func (p *GitHubProxy) proxyHTTPHostFor(client net.Conn, upstream net.Conn, host,
 				// shape-check.
 				p.logTimeout("proxy issue-shape body read timed out", shapeErr, "agent", agentName, "path", req.URL.Path)
 				_ = client.SetReadDeadline(time.Time{})
+				reqSpan.finish(tunnelOutcomeClientError, "")
 				return
 			} else if deny {
 				blocked = true
@@ -361,6 +369,9 @@ func (p *GitHubProxy) proxyHTTPHostFor(client net.Conn, upstream net.Conn, host,
 			if blockReason != "" {
 				detail = blockReason
 			}
+			if blockCode == "" {
+				blockCode = DenyReasonUnknown
+			}
 			if blockRetryAfter > 0 {
 				// Not a violation: the agent retries. The draft is still
 				// handed on, marked transient, in case the retry never lands.
@@ -369,7 +380,7 @@ func (p *GitHubProxy) proxyHTTPHostFor(client net.Conn, upstream net.Conn, host,
 				p.logger.Info("review-thread lookup failed transiently; agent told to retry", "agent", agentName, "method", req.Method, "path", req.URL.Path, "retry_after", blockRetryAfter)
 				p.noteReviewDraft(req, agentName, reviewThreadTransientReason(blockRetryAfter, time.Now()), true)
 			} else {
-				p.recordViolation(agentName, req.Method, detail)
+				p.recordViolationReason(agentName, req.Method, detail, blockCode)
 				if agentName != internalCallerName && !isLinear {
 					p.noteRefusedReviewReply(req, agentName, detail)
 				}
@@ -378,9 +389,6 @@ func (p *GitHubProxy) proxyHTTPHostFor(client net.Conn, upstream net.Conn, host,
 				p.auditWriteRefused(agentName, writeSurfaceKind, req.Method, repoScopePath(req))
 			}
 
-			if blockCode == "" {
-				blockCode = DenyReasonUnknown
-			}
 			respBody := ProxyDenialBody(agentName, mode, req.Method, detail, blockCode)
 			contentType := "text/plain"
 			if blockJSON {
@@ -413,9 +421,11 @@ func (p *GitHubProxy) proxyHTTPHostFor(client net.Conn, upstream net.Conn, host,
 			_ = client.SetWriteDeadline(time.Time{})
 			if writeErr != nil {
 				p.logTimeout("proxy blocked response write timed out", writeErr, "agent", agentName)
+				reqSpan.finish(tunnelOutcomeClientError, "")
 				return
 			}
 			if closeAfterBlock {
+				reqSpan.finish(tunnelOutcomeBlocked, "")
 				return // unread upload bytes remain; do not parse them as a request
 			}
 
@@ -426,6 +436,7 @@ func (p *GitHubProxy) proxyHTTPHostFor(client net.Conn, upstream net.Conn, host,
 				_ = req.Body.Close()
 			}
 			_ = client.SetReadDeadline(time.Time{})
+			reqSpan.finish(tunnelOutcomeBlocked, "")
 			continue
 		}
 
@@ -437,6 +448,7 @@ func (p *GitHubProxy) proxyHTTPHostFor(client net.Conn, upstream net.Conn, host,
 					_ = req.Body.Close()
 				}
 				_ = client.SetReadDeadline(time.Time{})
+				reqSpan.finish(tunnelOutcomeRateLimited, "")
 				continue
 			}
 		}
@@ -487,9 +499,11 @@ func (p *GitHubProxy) proxyHTTPHostFor(client net.Conn, upstream net.Conn, host,
 				_ = client.SetWriteDeadline(time.Now().Add(httpWriteTimeout))
 				_ = slashCommandRefusalResponse(err).Write(client)
 				_ = client.SetWriteDeadline(time.Time{})
+				reqSpan.finish(tunnelOutcomeBlocked, "")
 				return
 			}
 			p.logTimeout("proxy prose-filter body read timed out", err, "agent", agentName, "path", req.URL.Path)
+			reqSpan.finish(tunnelOutcomeClientError, "")
 			return
 		}
 		// Git smart HTTP uses chunked streaming that http.ReadResponse
@@ -506,6 +520,7 @@ func (p *GitHubProxy) proxyHTTPHostFor(client net.Conn, upstream net.Conn, host,
 				_ = upstream.SetWriteDeadline(time.Time{})
 				_ = client.SetReadDeadline(time.Time{})
 				p.logTimeout("proxy git request relay timed out", err, "agent", agentName, "path", req.URL.Path)
+				reqSpan.finish(tunnelOutcomeUpstreamError, "")
 				return
 			}
 			_ = upstream.SetWriteDeadline(time.Time{})
@@ -520,6 +535,7 @@ func (p *GitHubProxy) proxyHTTPHostFor(client net.Conn, upstream net.Conn, host,
 			// process (issue #3875's FD pile). relayTunnel bounds each direction
 			// once the other finishes.
 			relayTunnel(client, upstream)
+			reqSpan.finish(tunnelOutcomeOK, "")
 			return
 		}
 
@@ -531,6 +547,7 @@ func (p *GitHubProxy) proxyHTTPHostFor(client net.Conn, upstream net.Conn, host,
 			_ = upstream.SetWriteDeadline(time.Time{})
 			_ = client.SetReadDeadline(time.Time{})
 			p.logTimeout("proxy request relay timed out", err, "agent", agentName, "path", req.URL.Path)
+			reqSpan.finish(tunnelOutcomeUpstreamError, "")
 			return
 		}
 		_ = upstream.SetWriteDeadline(time.Time{})
@@ -541,6 +558,7 @@ func (p *GitHubProxy) proxyHTTPHostFor(client net.Conn, upstream net.Conn, host,
 		_ = upstream.SetReadDeadline(time.Time{})
 		if err != nil {
 			p.logTimeout("proxy upstream response read timed out", err, "agent", agentName, "path", req.URL.Path)
+			reqSpan.finish(tunnelOutcomeUpstreamError, "")
 			return
 		}
 		p.recordGitHubREST(agentName, req, resp)
@@ -588,9 +606,11 @@ func (p *GitHubProxy) proxyHTTPHostFor(client net.Conn, upstream net.Conn, host,
 			_ = resp.Body.Close()
 			_ = client.SetWriteDeadline(time.Time{})
 			p.logTimeout("proxy response relay timed out", err, "agent", agentName, "path", req.URL.Path)
+			reqSpan.finish(tunnelOutcomeClientError, "")
 			return
 		}
 		_ = client.SetWriteDeadline(time.Time{})
 		_ = resp.Body.Close()
+		reqSpan.finish(tunnelOutcomeOK, "")
 	}
 }

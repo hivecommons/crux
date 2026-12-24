@@ -38,6 +38,8 @@ const (
 	userSessionUploadNameMax = 150
 	// userSessionUploadTimeout bounds one upload write.
 	userSessionUploadTimeout = 5 * time.Minute
+	// userSessionMaxCaptureLines caps a scrollback read.
+	userSessionMaxCaptureLines = fullLogCaptureLines
 	// userSessionProbeFields is the field count of the probe format below.
 	userSessionProbeFields = 3
 	userSessionProbeFormat = "#{pane_dead} #{session_attached} #{session_activity}"
@@ -171,7 +173,7 @@ func execUserSessionTmux(ctx context.Context, user string, env []string, stdin, 
 	if user == "" || user == userSessionRootSpec {
 		return nil, errors.New("refusing to run a session tmux without an unprivileged session identity")
 	}
-	argv := append([]string{user, tmux.Binary, "-L", socket}, args...)
+	argv := append([]string{user, tmux.Program(), "-L", socket}, args...)
 	cmd := exec.CommandContext(ctx, userSuExecBinary, argv...)
 	cmd.Env = env
 	cmd.WaitDelay = tmuxCmdWaitDelay
@@ -486,9 +488,8 @@ func (r *UserSessionRuntime) Capture(id string, lines int) (string, error) {
 	if err := checkUserSessionID(id); err != nil {
 		return "", err
 	}
-	// A scrollback read is capped at the retained history (fullLogCaptureDepth).
-	if maxLines := fullLogCaptureDepth(); lines <= 0 || lines > maxLines {
-		lines = maxLines
+	if lines <= 0 || lines > userSessionMaxCaptureLines {
+		lines = userSessionMaxCaptureLines
 	}
 	out, err := r.tmux(id, "", "capture-pane", "-t", UserSessionTmuxName(id), "-p", "-J",
 		"-S", "-"+strconv.Itoa(lines), "-E", "-")

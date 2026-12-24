@@ -10,14 +10,22 @@ types in `sandbox` (`sandbox/profile.go`) and `gate`. The "Shipped as" column
 of the table below names each one. Their APIs differ from the sketches in
 places, so read the package documentation (`go doc ./effectledger` from a
 checkout, and so on) for the shipped contract. The in-repo example consumer is `examples/effectdemo/`, not
-`examples/plainstore/`. The tree has no `core/` directory and CI has no
-`go list -deps ./core/...` check yet. The rules, admission test and
-sequencing below are the proposal as written.
+`examples/plainstore/`. The genericity checks this document promised now
+exist, adapted to that shipped layout rather than to `core/` (crux#225,
+decision taken by hive: option A of that issue — adopt the checks for the
+root packages): CI's `genericity` job runs
+`.github/scripts/check-neutral-vocabulary.sh` and
+`.github/scripts/check-mechanism-deps.sh`, and the additive-only versioning
+rule is written policy in CONTRIBUTING.md ("The mechanism contract") — and,
+since crux#251, CI-enforced as well (see "The stability bar" below). The
+enforcement paragraphs below name the as-shipped scope. The rules, admission
+test and sequencing below are otherwise the proposal as written.
 
 This is a planning document, not a runbook. It lives under `runbooks/`
-because that is the only documentation directory this repository maintains;
-`docs/MODULE.md` is generated from Hive and everything else in the tree is
-replaced by the module sync.
+alongside the operational guides. Since the module sync was retired (#192,
+2026-12-14) this repository maintains its own documentation: `docs/` holds
+the module reference (`MODULE.md`), the `crux serve` and lanes contract
+pages, and the research notes. Nothing in the tree is replaced by a sync.
 
 ## Why this roadmap
 
@@ -493,53 +501,80 @@ func AllowAll() Pipeline
 
 ## Genericity rules as enforceable policy
 
-The rules below are not aspirations. Each has a check that fails a pull
-request, so a boundary violation cannot merge quietly.
+The rules below are not aspirations. The vocabulary and dependency rules
+each have a CI check that fails a pull request (the `genericity` job), and
+the versioning rule is written policy in CONTRIBUTING.md that review
+enforces, so a boundary violation cannot merge quietly.
 
 ### Vocabulary rule
 
 Crux's public API contains no Hive vocabulary. The banned tokens are `kick`,
 `clank`, `acmm`, `lane`, `stage`, `spoke` and `hive`, matched
 case-insensitively in exported identifiers, exported struct field names and
-string constants of `core/...`.
+string constants of the mechanism packages.
 
 The module path `github.com/hivecommons/crux` and import paths are excluded;
 the check looks at the API surface, not at the repository name.
 
-Enforcement: a CI check (`scripts/check-neutral-vocabulary.sh`) runs
-`go doc -all` over each `core` package and scans the result. Existing debt in
-the current tree (`hivecap`, `kick.go`, `lanes/`, `AuditAgentKicked` and
-similar) is frozen in a baseline file. The baseline only shrinks: a new
-occurrence fails the check, and a package that moves into `core/` starts with
-an empty allowance.
+Enforcement (as shipped, crux#225): a CI check
+(`.github/scripts/check-neutral-vocabulary.sh`) scans the non-test source
+of `effectledger/`, `audit/`, `gate/`, `sandbox/profile.go` and
+`examples/effectdemo/` — the shipped mechanism surface, since there is no
+`core/` directory. Tokens are matched as substrings, so compounds cannot
+evade the gate (`HiveConfig`, `Kickoff` and `AuditAgentKicked` all fail);
+comment lines and lines naming the module's own import path are the only
+exemptions. The scan covers the whole non-test source, not just exported
+names, which is stricter than the original sketch. The scoped surface is
+clean today, so there is no baseline file: the allowance is zero, and words
+elsewhere in the tree (`hivecap`, `kick.go`, `lanes/`, the rest of
+`sandbox`) stay out of scope until their package is brought under the gate.
 
 ### Dependency rule
 
-`core/...` imports only the Go standard library. It imports no Hive package,
-no forge SDK, no cloud SDK, no Kubernetes client, no message broker client
-and no model provider SDK. Adapters are separate optional packages, for
-example `adapters/github`, `adapters/podman`, `adapters/kubernetes`, and
-they may import whatever their system requires. The core never imports an
-adapter.
+The mechanism packages import only the Go standard library. They import no
+Hive package, no forge SDK, no cloud SDK, no Kubernetes client, no message
+broker client and no model provider SDK. Adapters are separate optional
+packages, for example `adapters/github`, `adapters/podman`,
+`adapters/kubernetes`, and they may import whatever their system requires.
+The mechanisms never import an adapter.
 
-Enforcement: CI runs `go list -deps ./core/...` and fails on any dependency
-outside the standard library. The module already imports NATS, CEL, an
-OpenShell SDK and OpenTelemetry in the runtime, serve and proxy packages;
-the mechanisms get a clean core and do not inherit those dependencies. Hive
-packages are never imported anywhere in this module, and that stays true.
+Enforcement (as shipped, crux#225): CI
+(`.github/scripts/check-mechanism-deps.sh`) runs `go list -deps` over
+`effectledger`, `audit` and `gate` and fails on any dependency outside the
+standard library and this module. The example consumer
+`examples/effectdemo` may additionally import the mechanism packages and
+nothing else of this module. The sandbox mechanism is scoped to
+`profile.go`, whose import block must be standard library only; the rest of
+the `sandbox` package is the host runtime (openshell, grpc, substrate
+adapters) the Profile types ride on, and importing any of it from
+`profile.go` fails the gate. Because the Profile types ride on that host
+runtime package, importing the sandbox mechanism from the example carries
+the baggage of the package it lives in; the gate holds the example's own
+import block to the mechanism list and tolerates in its dependency closure
+only what the allowed mechanisms already bring with them, so the baggage
+is the mechanism's, never a choice the example made. The module already
+imports NATS, CEL, an OpenShell SDK and OpenTelemetry in the runtime,
+serve and proxy packages; the mechanisms get a clean scope and do not
+inherit those dependencies. Hive packages are never imported anywhere in
+this module, and that stays true — enforced by the "Module is standalone"
+step of the build job, which greps the whole tree.
 
 ### In-repo non-Hive example consumer
 
 The leak guard is a small consumer that is deliberately not Hive-shaped:
-`examples/plainstore/`, a notes service that writes a note file, records an
-audit entry, runs the write in a sandbox and gates it with a size rule. It
-imports only `core/...` and the standard library and contains none of the
-banned words. CI builds it and runs its tests.
+as shipped it is `examples/effectdemo/` (the sketch named
+`examples/plainstore/`), a service that gates one external write with a
+size rule, launches it in a sandbox profile, runs it through the effect
+ledger and records it in the audit chain. It imports only the mechanism
+packages and the standard library and contains none of the banned words.
+CI builds it and runs its tests, the vocabulary gate scans it, and the
+dependency gate confines its own imports to the standard library plus the
+mechanism packages.
 
-Because the example is not Hive, a core API that leaks a Hive concept makes
-the example awkward or impossible to write. A change that requires editing
-the example to accommodate Hive vocabulary is a boundary violation, not a
-documentation update.
+Because the example is not Hive, a mechanism API that leaks a Hive concept
+makes the example awkward or impossible to write. A change that requires
+editing the example to accommodate Hive vocabulary is a boundary violation,
+not a documentation update.
 
 ### Additive-only versioning
 
@@ -556,6 +591,90 @@ Deprecation window: a deprecated symbol stays for at least two minor
 releases and 90 days, whichever is longer. It carries a `// Deprecated:`
 comment naming its replacement. Removal happens only in a major release, and
 the release notes list every removal.
+
+Enforcement (as shipped, crux#225; extended by crux#251): this rule is
+written policy in CONTRIBUTING.md ("The mechanism contract") and, since
+crux#251, a CI check: `.github/scripts/check-mechanism-api.sh` renders the
+exported surface of the four mechanisms with `go doc`, compares it with the
+last tagged release, and fails a pull request that removes or changes a
+released line, or adds an unrecorded one. The deprecation window (how long a `// Deprecated:` symbol must survive)
+and the rule against adding a method to an existing exported interface
+stay review-enforced: the gate sees such a method as an ordinary addition.
+
+## The stability bar: the v0 promise and v1.0
+
+The four mechanisms are marketed as the supported third-party governance
+API ([#224](https://github.com/hivecommons/crux/issues/224) recorded the
+decision, PR #229 delivered the README pointer), which at v0.x
+is a promise semver does not carry: a v0 module may break its consumers in
+any release. Until a major version is justified, this bar stands in for it
+(crux#251).
+
+### The v0 stability promise (in force now)
+
+Within the v0 line, the mechanism packages are held to the additive-only
+contract above exactly as a 1.x line would be:
+
+- No released exported symbol of `effectledger`, `audit`, `gate` or the
+  `Profile` types in `sandbox/profile.go` is removed or changed in place,
+  and no method is added to an existing exported interface, outside a
+  major-version decision.
+- Removals and in-place changes are enforced by CI, not by review alone:
+  the `mechanism-api` job (`.github/scripts/check-mechanism-api.sh`)
+  renders the exported surface of the four mechanisms with `go doc`,
+  compares it with the last tagged release, and fails a pull request that
+  loses or changes a released line or adds an unrecorded one.
+  `runbooks/API-CHANGELOG.md` is the record: every addition and every
+  removal has an entry there, and every release's notes embed it.
+- A method added to an existing exported interface is the one clause the
+  gate cannot tell apart: it sees the new method as an ordinary addition
+  and passes it once it is recorded. That clause stays review-enforced:
+  the reviewer of an `API-CHANGELOG.md` entry checks that the new line is
+  not a method on an interface that already shipped.
+- A breaking change before v1.0 is a maintainer decision, recorded on an
+  issue, with every lost line listed in the changelog entry that ships it.
+  The gate makes such a change impossible to miss, not impossible to make.
+
+What v0 still honestly means: new mechanism packages may appear, and the
+module as a whole (the runtime, the CLI, `crux serve`) follows ordinary
+v0 semver and may break freely. The stability promise covers only the
+four mechanism surfaces.
+
+### The v1.0 bar
+
+v1.0 is tagged for the mechanism packages when all of the following hold.
+Until they do, the v0 promise above is the contract, and v1.0 is not owed
+to a date:
+
+1. **Second consumer.** The admission test's strictest row: a named
+   consumer other than Hive and `examples/effectdemo` — a project, not a
+   sketch — with a tracked commitment to adopt the mechanisms, recorded
+   as an issue in this repository.
+2. **A clean soak.** Two consecutive minor releases and 90 days,
+   whichever is longer, in which the changelog records no breaking change
+   to the mechanism surface — the same window a deprecation must outlive.
+3. **Gates green throughout.** The genericity gates (vocabulary and
+   dependencies), the API ratchet and the per-package coverage floors
+   pass on every release in the soak, with no mechanism-package exception
+   open.
+4. **The record sustained.** Every minor release since the changelog
+   started (v0.5.0) lists its mechanism API additions, and that practice
+   has held for the whole soak.
+
+The bar is evaluated at every minor release, and the outcome recorded in
+that release's changelog section. The working target for the first
+evaluation is v0.8.0, three minors of runway from v0.5.0, and earlier if a
+second consumer commits first. If a release arrives without the criteria
+met, the v0 promise stays and the evaluation moves to the next minor.
+
+### What v1.0 changes
+
+Only the version number's meaning. The additive-only rule, the deprecation
+window and the CI enforcement stay as they are; the difference is that
+semver then carries what the v0 promise already enforces, and a consumer
+can depend on the mechanism packages without reading this roadmap first.
+Removals still happen only in a major release, still listed in the release
+notes.
 
 ## Admission test for future extractions
 
@@ -595,10 +714,92 @@ particular system is run, and they stay in Hive or in another control plane.
   trust tiers, contributor roles, approval rules, ownership files and
   co-maintenance workflow are out of scope, even when they are expressed as
   data.
+- **Tenancy, quotas and multi-user auth.** One runtime has one owner. Crux
+  has no tenants, per-caller identity on the admin socket or token, or
+  per-caller quotas. A single-owner runtime keeps the auth surface small
+  and auditable. Isolating tenants from each other is the job of a control
+  plane such as Hive, which can run one Crux per owner. The one boundary
+  Crux does draw inside a runtime is the `/v1/lanes` project credential:
+  each lane request is authenticated against its project, and neither the
+  unix socket nor the admin token grants lane access. That separates
+  projects that share an owner's runtime. It is not multi-user auth, and it
+  carries no quotas.
 
 Crux may host a caller's policy as a Hook, a Reconciler, a SecretProvider or
 a Launcher. It does not ship those policies as named concepts, and it does
 not grow a configuration surface for them.
+
+## The MITM proxy stays forge-specific
+
+The `proxy` package is runtime-level wiring, not a mechanism. It mediates
+GitHub, Linear and model inference as Hive wires it: `proxy/rules.go` maps
+a GitHub API (method, path-pattern) to the minimum `AgentMode` on the
+GitHub permission ladder, and `linear_rules.go` and
+`tunnel_egress_policy.go` carry their own per-system rule sets. That shape
+is a decision, not an omission, and this section is its record.
+
+The staged split carried "generic tool policy for the MITM proxy (rules
+are GitHub-shaped today)" as remaining work
+([hivecommons/hive#14138](https://github.com/hivecommons/hive/issues/14138)),
+and the spec issue spun out for it
+([hivecommons/hive#14228](https://github.com/hivecommons/hive/issues/14228))
+closed as completed during the October 2026 cutover cleanup with no spec
+posted, so the thread was dropped without a decision. The decision is: the
+proxy stays forge-specific, and a generic operation/principal policy seam
+is not a crux work item. Third-party governance does not plug into the
+proxy's rule engine; it composes the four mechanisms above, per the
+decision on [#224](https://github.com/hivecommons/crux/issues/224) — a
+forge that wants ordered checks in front of its writes implements them as
+`gate.Hook`s, journals them through `effectledger` and records them in
+`audit`.
+
+The bar for revisiting this is the admission test's "Second consumer"
+row: a named consumer with a tracked commitment to adopt proxy mediation
+for a forge that is not GitHub or Linear. Until one exists, the seam stays
+undefined
+([#236](https://github.com/hivecommons/crux/issues/236)).
+
+## The inference layer stays Hive-coupled plumbing
+
+The multi-provider inference stack — `inference` (route resolution for
+the gateway backends), `openrouter` (the scan-to-fund OAuth flow that
+gets a scoped key), `watsonx` (the IBM Cloud API-key-to-IAM-token
+exchange), `forgejwt` (Forgejo token minting), `inferencehealth` and
+`provider_status.go` (gateway fault counters and their roll-up), and the
+model catalogs (`claude_models.go`, `copilot_models.go`) — is
+runtime-level wiring, like the proxy above, not a mechanism and not
+supported surface. This section is the record of that decision
+([#284](https://github.com/hivecommons/crux/issues/284), decision taken
+by hive: option B of that issue).
+
+Model routing is wired by Hive, and a plain `crux run` does not turn it
+on. The routes exist because the host tells the proxy which upstream to
+use for one agent (`SetInferenceRoute` / `ClearInferenceRoute`,
+refreshed through `RefreshInferenceRoutes` and
+`POST /v1/fleet/inference/refresh`), and
+the provider credential exchanges run against Hive's accounts, with
+long-lived provider keys on the custody path. The layer is therefore
+outside every stability promise in this document: the additive-only
+versioning rule, the vocabulary and dependency gates, and whatever
+stability bar [#251](https://github.com/hivecommons/crux/issues/251)
+sets all scope to `effectledger`, `audit`, `gate` and
+`sandbox/profile.go` only.
+
+What the layer does keep is its seams, because Hive wires through them:
+the proxy's per-agent upstream (`proxy.InferenceRoute`, set per agent by
+the host) and the provider token-exchange surfaces
+(`openrouter`'s PKCE exchange, `watsonx.TokenMinter`, `forgejwt`'s
+minting, `inference.ResolveGatewayAuth`). Those seams are wiring points,
+not a contract: they may change shape between releases as the layer
+moves, and no standalone caller can rely on them.
+
+The bar for promotion is the admission test's "Second consumer" row
+again: a named consumer that is not Hive, with a tracked commitment to
+adopt crux's inference routing. When one exists, the layer gets the
+contract page option A of #284 describes — what a standalone caller can
+rely on for routing, logging in and token exchange — and folds into
+whatever stability bar #251 has by then set for the four mechanisms.
+Until then it stays plumbing.
 
 ## Sequencing
 

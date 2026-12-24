@@ -20,7 +20,7 @@ package conformance
 
 // ContractVersion is the version of the Crux platform contract this catalog
 // was written against. Bump it, and the catalog, with the contract.
-const ContractVersion = "1.0"
+const ContractVersion = "1.1"
 
 // Requirement is one MUST clause of the contract.
 type Requirement struct {

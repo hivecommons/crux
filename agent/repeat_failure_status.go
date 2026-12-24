@@ -147,6 +147,7 @@ func (m *Manager) repeatFailureConfig() *config.RepeatFailureConfig {
 // RepeatFailureCollectInterval until ctx ends. While the check is off each
 // tick only clears the row state, touching no file.
 func (m *Manager) StartRepeatFailureMonitor(ctx context.Context) {
+	m.loopBeats.track(loopRepeatFailureMonitor, RepeatFailureCollectInterval)
 	ticker := time.NewTicker(RepeatFailureCollectInterval)
 	defer ticker.Stop()
 	m.RunRepeatFailureMonitor(ctx, ticker.C)
@@ -155,7 +156,9 @@ func (m *Manager) StartRepeatFailureMonitor(ctx context.Context) {
 // RunRepeatFailureMonitor collects command records and refreshes every
 // agent's RepeatFailureStatus on each tick until ctx ends. Production passes
 // a ticker at RepeatFailureCollectInterval; tests call
-// CollectRepeatFailures directly.
+// CollectRepeatFailures directly. Each completed collection records a loop
+// heartbeat, so Health reports the monitor's liveness, not just its boot-time
+// presence (#260).
 func (m *Manager) RunRepeatFailureMonitor(ctx context.Context, tick <-chan time.Time) {
 	for {
 		select {
@@ -163,6 +166,7 @@ func (m *Manager) RunRepeatFailureMonitor(ctx context.Context, tick <-chan time.
 			return
 		case now := <-tick:
 			m.CollectRepeatFailures(now)
+			m.loopBeats.note(loopRepeatFailureMonitor)
 		}
 	}
 }

@@ -199,9 +199,7 @@ func (p *GitHubProxy) recordInferenceError(route *InferenceRoute, agentName stri
 	if route == nil {
 		return
 	}
-	if p.gatewayHealth != nil {
-		p.gatewayHealth.RecordEndpointHTTPError(route.Backend, route.Endpoint, status, string(truncateBytes(body, 200)), time.Now())
-	}
+	p.recordGatewayHTTPFault(route.Backend, route.Endpoint, status, string(truncateBytes(body, 200)), time.Now())
 
 	// Inference-backend AUTH failure (a stale/invalid gateway key returning 401
 	// on every call). Tracked for ANY inference backend, not just litellm — a
@@ -252,8 +250,8 @@ func (p *GitHubProxy) recordInferenceError(route *InferenceRoute, agentName stri
 // A nil tracker (impossible after NewGitHubProxy, but cheap to guard) is a
 // no-op.
 func (p *GitHubProxy) recordInferenceSuccessFor(route *InferenceRoute) {
-	if route != nil && p.gatewayHealth != nil {
-		p.gatewayHealth.Clear(route.Backend)
+	if route != nil {
+		p.recordGatewayRecovery(route.Backend)
 	}
 	p.recordInferenceSuccess()
 }
@@ -467,9 +465,7 @@ func (p *GitHubProxy) inferenceTranslatorHandlerFor(identify func(*http.Request)
 			}
 			noteInferenceSendError(p.logger, agentName, route, err)
 			p.logger.Error("inference upstream failed", "agent", agentName, "url", upstreamURL, "error", err)
-			if p.gatewayHealth != nil {
-				p.gatewayHealth.RecordEndpointError(route.Backend, route.Endpoint, err, time.Now())
-			}
+			p.recordGatewayFault(route.Backend, route.Endpoint, err, time.Now())
 			unreachableMsg := inferenceBackendUnreachableMessage(err, upstreamURL)
 			p.recordAgentInferenceError(agentName, unreachableMsg, 0)
 			if !failStream(http.StatusBadGateway, unreachableMsg) {

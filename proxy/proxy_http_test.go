@@ -257,7 +257,7 @@ func TestTunnelDirectBadHost(t *testing.T) {
 	req, _ := http.NewRequest("CONNECT", "nonexistent-host-xyz.invalid:443", nil)
 	req.Host = "nonexistent-host-xyz.invalid:443"
 
-	go p.tunnelDirect(proxyClient, req)
+	go p.tunnelDirect(proxyClient, req, &tunnelResult{})
 
 	resp := make([]byte, 4096)
 	n, _ := clientConn.Read(resp)

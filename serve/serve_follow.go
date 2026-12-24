@@ -1,9 +1,15 @@
 package serve
 
 import (
+	"context"
 	"fmt"
 	"net/http"
+	"sync"
 	"time"
+
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
 
 	"github.com/hivecommons/crux"
 	"github.com/hivecommons/crux/api"
@@ -13,6 +19,29 @@ import (
 // followWindow is how many ring-buffer lines each follow poll asks for when
 // the runtime cannot hand out lines by sequence number.
 const followWindow = 200
+
+// followGapMetric counts follow streams that lost lines between two chunks,
+// by cause (api.LogGapRingWrapped or api.LogGapWindowOverlapLost). Like the
+// request instruments it is a no-op until a host registers a meter provider.
+const followGapMetric = "crux.serve.logs.follow.gaps"
+
+var attrCause = attribute.Key("cause")
+
+var globalFollowGaps = sync.OnceValue(func() metric.Int64Counter {
+	// The name is a constant, so this cannot fail; the returned counter is a
+	// usable no-op either way.
+	c, _ := otel.Meter(instrumentationName).Int64Counter(followGapMetric,
+		metric.WithDescription("crux serve log follow streams that skipped lines, by cause."))
+	return c
+})
+
+// noteGap records one gap on a follow stream: a Warn log and the counter.
+// It names the count and cause, never line content.
+func (s *Server) noteGap(ctx context.Context, name string, gap *api.LogGap) {
+	s.Logger.Warn("crux serve: log follower fell behind, lines skipped",
+		"agent", name, "cause", gap.Cause, "lines", gap.Lines)
+	globalFollowGaps().Add(ctx, 1, metric.WithAttributes(attrCause.String(gap.Cause)))
+}
 
 // followLogs sends the last replay ring-buffer lines, then streams new ones
 // as api.EventLog records until the client goes away or the runtime stops
@@ -60,9 +89,14 @@ func (s *Server) followLogs(w http.ResponseWriter, r *http.Request, name string,
 					flusher.Flush()
 					return
 				}
+				chunk := api.LogChunk{Agent: name, Lines: fresh}
+				if skipped := streamtail.SeqGap(seq, next, len(fresh)); skipped > 0 {
+					chunk.Gap = &api.LogGap{Cause: api.LogGapRingWrapped, Lines: skipped}
+					s.noteGap(r.Context(), name, chunk.Gap)
+				}
 				seq = next
 				if len(fresh) > 0 {
-					if api.WriteEvent(w, api.EventLog, api.LogChunk{Agent: name, Lines: fresh}) != nil {
+					if api.WriteEvent(w, api.EventLog, chunk) != nil {
 						return
 					}
 					flusher.Flush()
@@ -75,8 +109,14 @@ func (s *Server) followLogs(w http.ResponseWriter, r *http.Request, name string,
 				flusher.Flush()
 				return
 			}
-			if fresh := streamtail.Fresh(prev, cur); len(fresh) > 0 {
-				if api.WriteEvent(w, api.EventLog, api.LogChunk{Agent: name, Lines: fresh}) != nil {
+			fresh, lost := streamtail.FreshGap(prev, cur)
+			chunk := api.LogChunk{Agent: name, Lines: fresh}
+			if lost {
+				chunk.Gap = &api.LogGap{Cause: api.LogGapWindowOverlapLost}
+				s.noteGap(r.Context(), name, chunk.Gap)
+			}
+			if len(fresh) > 0 {
+				if api.WriteEvent(w, api.EventLog, chunk) != nil {
 					return
 				}
 				flusher.Flush()

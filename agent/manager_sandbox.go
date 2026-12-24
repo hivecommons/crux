@@ -510,6 +510,24 @@ func (m *Manager) runSandboxKick(ctx context.Context, agent *AgentProcess, gen i
 	if m.sandboxActive > 0 {
 		m.sandboxActive--
 	}
+	// An operator can end the run mid-flight without the resume-cancel
+	// flag: a pause or stop cancels this goroutine's context directly
+	// (PauseByCause / Stop), and so does removing or relaunching the agent.
+	// That is an operator cancel, not a run failure — a fleet-wide
+	// maintenance pause must not spike the failed outcome rate or emit a
+	// failure log line — so it reads as cancelled wherever the run's
+	// outcome is classified below.
+	operatorCancelled := err != nil && (agent.sandboxResumeAfterCancel || errors.Is(ctx.Err(), context.Canceled))
+	// The outcome counter (#259): one count per completed run, on every
+	// outcome including the operator cancels that skip the run record, so
+	// fleet-wide failure, timeout and publish-withheld rates exist as
+	// telemetry. The kick counters measure SendKick delivery only.
+	// Recorded before the generation check below: a run whose agent was
+	// stopped, removed or relaunched mid-kick still completed, and its kick
+	// delivery was already counted as ok — skipping the outcome here would
+	// leave it in neither counter. Only the run record on disk skips such
+	// runs, because the agent it would update is gone.
+	recordSandboxRunOutcome(res, err, operatorCancelled)
 	current, ok := m.agents[name]
 	if !ok || current != agent || agent.launchGen != gen {
 		return
@@ -566,6 +584,23 @@ func (m *Manager) runSandboxKick(ctx context.Context, agent *AgentProcess, gen i
 			m.auditSandbox(name, "sandbox_cancelled", "sandbox kick cancelled while resuming")
 			m.notifyKickObserver(agent.Name, KickObserverEventArchived, kickObserverArchiveDetail("sandbox-cancelled", kickSource))
 			return
+		}
+		// One error line per failed run (#259): in standalone `crux serve`
+		// the failure otherwise lives only in runs.jsonl and the live SSE
+		// fan-out, neither of which a fleet dashboard or log-based alert
+		// reads. Logged before the infra branch below: an infrastructure
+		// failure (node_unhealthy, waiting_for_node, job_never_started,
+		// job_start_stalled) returns from it early, so a log line only at
+		// the bottom of this path left exactly the sick-node class with no
+		// server-side record. An operator cancel (paused context above)
+		// is not a failure and logs nothing. Bounded fields only; the run
+		// record carries the detail.
+		if !operatorCancelled {
+			m.logger.Error("sandbox run failed",
+				"name", name,
+				"repo", spec.Org+"/"+spec.Repo,
+				"error", err.Error(),
+				"timed_out", res.TimedOut)
 		}
 		if m.sandboxInfraFailureLocked(agent, name, res, err) {
 			return

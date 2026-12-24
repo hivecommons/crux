@@ -52,6 +52,11 @@ declare -A PKG_THRESHOLD=(
   [crux/kubejob]=90    # hive #6311
   [cmd/crux]=75        # main() is the one uncovered statement; run() is tested in-process (hive #13536, #14138)
   [crux/cli]=92        # residue is Main() and write-error branches (hive #13536)
+  [crux/agent/sessionbackend]=76  # crux #274: scored on the worst of the untagged run (93.6%) and the
+                                  # -tags libghostty run, whose denominator adds libghostty.go and
+                                  # libghostty_pane.go — PTY/terminal error paths the conformance
+                                  # suite cannot trigger. Measured 76.9% tagged (PR #322). Raise as
+                                  # the tagged figure improves; the default floor is not lowered.
 )
 
 # Thin mains exempt from the NO TEST FILES failure. Empty, as in hive.

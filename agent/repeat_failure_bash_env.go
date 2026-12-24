@@ -20,6 +20,11 @@ import (
 // appends a RepeatFailureRecord for the command (`$?` and
 // `$BASH_EXECUTION_STRING`) to the agent's raw record file.
 //
+// The trap is armed only on bash 4 or later (issue #349): bash 3.2, macOS's
+// /bin/bash, exits 0 instead of 1 when a `set -e` expansion error ends a
+// shell that has any EXIT trap, so arming it there would turn failures into
+// successes. Commands run by bash 3.2 are not recorded.
+//
 // Only the agent's own command is recorded (C8): the trap is installed only
 // when BASH_EXECUTION_STRING is non-empty (so scripts are skipped) and the
 // marker variable is unset or holds the current shell's PID. The first `-c`
@@ -33,10 +38,11 @@ import (
 // marker. The trap body runs in a subshell with its own options and stderr
 // sent to /dev/null, and ends in `|| :`, so a missing or unwritable record
 // file means no record and nothing else; the command's exit status is
-// untouched because bash keeps the original status unless an EXIT trap calls
-// exit itself. A command that sets its own EXIT trap replaces Hive's and is
-// not recorded (accepted; the not-receiving-data safeguard catches systematic
-// loss).
+// untouched because bash 4 and later, the only versions the trap is armed
+// on, keep the original status unless an EXIT trap calls exit itself
+// (bash 3.2 does not; issue #349). A command that sets its own EXIT trap
+// replaces Hive's and is not recorded (accepted; the not-receiving-data
+// safeguard catches systematic loss).
 //
 // An existing BASH_ENV in Hive's environment is chained, not overwritten: its
 // path is baked into the script, which sources it after installing the trap.
@@ -69,6 +75,10 @@ const (
 	// repeatFailureBashEnvMinCommand is the smallest command budget the
 	// script is given, whatever the agent and backend names cost.
 	repeatFailureBashEnvMinCommand = 256
+	// repeatFailureMinBashMajor is the oldest bash major version the script
+	// arms its EXIT trap on: bash 3.2 turns a `set -e` expansion-error exit
+	// into 0 under any EXIT trap (issue #349).
+	repeatFailureMinBashMajor = 4
 )
 
 // repeatFailureNeutralBackends run each shell command in a fresh
@@ -172,6 +182,16 @@ func renderRepeatFailureBashEnv(agentName, backend, route, recordPath, chain str
 	// escaping (escaping at most doubles it), so no escape is ever split.
 	// The write follows the record-file protocol: a shared flock while
 	// writing, and only to the file still at the record path.
+	//
+	// The body no longer needs to parse on bash 3.2, the constraint issue
+	// #337 added: the trap is armed only on bash 4 or later (issue #349,
+	// which undid #337's bash-3.2 recording), and where it is not armed the
+	// quoted body is never parsed as code; only the guard around it is.
+	// The constructs still stay within bash 4.0, the oldest version that
+	// arms the trap: the timestamp comes from date (printf's %(fmt)T
+	// format needs bash 4.2) and the record write uses the fixed fd 9
+	// ({var} fd allocation needs bash 4.1); the fd is safe to clobber
+	// because the body is a subshell.
 	body := strings.Join([]string{
 		`( r=$?`,
 		`set +euxEo pipefail`,
@@ -196,15 +216,15 @@ func renderRepeatFailureBashEnv(agentName, backend, route, recordPath, chain str
 		`done`,
 		`x=false`,
 		`(( r )) && x=true`,
-		`printf -v d '%(%Y-%m-%dT%H:%M:%S%z)T' -1`,
+		`d=$(date +%Y-%m-%dT%H:%M:%S%z)`,
 		`d=${d:0:22}:${d:22}`,
 		`l="$h$d\",\"raw_command\":\"$e\",\"exit_code\":$r,\"failed\":$x"` + shellQuote(tail) + `"$t}"`,
 		`[[ -L $f ]] && exit`,
 		`for i in 1 2 3; do`,
-		`exec {w}>>"$f" || exit`,
-		`command -v flock >/dev/null && flock -s "$w"`,
-		`if [[ /dev/fd/$w -ef $f ]]; then printf '%s\n' "$l" >&"$w"; exit; fi`,
-		`exec {w}>&-`,
+		`exec 9>>"$f" || exit`,
+		`command -v flock >/dev/null && flock -s 9`,
+		`if [[ /dev/fd/9 -ef $f ]]; then printf '%s\n' "$l" >&9; exit; fi`,
+		`exec 9>&-`,
 		`done`,
 		`) 2>/dev/null || :`,
 	}, "\n")
@@ -212,7 +232,14 @@ func renderRepeatFailureBashEnv(agentName, backend, route, recordPath, chain str
 	var b strings.Builder
 	b.WriteString(repeatFailureBashEnvHeader + "\n")
 	b.WriteString("# Written by Hive at agent launch and removed when the check is off; do not edit.\n")
-	b.WriteString(`if [[ -n ${BASH_EXECUTION_STRING-} && ( -z ${` + repeatFailureMarkerEnv + `-} || ${` + repeatFailureMarkerEnv + `-} == "$$" ) ]]; then` + "\n")
+	// Bash 3.2 (macOS /bin/bash) loses the exit status of a `set -e`
+	// expansion error under any EXIT trap (issue #349): report_error() exits
+	// before $? is set, and run_exit_trap() returns the stale $?, so a
+	// failing `set -eu; echo "${UNSET}"` would exit 0. No trap body can
+	// recover the lost status, so on bash < 4 the trap is not armed at all
+	// (C-AC14 over recording): those shells record nothing, while a chained
+	// BASH_ENV below still runs.
+	b.WriteString(`if [[ ${BASH_VERSINFO[0]-0} -ge ` + strconv.Itoa(repeatFailureMinBashMajor) + ` && -n ${BASH_EXECUTION_STRING-} && ( -z ${` + repeatFailureMarkerEnv + `-} || ${` + repeatFailureMarkerEnv + `-} == "$$" ) ]]; then` + "\n")
 	b.WriteString("export " + repeatFailureMarkerEnv + "=$$\n")
 	b.WriteString("trap -- " + shellQuote(body) + " EXIT\n")
 	b.WriteString("fi\n")

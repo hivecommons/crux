@@ -68,8 +68,8 @@ func TestMain(m *testing.M) {
 	// "error connecting ... (File name too long)" (#9673). The agent-pane
 	// guard's init already pointed TMUX_TMPDIR at a private ht-* directory
 	// under the system temp dir, which satisfies that; reuse it as this
-	// suite's socket dir instead of creating (and, before the #24949 port,
-	// abandoning) a second one.
+	// suite's socket dir instead of creating (and, before #24949, abandoning)
+	// a second one.
 	tmuxDir := os.Getenv("TMUX_TMPDIR")
 	if tmuxDir == "" {
 		// Unreachable while agentpane_guard_test.go's init runs in this

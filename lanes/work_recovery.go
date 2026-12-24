@@ -88,7 +88,8 @@ func (b *Broker) InspectGroup(ctx context.Context, project, lane, group string) 
 // RecoverGroup is an explicit gap acceptance, not an ACK or cursor reset.
 // The caller's supplied KV revision fences claims, renewals and ACKs. A
 // persisted request/result makes response-loss retry safe across restarts.
-func (b *Broker) RecoverGroup(ctx context.Context, project, lane, group string, in api.LaneRecover) (api.LaneRecovered, error) {
+func (b *Broker) RecoverGroup(ctx context.Context, project, lane, group string, in api.LaneRecover) (_ api.LaneRecovered, err error) {
+	defer b.observe(opRecover, lane, time.Now(), &err)
 	ctx, cancel := context.WithTimeout(ctx, b.cfg.Timeout)
 	defer cancel()
 	if _, err := b.authorize(project, lane, "recover", group); err != nil {
@@ -184,6 +185,7 @@ func (b *Broker) RecoverGroup(ctx context.Context, project, lane, group string, 
 	if err := b.saveGroup(ctx, key, state, revision); err != nil {
 		return api.LaneRecovered{}, err
 	}
+	b.logger().Warn("crux lanes: group recovery applied", "lane", lane, "group", group, "retired", len(out.Retired), "gap_through", out.GapThrough)
 	return out, nil
 }
 
