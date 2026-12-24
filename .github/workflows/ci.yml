@@ -418,7 +418,9 @@ jobs:
       - uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           # Same pin as hive's go-security-analysis.yml golangci-lint job.
-          version: v2.13.1
+          # v2.16.0 is the floor for Go 1.27: v2.13.1's x/tools cannot read
+          # Go 1.27's export data (version 5 > maximum supported version 4).
+          version: v2.16.0
           args: --timeout=10m
 
   govulncheck:
@@ -439,7 +441,9 @@ jobs:
       # with the go.mod toolchain, or x/tools inside it rejects the module's
       # language version ("package requires newer Go version").
       - name: Install govulncheck
-        run: GOTOOLCHAIN=local go install golang.org/x/vuln/cmd/govulncheck@v1.1.4
+        # v1.11.0 is hive's current pin; v1.1.4's x/tools panics building the
+        # SSA for Go 1.27 modules (the port's go 1.27.5 bump).
+        run: GOTOOLCHAIN=local go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
       - name: Scan
         run: govulncheck ./...
 
