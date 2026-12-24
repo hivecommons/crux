@@ -406,9 +406,13 @@ func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	} else {
 		h.Tmux = path
 	}
+	// The lane broker is a dependency of the lane surface only, so a dead
+	// NATS degrades rather than fails health: the field reports the
+	// connection state while the route keeps its usual status. Without it
+	// the endpoint stays green through a silent NATS outage.
 	if s.Lanes != nil {
-		connected := s.Lanes.Connected()
-		h.Lanes = &api.LaneHealth{Connected: connected}
+		state, connected := s.Lanes.ConnectionState()
+		h.Lanes = &api.LaneHealth{State: state, Connected: connected}
 		if !connected {
 			// Same contract as the tmux check: every lane route is a 503
 			// "lane broker unavailable" while the broker is disconnected,

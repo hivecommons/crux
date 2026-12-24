@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"strings"
 	"sync"
@@ -162,13 +163,29 @@ func TestConnectionHandlersLogStatusWithoutURL(t *testing.T) {
 	var buf bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&buf, nil))
 	var opts nats.Options
-	for _, option := range connectionHandlers(logger) {
+	for _, option := range connectionHandlers(func() *slog.Logger { return logger }) {
 		if err := option(&opts); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if opts.DisconnectedErrCB == nil || opts.ReconnectedCB == nil {
-		t.Fatal("disconnect and reconnect handlers are not registered")
+	if opts.DisconnectedErrCB == nil || opts.ReconnectedCB == nil || opts.AsyncErrorCB == nil {
+		t.Fatal("disconnect, reconnect and error handlers are not registered")
+	}
+
+	// A caller's own handlers must keep firing: nats.go keeps only the last
+	// handler of each kind, so the broker's chain them.
+	var callerSaw int
+	callerOpts := connectionHandlers(func() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) },
+		nats.ReconnectHandler(func(*nats.Conn) { callerSaw++ }))
+	var chained nats.Options
+	for _, option := range callerOpts {
+		if err := option(&chained); err != nil {
+			t.Fatal(err)
+		}
+	}
+	chained.ReconnectedCB(nil)
+	if callerSaw != 1 {
+		t.Fatalf("caller's reconnect handler fired %d times, want 1", callerSaw)
 	}
 
 	opts.DisconnectedErrCB(nil, nil)
@@ -177,8 +194,9 @@ func TestConnectionHandlersLogStatusWithoutURL(t *testing.T) {
 	}
 	opts.DisconnectedErrCB(nil, errors.New("read tcp: connection reset by peer"))
 	opts.ReconnectedCB(nil)
+	opts.AsyncErrorCB(nil, nil, errors.New("nats: error"))
 	out := buf.String()
-	for _, want := range []string{"level=WARN", "status=disconnected", "connection reset by peer", "level=INFO", "status=reconnected"} {
+	for _, want := range []string{"level=WARN", "status=disconnected", "connection reset by peer", "level=INFO", "status=reconnected", "status=async_error"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("log %q lacks %q", out, want)
 		}
@@ -190,9 +208,7 @@ func TestConnectionHandlersLogStatusWithoutURL(t *testing.T) {
 
 func TestOpenLogsBrokerReconnect(t *testing.T) {
 	var buf syncBuffer
-	previous := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
-	t.Cleanup(func() { slog.SetDefault(previous) })
+	logger := slog.New(slog.NewTextHandler(&buf, nil))
 
 	s, opts := testServer(t)
 	cfg := testConfig(s.ClientURL())
@@ -202,6 +218,11 @@ func TestOpenLogsBrokerReconnect(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(b.Close)
+	// Connection logging is opt-in: quiet (discard) until SetLogger.
+	if buf.String() != "" {
+		t.Fatalf("broker logged before SetLogger: %q", buf.String())
+	}
+	b.SetLogger(logger)
 	s.Shutdown()
 	s.WaitForShutdown()
 	restarted := startServer(t, opts)
