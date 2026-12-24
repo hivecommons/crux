@@ -184,10 +184,23 @@ func renderRepeatFailureBashEnv(agentName, backend, route, recordPath, chain str
 	// Two more darwin facts (crux#302's macOS leg): bash 3.2 lets the last
 	// status of an EXIT trap replace the shell's exit status, so the trap
 	// saves `$?` before the subshell and ends in `exit $r`, which keeps the
-	// command's status on every bash; and where there is no /proc, the
-	// `-ef` identity check against /dev/fd/9 cannot be trusted (macOS stats
-	// the fdesc node), so the write falls back to "a regular file that is not
-	// a symlink", the guard that remains without /proc.
+	// command's status on every path where bash hands the trap a true
+	// status; and where there is no /proc, the `-ef` identity check against
+	// /dev/fd/9 cannot be trusted (macOS stats the fdesc node), so the write
+	// falls back to "a regular file that is not a symlink", the guard that
+	// remains without /proc.
+	//
+	// One darwin fact the route cannot work around, only document: when a
+	// command dies of a word-expansion error (set -u on an unbound
+	// variable), bash 3.2 drops the command's status before the EXIT trap
+	// runs — the trap sees the last completed command's status instead, and
+	// whatever it does replaces the shell's exit status (an ERR trap does
+	// not fire on that path either, so there is nothing earlier to catch
+	// it). bash 4.0 hands the trap the true status. On macOS, whose
+	// /bin/bash is frozen at 3.2.57, such a command is therefore recorded
+	// with the stale status and exits with it; the test suite encodes this
+	// as the one documented C-AC14 divergence (see
+	// bashLosesExpansionErrorStatus in the tests).
 	body := strings.Join([]string{
 		`r=$?`,
 		`(`,
