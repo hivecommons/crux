@@ -166,6 +166,12 @@ func (p *GitHubProxy) proxyHTTPHostFor(client net.Conn, upstream net.Conn, host,
 					blockReason = reason
 					blockCode = DenyReasonWriteSurfaceEnforced
 					writeSurfaceKind = kind
+				} else if restListsOpenIssues(req.Method, repoScopePath(req), req.URL.RawQuery) {
+					if reason, refused := p.issueListingRefusal(agentName); refused {
+						blocked = true
+						blockReason = reason
+						blockCode = DenyReasonIssueListing
+					}
 				}
 			}
 		}
@@ -226,6 +232,12 @@ func (p *GitHubProxy) proxyHTTPHostFor(client net.Conn, upstream net.Conn, host,
 					blockReason = reason
 					blockCode = DenyReasonWriteSurfaceEnforced
 					writeSurfaceKind = WriteSurfaceKindGraphQL
+				} else if graphQLListsIssues(body) {
+					if reason, refused := p.issueListingRefusal(agentName); refused {
+						blocked = true
+						blockReason = reason
+						blockCode = DenyReasonIssueListing
+					}
 				}
 			}
 			allowed, isMutation := GraphQLAllowedCaps(autonomyGraphQLMode(agentName, body, mode), caps, body)
