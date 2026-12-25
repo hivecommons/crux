@@ -84,7 +84,7 @@ func TestPaneShowsAgentWorking_OMPMidTurn(t *testing.T) {
 		t.Helper()
 		b, err := os.ReadFile(filepath.Join(paneFixturesDir, name+".pane.txt"))
 		if err != nil {
-			t.Skipf("shared pane fixture %s unavailable: %v", name, err)
+			t.Fatalf("reading pane fixture %s: %v", name, err)
 		}
 		return string(b)
 	}

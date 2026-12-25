@@ -32,9 +32,6 @@ TestManagerCrashOnLibghostty github.com/hivecommons/crux/agent # needs a crux-tm
 TestManagerCrashRowDriver github.com/hivecommons/crux/agent # helper child process for the Manager crash row test; runs only when spawned by TestManagerCrashOnLibghostty
 TestManagerOnLibghostty github.com/hivecommons/crux/agent # needs a crux-tmux built with -tags libghostty on PATH; the libghostty CI job provides one and runs it
 TestOpenShellIntegration github.com/hivecommons/crux/sandbox # live-gateway test: needs OPENSHELL_GATEWAY_URL, deliberately unset in CI
-TestPaneClassifiers_AgreeWithSharedGoldenFixtures github.com/hivecommons/crux/agent # shared pane fixtures (bin/testdata/pane-fixtures) are hive-tree files, absent from a standalone crux checkout (#232 class)
-TestPaneShowsAgentWorking_OMPMidTurn github.com/hivecommons/crux/agent # shared pane fixture (bin/testdata/pane-fixtures) is a hive-tree path, absent from a standalone crux checkout (#232 class)
-TestPaneTail_MatchesSharedGoldenFixtures github.com/hivecommons/crux/agent # shared pane fixtures (bin/testdata/pane-fixtures) are hive-tree files, absent from a standalone crux checkout (#232 class)
 TestPodmanRunIntegration github.com/hivecommons/crux/sandbox # -short by design: needs a configured rootless podman host; run unshortened with -run Integration locally
 TestRelayDockerfileInstallsEveryRelay github.com/hivecommons/crux/kubejob # src/Dockerfile.relays is a hive-tree file, not part of the published crux module (#232 class)
 TestRepeatFailureBashEnv_Overhead github.com/hivecommons/crux/agent # benchmark-style C-AC15 check, skips under -short; no unshortened lane exists yet (#233)
