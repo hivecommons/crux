@@ -45,6 +45,8 @@ in a row have the same attributes.
 | `crux.proxy.inference.duration` | Histogram | `status_class`, `outcome` |
 | `crux.proxy.inference.retries` | Counter | `route`, `status` |
 | `crux.proxy.inference.timeouts` | Counter | `route`, `kind` |
+| `crux.inference.gateway.errors` | Counter | `gateway`, `error_class` |
+| `crux.inference.gateway.failing` | Gauge | `gateway` |
 | `crux.proxy.tunnel.requests` | Counter | `kind`, `outcome`, `error_class` |
 | `crux.proxy.tunnel.duration` | Histogram | `kind`, `outcome`, `error_class` |
 | `crux.proxy.blocked.requests` | Counter | `reason` |
@@ -148,6 +150,14 @@ Attribute domains:
   triggering the retry (429 or a retriable 5xx). Timeout `kind` is `connect`,
   `response_header`, or `idle`. Retry and timeout settings are opt-in, so
   absence of those events does not rule out an upstream problem.
+- Gateway `gateway` is the configured backend name, or `unknown`; `error_class`
+  is `dns`, `connect`, `5xx`, `auth` (401 or 403), `budget` (any 429,
+  including an ordinary throttle) or `other` (every other failure; a spend
+  refusal sent as a 400 lands here). `errors` counts a forwarded inference
+  call that ends in a transport error or a non-2xx response, after any
+  retries. `failing` is 1 after such a fault and 0 after the next 2xx from
+  that gateway. It changes only when a call reaches the gateway, so a gateway
+  with no traffic keeps its last value and a missing point is not recovery.
 - Proxy egress `kind` is `connect` (one leg per explicit HTTP CONNECT
   connection: tunnel, intercepted relay or refusal), `transparent` (one leg
   per iptables-redirected TLS connection), `mitm` (one leg per request
@@ -224,6 +234,7 @@ ratios, not SLOs or alert thresholds.
 | Lane broker failures | `crux.lanes.operations` with `outcome` in `unavailable`, `timeout` or `error` / all lane operations; group by `lane.operation` and `lane.id`. `empty` is an idle claim, not a failure; review `invalid`, `forbidden`, `conflict`, `cursor`, `stale` and `capacity` separately as caller-side refusals. A burst of `unavailable` across every operation means the NATS connection is down: look for the broker's disconnect log line. | [Is the server up?](agent-not-working.md#1-is-the-server-up) |
 | Lane backlog | `crux.lanes.pending` by `lane.id`: leases held but not acknowledged, summed over the lane's delivery groups. A value that stays pinned while claims return `capacity` means every group is at its `max_pending` ceiling: work is arriving faster than consumers ack. A value that stays nonzero while claims return `empty` means leases are held but idle (consumers stalled mid-lease). A lane whose point disappears is unreadable, not empty — check the broker's disconnect log line. | [Is the server up?](agent-not-working.md#1-is-the-server-up) |
 | Inference failures | `crux.proxy.inference.requests` with `status_class=5xx` / all inference requests; inspect `outcome` and 4xx separately. | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
+| Inference gateway faults | `crux.inference.gateway.failing` at 1 names a gateway whose last recorded result was a fault; `crux.inference.gateway.errors` increments by `gateway` and `error_class` show what kind and how often. For `dns` or `connect` check the configured endpoint and network path, for `budget` the rate or spend limit, and for `5xx` the provider. `auth` covers both 401 and 403: a 401 is a rejected gateway key (log line `inference backend auth failure` fires on 401 only), while a 403 is either the gateway's own entitlement or policy refusal or a proxy in front of the gateway — WAF, ELB, ingress — refusing the call (a non-JSON 403 body, log line `inference request refused in front of the gateway`); check the key for a 401, and the model's entitlement or the fronting proxy's access policy for a 403. `other` includes spend refusals that arrive as a 400 (`inference backend refused on a spending limit`; the same refusal on a 429 is counted under `budget`). | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
 | Proxy egress failures | `crux.proxy.tunnel.requests` with `outcome` in `upstream_dial_failed`/`tls_handshake_failed`/`upstream_error` / all tunnel requests; group by `kind` and `error_class`. `blocked` and `refused` are policy decisions: read their rate via `crux.proxy.blocked.requests` by `reason` instead. | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
 
 For slow serve, kick, callback, substrate, lane, checkout or inference operations, inspect the matching
