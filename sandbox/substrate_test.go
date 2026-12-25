@@ -58,6 +58,10 @@ type fakeSubstrate struct {
 	// getErrOnce fails only the first GetActor call, standing in for the
 	// NotFound a deleted retained actor returns.
 	getErrOnce error
+	// resumeErrFor fails ResumeActor only for the named actor, standing in
+	// for a retained snapshot that cannot be resumed while cold boots still
+	// work.
+	resumeErrFor map[string]error
 	// onRun and onPull run inside Run and Pull, for checks mid-kick.
 	onRun, onPull func()
 }
@@ -135,8 +139,13 @@ func (f *fakeSubstrate) GetActor(ctx context.Context, ref *substrateapi.ObjectRe
 	}, nil
 }
 
-func (f *fakeSubstrate) ResumeActor(ctx context.Context, _ *substrateapi.ObjectRef) error {
+func (f *fakeSubstrate) ResumeActor(ctx context.Context, ref *substrateapi.ObjectRef) error {
 	f.note("ResumeActor", ctx)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err, ok := f.resumeErrFor[ref.GetName()]; ok {
+		return err
+	}
 	return f.resumeErr
 }
 
@@ -624,6 +633,96 @@ func TestSubstrateFailedResumeKeepsSuspendedActor(t *testing.T) {
 	history, _ := substrateStates(t, l.kicks, "deps-sandbox")
 	if final := history[len(history)-1]; final.Resumed || !final.Suspended || !final.Done || final.State != SubstrateStateSuspended {
 		t.Errorf("failed-resume final = %+v, want the actor still suspended and done, not resumed", final)
+	}
+}
+
+// A retained snapshot that can never be resumed (lost or corrupt in the
+// snapshot store while the Control API still reports the actor SUSPENDED)
+// must not fail every later kick of the agent: after
+// substrateMaxResumeFailures consecutive failed attempts the next kick
+// cold-boots and succeeds, and the superseded-snapshot GC reclaims the old
+// actor and its template once the new one suspends. The new suspend's record
+// replaces the old one, so the failure count starts at zero again.
+func TestSubstrateColdBootsAfterRepeatedFailedResumes(t *testing.T) {
+	fake := &fakeSubstrate{runResp: substratebridge.RunResponse{ExitCode: 0}}
+	retained := SubstrateActorInfo{Name: "hive-kick-deps-1700000000", Atespace: "hive", Image: substrateTestImage}
+	fake.resumeErrFor = map[string]error{retained.Name: errors.New("snapshot unreadable")}
+	l := newTestSubstrate(fake)
+	l.Options.SnapshotOnIdle = true
+	l.kicks.swapSuspended("deps-sandbox", retained)
+	for i := 0; i < substrateMaxResumeFailures; i++ {
+		fake.states = []substrateapi.ActorState{substrateapi.ActorState_ACTOR_STATE_SUSPENDED}
+		if _, err := l.Run(context.Background(), substrateTestSpec()); err == nil || !strings.Contains(err.Error(), "resuming actor") {
+			t.Fatalf("Run %d: err = %v, want a resume failure", i+1, err)
+		}
+	}
+	if fake.saw("DeleteActor") || fake.saw("CreateActor") || fake.saw("CreateActorTemplate") {
+		t.Errorf("the retained actor must survive the failed attempts: %v", fake.calls)
+	}
+	if info, _ := l.kicks.suspendedFor("deps-sandbox"); info.resumeFailures != substrateMaxResumeFailures {
+		t.Errorf("resume failures = %d, want %d counted on the record", info.resumeFailures, substrateMaxResumeFailures)
+	}
+
+	// The next kick gives up on the snapshot and cold-boots.
+	l.now = func() time.Time { return time.Unix(1_700_003_600, 0) }
+	if _, err := l.Run(context.Background(), substrateTestSpec()); err != nil {
+		t.Fatalf("cold-boot Run: %v", err)
+	}
+	if !fake.saw("CreateActorTemplate") || !fake.saw("CreateActor") {
+		t.Errorf("a snapshot past the failure bound must cold-boot: %v", fake.calls)
+	}
+	if len(fake.deleted) != 1 || fake.deleted[0] != retained.Name {
+		t.Errorf("deleted = %v, want the unusable retained actor %s", fake.deleted, retained.Name)
+	}
+	if len(fake.deletedTemplates) != 1 || fake.deletedTemplates[0] != retained.Name {
+		t.Errorf("deleted templates = %v, want the retained actor's", fake.deletedTemplates)
+	}
+	info, ok := l.kicks.suspendedFor("deps-sandbox")
+	if !ok || info.Name == retained.Name || info.resumeFailures != 0 {
+		t.Errorf("retained record = %+v %v, want the new actor with a zero failure count", info, ok)
+	}
+}
+
+// Turning snapshot_on_idle off must stop the resumes, not just the suspends:
+// the kick cold-boots, and the retained actor and its template are reclaimed
+// instead of being resumed (or failing on a snapshot that cannot be resumed).
+func TestSubstrateSnapshotOnIdleOffReclaimsRetainedActor(t *testing.T) {
+	fake := &fakeSubstrate{runResp: substratebridge.RunResponse{ExitCode: 0}}
+	retained := SubstrateActorInfo{Name: "hive-kick-deps-1700000000", Atespace: "hive", Image: substrateTestImage}
+	fake.resumeErrFor = map[string]error{retained.Name: errors.New("snapshot unreadable")}
+	l := newTestSubstrate(fake)
+	l.kicks.swapSuspended("deps-sandbox", retained)
+	// A later clock, so the cold boot's actor does not reuse the retained
+	// actor's name.
+	l.now = func() time.Time { return time.Unix(1_700_003_600, 0) }
+	if _, err := l.Run(context.Background(), substrateTestSpec()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if !fake.saw("CreateActorTemplate") || !fake.saw("CreateActor") {
+		t.Errorf("a kick with snapshot_on_idle off must cold-boot: %v", fake.calls)
+	}
+	// The resume check never asked about the retained actor: the first
+	// GetActor is the cold boot's own running wait, after the creates.
+	firstGet, firstCreate := -1, -1
+	for i, c := range fake.calls {
+		if c == "GetActor" && firstGet < 0 {
+			firstGet = i
+		}
+		if c == "CreateActorTemplate" && firstCreate < 0 {
+			firstCreate = i
+		}
+	}
+	if firstCreate < 0 || firstGet < firstCreate {
+		t.Errorf("calls = %v: the retained actor must not be looked up for a resume", fake.calls)
+	}
+	if len(fake.deleted) != 2 || fake.deleted[0] != retained.Name {
+		t.Errorf("deleted = %v, want the retained actor %s reclaimed and the new one deleted", fake.deleted, retained.Name)
+	}
+	if len(fake.deletedTemplates) != 2 || fake.deletedTemplates[0] != retained.Name {
+		t.Errorf("deleted templates = %v, want the retained actor's and the new one's", fake.deletedTemplates)
+	}
+	if _, ok := l.kicks.suspendedFor("deps-sandbox"); ok {
+		t.Error("the retained record must be dropped once the actor is reclaimed")
 	}
 }
 

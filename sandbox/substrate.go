@@ -23,7 +23,9 @@ import (
 // atenet-router CONNECT tunnel, and deletes — or, with snapshot_on_idle,
 // suspends — the actor afterwards. With snapshot_on_idle the agent's next
 // kick resumes that suspended actor instead of cold-booting a new one (same
-// atespace and image). Substrate owns the gVisor/microVM sandbox,
+// atespace and image); a snapshot that repeatedly fails to resume, or
+// turning the option off, falls back to a cold boot and reclaims the
+// retained actor. Substrate owns the gVisor/microVM sandbox,
 // the snapshot store and the egress gateway; hive's part is the spec, the
 // policy and the same cleanup and timeout semantics the Job launcher has.
 //
@@ -84,6 +86,14 @@ const (
 	substrateContainer    = "agent"
 	substrateVolume       = "workspace"
 	substrateHTTPSPort    = 443
+	// substrateMaxResumeFailures bounds how many consecutive kicks may fail
+	// to resume a retained suspended actor before the launcher gives up on
+	// that snapshot and cold-boots: a snapshot that cannot be resumed at all
+	// (lost or corrupt in the snapshot store while the Control API still
+	// reports the actor SUSPENDED) must not fail every later kick of the
+	// agent. The failed attempts are kept — a drained worker pool is
+	// transient — only not retried forever.
+	substrateMaxResumeFailures = 3
 )
 
 // SubstrateOptions is the launcher's configuration; crux/agent builds it
@@ -313,21 +323,48 @@ func (l *SubstrateLauncher) Run(ctx context.Context, spec LaunchSpec) (Result, e
 	// (deleted by hand, another state, a rotated image) cold-boots below.
 	// The record survives a refused resume, so the superseded-snapshot GC in
 	// cleanupActor still reclaims the old actor once the next suspend
-	// replaces it.
+	// replaces it — but not forever: a snapshot whose resume failed
+	// substrateMaxResumeFailures kicks in a row is given up on and
+	// cold-booted, and the record then falls to that same GC once the new
+	// actor suspends. snapshot_on_idle turned off after the record was kept
+	// reclaims the retained actor here instead of resuming it, so disabling
+	// the option really does stop using the snapshot.
 	var (
 		uid     string
 		resumed bool
 		kick    *substrateKick
 	)
-	if s, ok := kicks.suspendedFor(spec.Name); ok && s.Atespace == ref.Atespace && s.Image == image {
+	if s, ok := kicks.suspendedFor(spec.Name); ok && s.Atespace == ref.Atespace {
 		prevRef := &substrateapi.ObjectRef{Atespace: s.Atespace, Name: s.Name}
-		actor, err := control.GetActor(ctx, prevRef)
 		switch {
-		case err != nil:
-			l.Options.logger().Warn("substrate: retained suspended actor unreachable; cold-booting",
-				"agent", spec.Name, "actor", s.Name, "error", err)
-		case actor.GetStatus().GetState() == substrateapi.ActorState_ACTOR_STATE_SUSPENDED:
-			name, ref, uid, resumed = s.Name, prevRef, actor.GetMetadata().GetUid(), true
+		case !l.Options.SnapshotOnIdle:
+			// No snapshot is wanted any more: reclaim the retained actor and
+			// its template instead of resuming it. A failed delete keeps the
+			// record so a later kick retries the reclaim.
+			if err := control.DeleteActor(live(), prevRef); err != nil {
+				l.Options.logger().Warn("substrate: reclaiming retained actor after snapshot_on_idle was turned off",
+					"agent", spec.Name, "actor", s.Name, "error", err)
+			} else {
+				// Its per-kick template went with it.
+				_ = control.DeleteActorTemplate(live(), prevRef)
+				kicks.forgetSuspended(spec.Name, s.Name)
+			}
+		case s.Image != image:
+			// Rotated image: the snapshot still runs the old one, so
+			// cold-boot below and let the superseded-snapshot GC in
+			// cleanupActor reclaim the old actor.
+		case s.resumeFailures >= substrateMaxResumeFailures:
+			l.Options.logger().Warn("substrate: retained actor failed to resume too many times; cold-booting",
+				"agent", spec.Name, "actor", s.Name, "failures", s.resumeFailures)
+		default:
+			actor, err := control.GetActor(ctx, prevRef)
+			switch {
+			case err != nil:
+				l.Options.logger().Warn("substrate: retained suspended actor unreachable; cold-booting",
+					"agent", spec.Name, "actor", s.Name, "error", err)
+			case actor.GetStatus().GetState() == substrateapi.ActorState_ACTOR_STATE_SUSPENDED:
+				name, ref, uid, resumed = s.Name, prevRef, actor.GetMetadata().GetUid(), true
+			}
 		}
 	}
 
@@ -376,7 +413,11 @@ func (l *SubstrateLauncher) Run(ctx context.Context, spec LaunchSpec) (Result, e
 			// caught by the record check above on the next kick and by the
 			// superseded-snapshot GC once one succeeds. Resumed is cleared so
 			// the terminal pane reports the actor as suspended, which is
-			// what it is.
+			// what it is. The failed attempt is counted on the record: past
+			// substrateMaxResumeFailures consecutive failures the resume
+			// check above stops selecting the actor and the kick cold-boots,
+			// so one unusable snapshot cannot fail every later kick.
+			kicks.noteResumeFailure(spec.Name)
 			kicks.update(kick, func(i *SubstrateActorInfo) {
 				i.State, i.Suspended, i.Resumed, i.Done = SubstrateStateSuspended, true, false, true
 			})

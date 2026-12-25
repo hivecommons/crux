@@ -48,6 +48,13 @@ type SubstrateActorInfo struct {
 	Image string
 	// Done is true once the launcher has finished with the actor.
 	Done bool
+	// resumeFailures counts the consecutive kicks that selected this
+	// retained actor but could not resume it; past
+	// substrateMaxResumeFailures the launcher gives up on the snapshot and
+	// cold-boots. It is carried only on the lastSuspended records, never on
+	// a kick the viewer sees, and a record replaced by a new suspend starts
+	// at zero again.
+	resumeFailures int
 }
 
 // Finished reports whether the kick will produce no more output.
@@ -140,6 +147,21 @@ func (s *SubstrateKicks) forgetSuspended(launchName, actorName string) {
 	defer s.mu.Unlock()
 	if info, ok := s.lastSuspended[launchName]; ok && info.Name == actorName {
 		delete(s.lastSuspended, launchName)
+	}
+}
+
+// noteResumeFailure records that one more kick selected launchName's
+// retained actor but could not resume it (the resume was refused, or a step
+// that precedes the actor leaving SUSPENDED failed). Past
+// substrateMaxResumeFailures such failures the launcher stops resuming the
+// actor and cold-boots; a record replaced by a new suspend starts at zero
+// again, so only consecutive failures on the same snapshot count.
+func (s *SubstrateKicks) noteResumeFailure(launchName string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if info, ok := s.lastSuspended[launchName]; ok {
+		info.resumeFailures++
+		s.lastSuspended[launchName] = info
 	}
 }
 
