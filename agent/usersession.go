@@ -38,8 +38,6 @@ const (
 	userSessionUploadNameMax = 150
 	// userSessionUploadTimeout bounds one upload write.
 	userSessionUploadTimeout = 5 * time.Minute
-	// userSessionMaxCaptureLines caps a scrollback read.
-	userSessionMaxCaptureLines = fullLogCaptureLines
 	// userSessionProbeFields is the field count of the probe format below.
 	userSessionProbeFields = 3
 	userSessionProbeFormat = "#{pane_dead} #{session_attached} #{session_activity}"
@@ -488,8 +486,9 @@ func (r *UserSessionRuntime) Capture(id string, lines int) (string, error) {
 	if err := checkUserSessionID(id); err != nil {
 		return "", err
 	}
-	if lines <= 0 || lines > userSessionMaxCaptureLines {
-		lines = userSessionMaxCaptureLines
+	// A scrollback read is capped at the retained history (fullLogCaptureDepth).
+	if maxLines := fullLogCaptureDepth(); lines <= 0 || lines > maxLines {
+		lines = maxLines
 	}
 	out, err := r.tmux(id, "", "capture-pane", "-t", UserSessionTmuxName(id), "-p", "-J",
 		"-S", "-"+strconv.Itoa(lines), "-E", "-")
