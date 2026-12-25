@@ -241,6 +241,37 @@ func TestSandboxReadScopeGraphQLRefusedForScopedKick(t *testing.T) {
 	}
 }
 
+func TestSandboxReadScopeCanonicalizesConnectHost(t *testing.T) {
+	h := newRelayHarness(t, func() (string, error) { return testReadToken, nil })
+	scopeUpstream(h)
+	user, release := enrollScopedKey(t, h.relay, "priv/a")
+	defer release()
+	for _, host := range []string{"API.GitHub.com", "api.github.com."} {
+		tc, _ := h.connect(t, user, host+":443")
+		req, _ := http.NewRequest("POST", "https://api.github.com/graphql", strings.NewReader(`{"query":"{ viewer { login } }"}`))
+		if err := req.Write(tc); err != nil {
+			t.Fatal(err)
+		}
+		resp, err := http.ReadResponse(bufio.NewReader(tc), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<10))
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden || !strings.Contains(string(body), "refuses GraphQL") {
+			t.Fatalf("%s: GraphQL = %d %q, want the scoped refusal", host, resp.StatusCode, body)
+		}
+		tc, _ = h.connect(t, user, host+":443")
+		if r := roundTrip(t, tc, "GET", "api.github.com", "/repos/priv/b/pulls/1", nil); r.StatusCode != http.StatusForbidden {
+			t.Fatalf("%s: out-of-scope read = %d, want 403", host, r.StatusCode)
+		}
+		tc, _ = h.connect(t, user, host+":443")
+		if r := roundTrip(t, tc, "GET", "api.github.com", "/repos/priv/a/pulls/1", nil); r.StatusCode != http.StatusOK {
+			t.Fatalf("%s: in-scope read = %d, want 200", host, r.StatusCode)
+		}
+	}
+}
+
 func TestSandboxReadUnscopedEnrollStaysUnrestricted(t *testing.T) {
 	h := newRelayHarness(t, func() (string, error) { return testReadToken, nil })
 	scopeUpstream(h)

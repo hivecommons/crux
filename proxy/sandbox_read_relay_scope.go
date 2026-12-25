@@ -240,13 +240,13 @@ func (r *SandboxReadRelay) lookupVisibility(ref sandboxReadRepoRef) (sandboxRead
 // ranks across every repository the shared read token can see, private
 // project repositories included, so search stays refused and the agent is
 // pointed at reads on a known repository.
-const sandboxReadSearchHint = "the sandbox read relay serves a scoped Job only requests that name one repository, so search and org listings are refused because they could return private repositories outside this Job's scope; use `gh issue list -R OWNER/REPO`, `gh api repos/OWNER/REPO/pulls` or `gh api repos/OWNER/REPO/...` on a known repository, or grep the checkout"
+const sandboxReadSearchHint = "the sandbox read relay serves a scoped Job only requests that name one repository, so search and org listings are refused because they could return private repositories outside this Job's scope; use `gh api repos/OWNER/REPO/issues`, `gh api repos/OWNER/REPO/pulls` or `gh api repos/OWNER/REPO/...` on a known repository, or grep the checkout"
 
 // sandboxReadGraphQLRefusal is the refusal text for GraphQL from a scoped Job
 // (#356, option A). A selection under an in-scope or public repository can
 // walk to any other repository the shared read token can see, and the relay
 // cannot prove a document does not, so scoped Jobs read GitHub over REST.
-const sandboxReadGraphQLRefusal = "the sandbox read relay refuses GraphQL for a scoped Job because a selection can reach private repositories outside this Job's scope; use REST reads such as `gh api repos/OWNER/REPO/pulls`, `gh issue list -R OWNER/REPO` or `gh api repos/OWNER/REPO/...` on a known repository"
+const sandboxReadGraphQLRefusal = "the sandbox read relay refuses GraphQL for a scoped Job because a selection can reach private repositories outside this Job's scope; use REST reads such as `gh api repos/OWNER/REPO/pulls`, `gh api repos/OWNER/REPO/issues` or `gh api repos/OWNER/REPO/...` on a known repository"
 
 // scopeDecision applies a scoped kick's repository scope to an allowed,
 // credentialed request. It returns a refusal reason, or retry=true when the
