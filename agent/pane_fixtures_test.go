@@ -8,18 +8,12 @@ import (
 	"testing"
 )
 
-// paneFixturesDir points at the SHARED golden fixtures also read by
-// bin/contributor-relay.test.js (kubestellar/hive#6427). Reading the same
-// files from both languages, instead of maintaining two independently
-// written fixture sets, is what stops the JS and Go pane-tail/classifier
-// implementations from silently drifting apart again the way paneTail (JS)
-// and paneTail (Go) already had: JS kept a blank-including tail alongside a
-// second `paneTailNonBlank` variant, while Go's paneTail always filtered
-// blanks — the direct root cause of kubestellar/hive#6413.
-//
-// The path is relative to this package directory (src/crux/agent), three
-// levels up to the repo root, then into bin/testdata/pane-fixtures.
-const paneFixturesDir = "../../../bin/testdata/pane-fixtures"
+// paneFixturesDir holds the golden pane captures, each a <name>.pane.txt,
+// <name>.tail.txt and <name>.json triple. The set started as the one Hive's
+// JS relay test reads; it lives here so the Go classifiers are checked
+// against it in this repository (#362). A missing fixture is a failure, not
+// a skip.
+const paneFixturesDir = "testdata/pane-fixtures"
 
 // paneFixtureSidecar mirrors the <name>.json sidecar written alongside each
 // <name>.pane.txt / <name>.tail.txt pair. Only the fields this test actually
@@ -47,8 +41,7 @@ func paneFixtureNames(t *testing.T) []string {
 	t.Helper()
 	entries, err := os.ReadDir(paneFixturesDir)
 	if err != nil {
-		t.Skipf("shared pane fixtures directory %s is absent or unreadable (%v); skipping cross-language fixture checks", paneFixturesDir, err)
-		return nil
+		t.Fatalf("reading pane fixtures directory %s: %v", paneFixturesDir, err)
 	}
 	var names []string
 	for _, e := range entries {
@@ -60,7 +53,7 @@ func paneFixtureNames(t *testing.T) []string {
 		}
 	}
 	if len(names) == 0 {
-		t.Skipf("no *.pane.txt fixtures found under %s; skipping cross-language fixture checks", paneFixturesDir)
+		t.Fatalf("no *.pane.txt fixtures found under %s", paneFixturesDir)
 	}
 	return names
 }
