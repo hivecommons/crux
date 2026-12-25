@@ -33,6 +33,11 @@ If the Release run failed part-way, the release may be incomplete (archives
 without an image, or the reverse). Re-run it with the `tag` input of
 `workflow_dispatch` once the cause is fixed instead of rolling back.
 
+Warning: only pre-release tags skip `:latest` (`.goreleaser.yaml`
+`docker_manifests`). Dispatching any final tag, including one older than the
+current good release, can push `:latest` to that version again. If you re-run
+a tag that should not be `:latest`, re-point the image afterwards as in step 2.
+
 ## 2. Stop new installs of the bad release
 
 Do these in order; each is independent and reversible.
@@ -92,8 +97,9 @@ PR as the fix.
 
 ## 5. Verify recovery
 
-- `docker run --rm ghcr.io/hivecommons/crux:latest --version` prints the
-  good version.
+- `docker run --rm --pull=always ghcr.io/hivecommons/crux:latest --version`
+  prints the good version (without `--pull=always`, a locally cached `:latest`
+  is reused).
 - `brew update && brew info hivecommons/hive/crux` shows the good version.
 - `go list -m -u github.com/hivecommons/crux@latest` does not return the
   retracted version (the proxy can take a few minutes).
