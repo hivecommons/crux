@@ -19,6 +19,11 @@ import (
 // reaches GitHub: mutations, subscriptions, several operations, batches,
 // compressed or oversized bodies, and documents it cannot tokenize. A query
 // operation cannot write, and GitHub executes it with the relay's read token.
+//
+// A scoped kick gets no GraphQL at all (#356, option A): a selection under an
+// in-scope or public repository can walk to any other repository the shared
+// read token sees, so scopeDecision refuses GraphQL for scoped Jobs, which
+// read GitHub over REST instead.
 const (
 	sandboxReadGraphQLPath     = "/graphql"
 	sandboxReadGraphQLMaxBytes = 64 << 10
