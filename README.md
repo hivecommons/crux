@@ -421,18 +421,16 @@ What works today: the `crux` CLI (`run`, `ps`, `logs`, `kick`, `stop`),
 `--server`, and the release train (archives, container image, cosign
 signatures).
 
+- The GitHub credential custody goal is met. Hive holds the long-lived
+  GitHub key, and Crux asks Hive for short-lived, scoped GitHub tokens.
+  Vendor logins are accepted as deliberately host-held. The
+  [credential custody ledger](docs/credential-custody.md) records why.
+
 What is not there yet:
 
 - Hive does not use the sidecar by default. In-process stays the default
   until the [graduation checklist](docs/sidecar-graduation.md) is met and
   the flip decision is taken.
-- Credential callbacks are partial. The goal is that Crux never holds a
-  long-lived GitHub key and asks Hive for short, scoped tokens instead.
-  The remaining paths are enumerated and tracked in #293, with the
-  per-path audit in [`docs/credential-custody.md`](docs/credential-custody.md);
-  the goal is met
-  when every path there is converted or explicitly accepted with a
-  recorded reason, and this bullet is then rewritten to say so.
 - The per-task sandbox is opt-in. Four runtimes ship, all opt-in: a
   rootless Podman container (the default), a Kubernetes Job, and the
   stronger OpenShell and Agent Substrate runtimes from
