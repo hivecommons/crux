@@ -2,7 +2,7 @@
 
 [Issue #203](https://github.com/hivecommons/crux/issues/203), the follow-up to the [session layer research](session-layer-research.md) for [#202](https://github.com/hivecommons/crux/issues/202), asks what `history-limit` agent tmux sessions should be created with. The research found tmux itself nearly free (0.08 MiB per session on a shared server, 3.9 MiB RSS per isolated server) and named the 50000-row default retention as the tuning target.
 
-**Outcome:** the default moves from 50000 to 20000 rows (`defaultTmuxHistoryLimit` in [`agent/manager.go`](../agent/manager.go)). `HIVE_TMUX_HISTORY_LIMIT` keeps overriding it in either direction, and raising it above the default now also deepens the full-log capture (`fullLogCaptureDepth` in [`agent/manager_tmux.go`](../agent/manager_tmux.go)), so `HIVE_TMUX_HISTORY_LIMIT=50000` restores the previous behaviour exactly.
+**Outcome:** the default moves from 50000 to 20000 rows (`defaultTmuxHistoryLimit` in [`agent/manager.go`](../agent/manager.go)). `HIVE_TMUX_HISTORY_LIMIT` keeps overriding it in either direction, and raising it above the default now also deepens the full-log capture (`fullLogCaptureDepth` in [`agent/manager_tmux_capture.go`](../agent/manager_tmux_capture.go)), so `HIVE_TMUX_HISTORY_LIMIT=50000` restores the previous behaviour exactly.
 
 ## What retention costs
 
