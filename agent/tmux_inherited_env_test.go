@@ -83,7 +83,7 @@ func TestApplySessionEnv_RemovesInheritedCredentialsFromPanes(t *testing.T) {
 	paneEnv := func(tag string) map[string]string {
 		t.Helper()
 		out := filepath.Join(dir, tag+".env")
-		if err := exec.Command("tmux", "-L", socket, "new-window", "-t", session, "sh -c 'env > "+out+"'").Run(); err != nil {
+		if err := exec.Command("tmux", "-L", socket, "new-window", "-t", session, "sh -c 'env > "+out+".tmp && mv "+out+".tmp "+out+"'").Run(); err != nil {
 			t.Fatalf("new-window: %v", err)
 		}
 		return testutil.EventuallyValue(t, paneEnvTimeout, func() (map[string]string, bool) {
@@ -239,7 +239,7 @@ func TestApplySessionEnv_InjectionRemovesInheritedGitHubTokensForPushAgents(t *t
 
 	m.applySessionEnv(agent)
 
-	if err := exec.Command("tmux", "-L", socket, "new-window", "-t", session, "sh -c 'env > "+out+"'").Run(); err != nil {
+	if err := exec.Command("tmux", "-L", socket, "new-window", "-t", session, "sh -c 'env > "+out+".tmp && mv "+out+".tmp "+out+"'").Run(); err != nil {
 		t.Fatalf("new-window: %v", err)
 	}
 	env := testutil.EventuallyValue(t, 5*time.Second, func() (map[string]string, bool) {
