@@ -282,8 +282,16 @@ func conformPipe(t *testing.T, b Backend) {
 	if err := s.Pipe("exit 0"); err != nil {
 		t.Fatal(err)
 	}
-	line("four")
-	eventually(t, "dead pipe noticed", func() bool { return !s.Piped() })
+	// tmux only learns that a pipe command has gone when a write to it
+	// fails, so output written before the command exits leaves the pipe
+	// open for as long as the pane stays quiet. Keep the pane talking.
+	eventually(t, "dead pipe noticed", func() bool {
+		if !s.Piped() {
+			return true
+		}
+		line("four")
+		return false
+	})
 	line("five")
 	eventually(t, "session alive", func() bool { c, _ := s.Capture(); return strings.Contains(c, "out:five") })
 }
