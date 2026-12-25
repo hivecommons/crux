@@ -29,7 +29,7 @@ its entry.
 Recorded back-port exceptions:
 
 - <!-- each entry: hivecommons/hive#<n> back-ports crux PR #<m> — why the exception is needed, recorded YYYY-MM-DD -->
-- hivecommons/hive#<pending> back-ports the sandbox read relay GraphQL fix for #356 (branch `sec/fix-graphql-envelope`) — v6's frozen `src/crux` copy carries the same bypass, where a scoped sandbox Job could read private repositories outside its scope through GraphQL, and v6 needs the fix before its release line moves to the external module; exception granted by the maintainer decision on #356 (option A), recorded 2026-12-25. The v6 back-port pull request names this entry and fills in its number.
+- hivecommons/hive#27013 back-ports the sandbox read relay GraphQL fix for #356 (branch `sec/fix-graphql-envelope`) — v6's frozen `src/crux` copy carries the same bypass, where a scoped sandbox Job could read private repositories outside its scope through GraphQL, and v6 needs the fix before its release line moves to the external module; exception granted by the maintainer decision on #356 (option A), recorded 2026-12-25.
 
 ## Making a change
 
