@@ -6,8 +6,8 @@ import (
 )
 
 // hivecommons/hive#26814: a Claude agent sat idle at its signed-in input
-// prompt while the login line its own CLI had printed during startup — while
-// redeeming the refresh grant — stayed inside the pane-tail window the login
+// prompt while the login line its own CLI had printed during startup, while
+// redeeming the refresh grant, stayed inside the pane-tail window the login
 // detector reads. Nothing an idle agent produces pushes the line out, so the
 // poller saw a login prompt on every tick, spent the whole token-restart
 // budget on an agent that had already healed, and latched
@@ -18,7 +18,7 @@ import (
 // either the rule or the strings it depends on regress.
 
 // The pane tail the #26814 give-up WARN carried (the report's own evidence):
-// the login line, then the input box the CLI drew once it was signed in —
+// the login line, then the input box the CLI drew once it was signed in:
 // suggestion placeholder, box border, permission-mode footer.
 var staleLoginFlashPane = []string{
 	"✻ Crunched for 2m 31s",
@@ -31,7 +31,7 @@ var staleLoginFlashPane = []string{
 
 // The pane of a CLI that is genuinely signed out: the login status is the
 // last content line, above the footer chrome Claude Code draws at all times
-// (the relay pins the same shape — bin/contributor-relay.test.js, "the claude
+// (the relay pins the same shape: bin/contributor-relay.test.js, "the claude
 // login and trust gates still win over the persistent chrome"). No input-box
 // suggestion: a signed-out session has nothing to suggest.
 var signedOutPane = []string{
@@ -42,7 +42,7 @@ var signedOutPane = []string{
 func TestStaleLoginFlashUnderTheReadyPromptIsNotALoginPrompt(t *testing.T) {
 	if paneShowsLoginPrompt(staleLoginFlashPane) {
 		t.Fatal("a login line the CLI painted its signed-in input box under " +
-			"is startup flash, not a login prompt — this is what restart-looped " +
+			"is startup flash, not a login prompt; this is what restart-looped " +
 			"a healed idle agent to the cap and filed a false " +
 			"agent_login_restart_gave_up (#26814)")
 	}
@@ -75,7 +75,7 @@ func TestTokenRestartLeavesAHealedIdleAgentAlone(t *testing.T) {
 		t.Fatalf("fired %d token restarts on an agent at its ready prompt; want 0 (#26814)", fires)
 	}
 	if a.tokenRestartGaveUp {
-		t.Fatal("latched tokenRestartGaveUp on an agent at its ready prompt — " +
+		t.Fatal("latched tokenRestartGaveUp on an agent at its ready prompt: " +
 			"the false agent_login_restart_gave_up selfreport of #26814")
 	}
 }

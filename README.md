@@ -372,6 +372,7 @@ decision and its reasoning are recorded in
 | `crux claude-turn` | Internal. One headless Claude Code turn for an agent with `headless_turns`; do not run it by hand. |
 | `crux cline-turn` | Internal. One bounded Cline CLI turn run by the runtime for `backend: cline`; do not run it by hand. |
 | `crux job-bridge` | Internal. A Kubernetes Job's container command; Hive runs it, not you. |
+| `crux substrate-bridge` | Internal. An Agent Substrate actor's entrypoint, serving the bridge Hive drives kicks through; Substrate runs it, not you. |
 | `crux --version` | Print the version. |
 
 Each of `runs`, `gate`, `cmdlog`, `signal` and `step` prints its own flags

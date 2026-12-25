@@ -681,7 +681,7 @@ func paneShowsLoginPrompt(lines []string) bool {
 //
 //	❯ Try "fix typecheck errors"
 //
-// (the first-run default is the same `Try "…"` shape — see the relay's ready
+// (the first-run default is the same `Try "…"` shape; see the relay's ready
 // chrome in bin/lib/pane-classifier.js). A login screen never renders it: the
 // signed-out pane carries only the login status above the persistent footer
 // chrome, and the login MENU's cursor is `❯ 1. …`, an option row, never a
@@ -733,13 +733,13 @@ func loginPromptLine(lines []string) (string, bool) {
 	// burned the whole restart budget on a healed agent and reported
 	// "still at a login prompt" with a pane tail whose bottom was the ready
 	// input box. The suggestion line below the hit is the CLI's own evidence
-	// it got past login — the same ordering this loop already relies on when
+	// it got past login, the same ordering this loop already relies on when
 	// it reads the pane top-to-bottom as a timeline.
 	//
 	// A line carrying an API error stays live regardless of what is below it:
 	// Claude Code prefixes EVERY API error with its login hint
 	// (login_model_403_test.go), so "Please run /login · API Error: 401" above
-	// a still-rendered input box is a request that just failed, not flash —
+	// a still-rendered input box is a request that just failed, not flash:
 	// the restart is the fix for exactly that shape (an access token that
 	// aged out under a long-lived session).
 	suggestion := lastInputSuggestionLine(lines)
