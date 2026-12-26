@@ -38,29 +38,31 @@ func sandboxReadIsGraphQL(host string, req *http.Request) bool {
 }
 
 // sandboxReadGraphQLBody reads and checks the request body, restoring it for
-// forwarding. A non-nil error is the refusal reason.
-func sandboxReadGraphQLBody(req *http.Request) error {
+// forwarding, and returns the validated bytes so later gates (the
+// issue-listing refusal, #384) can judge the same document GitHub will run.
+// A non-nil error is the refusal reason.
+func sandboxReadGraphQLBody(req *http.Request) ([]byte, error) {
 	if req.URL.RawQuery != "" || req.URL.ForceQuery {
 		// Only the body is checked, so nothing else may carry parameters.
-		return errors.New("GraphQL requests with a URL query string are not forwarded by the sandbox read relay")
+		return nil, errors.New("GraphQL requests with a URL query string are not forwarded by the sandbox read relay")
 	}
 	if req.Header.Get("Content-Encoding") != "" {
-		return errors.New("compressed GraphQL bodies are not forwarded by the sandbox read relay")
+		return nil, errors.New("compressed GraphQL bodies are not forwarded by the sandbox read relay")
 	}
 	body, err := io.ReadAll(io.LimitReader(req.Body, sandboxReadGraphQLMaxBytes+1))
 	if err != nil {
-		return fmt.Errorf("reading the GraphQL body: %w", err)
+		return nil, fmt.Errorf("reading the GraphQL body: %w", err)
 	}
 	if len(body) > sandboxReadGraphQLMaxBytes {
-		return fmt.Errorf("GraphQL bodies over %d bytes are refused by the sandbox read relay", sandboxReadGraphQLMaxBytes)
+		return nil, fmt.Errorf("GraphQL bodies over %d bytes are refused by the sandbox read relay", sandboxReadGraphQLMaxBytes)
 	}
 	if err := sandboxReadGraphQLReadOnly(body); err != nil {
-		return err
+		return nil, err
 	}
 	req.Body = io.NopCloser(bytes.NewReader(body))
 	req.ContentLength = int64(len(body))
 	req.TransferEncoding = nil
-	return nil
+	return body, nil
 }
 
 // graphQLEnvelopeUnambiguous reports whether body is one JSON object with only

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -154,5 +155,85 @@ func TestProxyHTTP_IssueReadsStillRelayed(t *testing.T) {
 				t.Errorf("status = %d, want 200", resp.StatusCode)
 			}
 		})
+	}
+}
+
+// The sandbox read relay applies the same gate (#384): a Job on a listed lane
+// is refused the issue listing on the relay path — REST and GraphQL, whichever
+// client sent it — while one issue by number, a closed listing and an unlisted
+// lane's listing still pass. The refusal lands before the cache lookup, so a
+// listing another lane cached is not served either.
+func TestSandboxReadRelayIssueListingRefused(t *testing.T) {
+	h := newRelayHarness(t, func() (string, error) { return testReadToken, nil })
+	h.relay.p.SetIssueListingBlockedFunc(enforceOnly("guide"))
+	user, release := enrollKey(t, h.relay, "guide")
+	defer release()
+
+	// get performs one request on a fresh tunnel (a refusal closes it) and
+	// returns the status plus body.
+	get := func(userinfo, method, path, body string) (int, string) {
+		t.Helper()
+		tc, status := h.connect(t, userinfo, "api.github.com:443")
+		if status != 200 {
+			t.Fatalf("CONNECT status = %d", status)
+		}
+		var rdr io.Reader
+		if body != "" {
+			rdr = strings.NewReader(body)
+		}
+		req, err := http.NewRequest(method, "https://api.github.com"+path, rdr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := req.Write(tc); err != nil {
+			t.Fatal(err)
+		}
+		resp, err := http.ReadResponse(bufio.NewReader(tc), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		return resp.StatusCode, string(raw)
+	}
+
+	gql := `{"query":"{repository(owner:\"org\",name:\"repo\"){issues(first:9){nodes{number}}}}"}`
+	for name, request := range map[string][3]string{
+		"rest collection": {"GET", "/repos/org/repo/issues", ""},
+		"escaped path":    {"GET", "/repos/org/repo/iss%75es", ""},
+		"graphql listing": {"POST", "/graphql", gql},
+	} {
+		t.Run(name, func(t *testing.T) {
+			before := len(h.seen())
+			code, body := get(user, request[0], request[1], request[2])
+			if code != http.StatusForbidden {
+				t.Fatalf("status = %d, want 403", code)
+			}
+			if !strings.Contains(body, "read_surface.block_issue_listing") {
+				t.Fatalf("refusal must name the setting, got %q", body)
+			}
+			if len(h.seen()) != before {
+				t.Fatal("a refused listing reached GitHub")
+			}
+		})
+	}
+
+	for name, request := range map[string][2]string{
+		"one issue by number": {"GET", "/repos/org/repo/issues/7"},
+		"closed listing":      {"GET", "/repos/org/repo/issues?state=closed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			code, _ := get(user, request[0], request[1], "")
+			if code != http.StatusOK {
+				t.Fatalf("status = %d, want 200", code)
+			}
+		})
+	}
+
+	// A lane that is not listed still gets the collection.
+	other, otherRelease := enrollKey(t, h.relay, "scanner")
+	defer otherRelease()
+	if code, _ := get(other, "GET", "/repos/org/repo/issues", ""); code != http.StatusOK {
+		t.Fatalf("unlisted lane status = %d, want 200", code)
 	}
 }

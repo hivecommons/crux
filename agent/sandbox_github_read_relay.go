@@ -68,7 +68,7 @@ Replace OWNER, REPO, NUMBER and the commit IDs with the assigned task's values:
   curl -fsS --proxy-cacert "$SSL_CERT_FILE" 'https://api.github.com/repos/OWNER/REPO/pulls/NUMBER/reviews?per_page=100'
   curl -fsS --proxy-cacert "$SSL_CERT_FILE" -H 'Accept: application/vnd.github.diff' 'https://api.github.com/repos/OWNER/REPO/compare/PREVIOUS...HEAD'
 
-The relay refuses GraphQL for this Job, so gh commands that use it, such as gh pr view, gh pr list and gh issue list, fail. Use gh api REST GETs instead (for example gh api repos/OWNER/REPO/pulls/NUMBER, gh api repos/OWNER/REPO/pulls or gh api repos/OWNER/REPO/issues). Use pulls/NUMBER/comments for inline review comments, issues/NUMBER/comments for PR conversation comments, and contents/PATH?ref=HEAD for source at a specific commit. Follow GitHub's Link header for further pages. Use local git for commits and files already in the checkout. Use the task's Hive relay for any authorized write.
+The relay refuses GraphQL for this Job, so gh commands that use it, such as gh pr view, gh pr list and gh issue list, fail. Use gh api REST GETs instead (for example gh api repos/OWNER/REPO/pulls/NUMBER, gh api repos/OWNER/REPO/pulls or gh api repos/OWNER/REPO/issues/NUMBER; a lane whose issue listing is refused may still read one issue by number, closed listings and term searches). Use pulls/NUMBER/comments for inline review comments, issues/NUMBER/comments for PR conversation comments, and contents/PATH?ref=HEAD for source at a specific commit. Follow GitHub's Link header for further pages. Use local git for commits and files already in the checkout. Use the task's Hive relay for any authorized write.
 ---
 `
 

@@ -487,12 +487,15 @@ func (r *SandboxReadRelay) intercept(conn net.Conn, host string, kick *sandboxRe
 			return
 		}
 		d := SandboxReadPolicy(host, req.Method, req.URL.Path, req.URL.RawQuery)
+		var graphQLBody []byte
 		if sandboxReadIsGraphQL(host, req) {
 			// The method policy refuses every API POST; the one it admits is a
 			// GraphQL document proven to be a single read-only query.
-			if gerr := sandboxReadGraphQLBody(req); gerr != nil {
+			body, gerr := sandboxReadGraphQLBody(req)
+			if gerr != nil {
 				d = SandboxReadDecision{Reason: gerr.Error()}
 			} else {
+				graphQLBody = body
 				d = SandboxReadDecision{Allowed: true, Inject: true}
 			}
 		}
@@ -506,6 +509,16 @@ func (r *SandboxReadRelay) intercept(conn net.Conn, host string, kick *sandboxRe
 			// SandboxReadPolicy matches path suffixes; a dot segment would let
 			// the upstream resolve a path the policy never classified (#19223).
 			d = SandboxReadDecision{Reason: "the request path contains a dot segment"}
+		}
+		if d.Allowed && host == sandboxReadAPIHost {
+			// read_surface.block_issue_listing (#384): the mitm path gates the
+			// loopback proxy, but a Job's reads arrive here, so a lane listed
+			// under the setting is refused on this path too, whichever client
+			// sent the listing — and before the cache, so a listing another
+			// lane cached is not served either.
+			if reason, refused := r.sandboxReadIssueListingRefusal(kick, req, graphQLBody); refused {
+				d = SandboxReadDecision{Reason: reason}
+			}
 		}
 		if !d.Allowed {
 			r.p.logger.Info("sandbox read relay: request refused", "agent", agentName, "host", host, "method", req.Method)
@@ -620,6 +633,26 @@ func (r *SandboxReadRelay) intercept(conn net.Conn, host string, kick *sandboxRe
 			return
 		}
 	}
+}
+
+// sandboxReadIssueListingRefusal applies read_surface.block_issue_listing
+// (#384) to a request the read policy already allowed. The mitm path gates the
+// loopback proxy the hive's own agents use; a Job's reads arrive here instead,
+// so without this check a lane listed under the setting could still enumerate
+// issues through the relay. graphQLBody is the validated GraphQL document of
+// the request, or nil when the request is not GraphQL: a scoped kick gets no
+// GraphQL at all (scopeDecision refuses it), so its document is not judged
+// here. The caller refuses before the cache lookup, so a listing another lane
+// cached is not served to a listed one.
+func (r *SandboxReadRelay) sandboxReadIssueListingRefusal(kick *sandboxReadKick, req *http.Request, graphQLBody []byte) (string, bool) {
+	listing := restListsOpenIssues(req.Method, CanonicalGatePath(req.URL.EscapedPath()), req.URL.RawQuery)
+	if !listing && graphQLBody != nil && !kick.scoped {
+		listing = graphQLListsIssues(graphQLBody)
+	}
+	if !listing {
+		return "", false
+	}
+	return r.p.issueListingRefusal(kick.agent)
 }
 
 // sandboxReadRequestTargetsHost reports whether the Host header and any
