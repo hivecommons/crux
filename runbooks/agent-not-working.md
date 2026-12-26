@@ -104,9 +104,14 @@ This applies where the host runs crux's proxy (`proxy` package); its log lines
 are in that process's log. A refusal is usually policy working as configured,
 so restarting the agent does not clear it.
 
-The proxy's 403 names its reason in the `X-Hive-Proxy-Reason` header and as a
-trailing `reason=<code>` in the body, so check `crux logs NAME` for what the
-agent received. The `proxy request blocked` log line carries the agent, method
+Every refusal carries its reason code in the `X-Hive-Proxy-Reason` header, so
+check `crux logs NAME` for what the agent received. Most refusals are 403s
+whose one-line body ends in a trailing `reason=<code>`. Two are not:
+`repo_auto_merge_disabled` answers with a JSON body whose `reason` field holds
+the refusal text, not the code, and `review_thread_retry` is a retryable 503
+with `Retry-After` — the gate's own GitHub lookup failed, so nothing was
+decided about the write. Read the header for the code in both cases. The
+`proxy request blocked` log line carries the agent, method
 and the refusal text or path, but not the code. It is written at Warn only the
 first time for that combination; repeats are Debug. `crux.proxy.blocked.requests`
 counts every one by `reason`.
@@ -116,9 +121,12 @@ counts every one by `reason`.
 | `mode_denied` | The agent's mode does not allow the request | Change the mode only if the agent should have it. If a log line says the agent could not be identified, fix UID attribution instead |
 | `hard_deny` | A route no agent may call directly, such as creating or merging a PR | The agent uses the alternative named in the message |
 | `repo_not_in_config` | The repository is not in the host's configured list | Add it to the config if the agent should work there |
+| `reference_repo` | A write to a reference repository (`project.reference_repos`) beyond what its tier allows; reads always pass | This is the operator's scoping, not an outage: put findings in the authorized repo, or widen the entry's tier if the write is intended |
 | `repo_paused` | Writes to a paused repository | Unpause it when the pause is no longer needed |
 | `agent_repo_scope` | A write outside the repositories this agent serves | Fix the agent's repository list, or leave it |
 | `repo_auto_merge_disabled` | A merge in a repository with auto-merge off | A person merges, or the operator enables auto-merge |
+| `review_thread` | A review-thread reply, PR review comment or comment delete the agent may not make: not on a PR it opened, or not the hive's own recent comment | Only the agent that opened the PR (or the one the sweep handed its review to) answers its reviews; the rest is a person's |
+| `review_thread_retry` | The review-thread gate's own GitHub lookup failed transiently (rate limit or outage); a retryable 503, not a policy refusal | Retry after `Retry-After`; the draft was still handed on, marked transient, in case the retry never lands |
 | `write_surface_enforce` | `write_surface.enforce` holds this agent's writes | Change the setting only if the hold is not intended |
 | `issue_listing` | `read_surface.block_issue_listing` refuses enumerating open issues | Give the agent its work list in the kick |
 | `linear_policy` | The Linear rules refused the request | Read the refusal text |
