@@ -161,7 +161,8 @@ type Service struct {
 	// ReadSignals still reads what an earlier process wrote.
 	Signals *signals.Book
 	// Logger receives the run lifecycle's Warn lines — a run that failed,
-	// timed out or was left unfinished by a restart; nil discards.
+	// timed out or was left unfinished by a restart, and for a step whose
+	// record or transcript could not be saved; nil discards.
 	Logger *slog.Logger
 
 	mu     sync.Mutex

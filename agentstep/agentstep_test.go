@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -502,5 +503,33 @@ func TestReconcileMarksRunningStepsUnfinished(t *testing.T) {
 	}
 	if again, err := store.Reconcile("x", now); err != nil || len(again) != 0 {
 		t.Fatalf("second reconcile = %+v, %v", again, err)
+	}
+}
+
+func TestUnsavedRecordAndTranscriptAreLogged(t *testing.T) {
+	launcher := &fakeLauncher{}
+	f := newFixture(t, launcher)
+	launcher.results = append(launcher.results, func(context.Context, sandbox.LaunchSpec) (sandbox.Result, error) {
+		// A directory where each file goes makes both writes fail, as root too.
+		dir := Store{RunDir: f.host.RunDir}.Dir(1)
+		for _, name := range []string{TranscriptName, RecordName + ".tmp"} {
+			if err := os.Mkdir(filepath.Join(dir, name), 0o700); err != nil {
+				t.Error(err)
+			}
+		}
+		return sandbox.Result{Stdout: `{"verdict":"pass"}`}, nil
+	})
+	var logs strings.Builder
+	f.host.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+	if step := f.run(f.process("Is it fine?", okSchema)); step.Status != api.StepSucceeded {
+		t.Fatalf("status = %q, want the step to keep its outcome", step.Status)
+	}
+	for _, want := range []string{
+		`msg="agentstep: step transcript not written" run=run_1 step=1 attempt=1 error=`,
+		`msg="agentstep: step record not saved" run=run_1 step=1 status=succeeded error=`,
+	} {
+		if !strings.Contains(logs.String(), want) {
+			t.Errorf("logs = %q, want %q", logs.String(), want)
+		}
 	}
 }

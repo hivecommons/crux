@@ -106,6 +106,11 @@ Attribute domains:
   true duration ended with the previous process and is not knowable. Each
   failed or unfinished run also writes a Warn line naming the run and the
   scrubbed reason to the serving process's log.
+- An agent step whose record or transcript cannot be saved keeps its outcome
+  and writes a Warn line, `agentstep: step record not saved` or
+  `agentstep: step transcript not written`, naming the run and step. After the
+  first, the saved record can still read `running`; check the free space and
+  permissions of the run store.
 - Watchdog restart `outcome` is `completed`, `failed`, or `wedged_timeout`
   (the reconciler detected a restart running past its hard timeout; the
   attempt itself may still return later and also count `completed` or
