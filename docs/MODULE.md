@@ -1,5 +1,3 @@
-<!-- Synced from hivecommons/hive src/crux/README.md at 5011c65ad12fc95415bb15a4a0ce374f28378768; edit it there. -->
-
 # Crux
 
 Crux is an agent runtime: it starts coding agents (Copilot, Claude, Codex,
@@ -7,14 +5,16 @@ Gemini and other CLIs) in managed tmux sessions, feeds them work ("kicks"),
 watches their output, restarts or stops them, and exposes all of that as a
 Go interface, a command line and a local HTTP+JSON API. It is the runtime
 inside [Hive](https://github.com/hivecommons/hive) and is built to run on
-its own: this directory is the Go module `github.com/hivecommons/crux`
-and depends on nothing else in the Hive repository.
+its own: this repository is the Go module `github.com/hivecommons/crux`
+and depends on nothing in the Hive repository.
 
-The design, the boundary rules and the roadmap are in
-[`src/docs/design/crux.md`](https://github.com/hivecommons/hive/blob/5011c65ad12fc95415bb15a4a0ce374f28378768/src/docs/design/crux.md); the operator pages are
-[`crux-cli.md`](https://github.com/hivecommons/hive/blob/5011c65ad12fc95415bb15a4a0ce374f28378768/src/docs/crux-cli.md) and [`crux-serve.md`](https://github.com/hivecommons/hive/blob/5011c65ad12fc95415bb15a4a0ce374f28378768/src/docs/crux-serve.md).
-Forge-neutral durable event/work lanes are described in
-[`crux-lanes.md`](https://github.com/hivecommons/hive/blob/5011c65ad12fc95415bb15a4a0ce374f28378768/src/docs/crux-lanes.md).
+The roadmap is in [`runbooks/ROADMAP.md`](../runbooks/ROADMAP.md) and the
+original design record is Hive's
+[`design/crux.md`](https://github.com/hivecommons/hive/blob/v6/src/docs/design/crux.md).
+The HTTP API is described in [`crux-serve.md`](crux-serve.md), and
+forge-neutral durable event/work lanes in [`crux-lanes.md`](crux-lanes.md).
+The command-line reference is Hive's
+[`crux-cli.md`](https://github.com/hivecommons/hive/blob/v6/src/docs/crux-cli.md).
 
 ## What is in the module
 
@@ -38,12 +38,12 @@ Forge-neutral durable event/work lanes are described in
 
 ```sh
 make build                 # -> bin/crux, version from `git describe`
-GOWORK=off go build ./cmd/crux   # the same, without make
+go build ./cmd/crux        # the same, without make or a version stamp
 go install github.com/hivecommons/crux/cmd/crux@latest
 ```
 
-The Makefile sets `GOWORK=off`, so every target proves the module builds
-without the `src/go.work` workspace it sits in. `make test` runs the unit
+The Makefile sets `GOWORK=off`, so a `go.work` in a parent directory cannot
+change what is built. `make test` runs the unit
 tests (the `crux/agent` tests need `tmux`), `make vet` vets, `make smoke`
 builds and exercises `crux serve` end to end on a private unix socket (no
 agents are started; CI runs the same `scripts/smoke.sh`).
@@ -105,7 +105,7 @@ crux serve --listen 127.0.0.1:7777 --token "$T" # TCP too; loopback only, token 
 agents, run from a definition, logs (pane, buffer, full, or followed as
 server-sent events), kick, stop, health, and an event stream of starts,
 stops, kicks and state changes. The contract is `crux/api`, which also has
-a Go client (`api.NewClient`). [`crux-serve.md`](https://github.com/hivecommons/hive/blob/5011c65ad12fc95415bb15a4a0ce374f28378768/src/docs/crux-serve.md)
+a Go client (`api.NewClient`). [`crux-serve.md`](crux-serve.md)
 has the routes.
 
 ## Remote mode
@@ -133,7 +133,7 @@ only when the standard `OTEL_EXPORTER_OTLP_ENDPOINT` (or a per-signal
 is set; with none set nothing is installed and nothing is sent. There is no
 `/metrics` endpoint: point crux at an OpenTelemetry Collector and export from
 there. Variables and instruments are listed in
-[`crux-cli.md`](https://github.com/hivecommons/hive/blob/5011c65ad12fc95415bb15a4a0ce374f28378768/src/docs/crux-cli.md#telemetry).
+[`crux-cli.md`](https://github.com/hivecommons/hive/blob/v6/src/docs/crux-cli.md#telemetry).
 
 ## Using Crux from Go
 
@@ -157,8 +157,7 @@ builds the manager the same way, and its own `crux` build
 
 ## Boundaries
 
-Nothing under this module imports the Hive root module; a test in the root
-repository (`src/internal/testutil/crux_outbound_ratchet_test.go`) keeps it
-that way. `crux/config` and `crux/api` are stdlib-only. The tmux-backed
-tests in `crux/agent` create and kill real sessions: do not run them from
+Nothing in this module imports the Hive module
+(`github.com/hivecommons/hive`); CI fails a change that does. `crux/config`
+and `crux/api` are stdlib-only. The tmux-backed tests in `crux/agent` create and kill real sessions: do not run them from
 inside an agent's own tmux pane.
