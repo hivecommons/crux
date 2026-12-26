@@ -98,6 +98,51 @@ making things worse, set `HIVE_WATCHDOG_PAUSE=1` (also `true`, `yes`, `on`)
 on the deployment: heal drops to observe at the next config resolve, with no
 redeploy. It can only reduce authority and never turns the watchdog on.
 
+### An agent's GitHub requests are refused
+
+This applies where the host runs crux's proxy (`proxy` package); its log lines
+are in that process's log. A refusal is usually policy working as configured,
+so restarting the agent does not clear it.
+
+The proxy's 403 names its reason in the `X-Hive-Proxy-Reason` header and as a
+trailing `reason=<code>` in the body, so check `crux logs NAME` for what the
+agent received. The `proxy request blocked` log line carries the agent, method
+and the refusal text or path, but not the code. It is written at Warn only the
+first time for that combination; repeats are Debug. `crux.proxy.blocked.requests`
+counts every one by `reason`.
+
+| Reason | What refused it | Action |
+| --- | --- | --- |
+| `mode_denied` | The agent's mode does not allow the request | Change the mode only if the agent should have it. If a log line says the agent could not be identified, fix UID attribution instead |
+| `hard_deny` | A route no agent may call directly, such as creating or merging a PR | The agent uses the alternative named in the message |
+| `repo_not_in_config` | The repository is not in the host's configured list | Add it to the config if the agent should work there |
+| `repo_paused` | Writes to a paused repository | Unpause it when the pause is no longer needed |
+| `agent_repo_scope` | A write outside the repositories this agent serves | Fix the agent's repository list, or leave it |
+| `repo_auto_merge_disabled` | A merge in a repository with auto-merge off | A person merges, or the operator enables auto-merge |
+| `write_surface_enforce` | `write_surface.enforce` holds this agent's writes | Change the setting only if the hold is not intended |
+| `issue_listing` | `read_surface.block_issue_listing` refuses enumerating open issues | Give the agent its work list in the kick |
+| `linear_policy` | The Linear rules refused the request | Read the refusal text |
+| `graphql_mutation` | A GraphQL mutation the mode does not allow | The agent uses the route in the message, or check its mode |
+| `graphql_denied` | A GraphQL request that is ambiguous or not allowed | Send one unambiguous document, or use REST |
+| `issue_shape` | An issue or comment body or title failed the shape check | The agent fixes the text the message names |
+| `canary_egress` | A canary leaked into a write, or the body could not be scanned | Treat a leak as a security incident; for an unreadable or oversized body, send a smaller one |
+| `credential_shape` | A write body looks like it holds a secret | Remove it, and rotate it if it was real |
+| `push_signoff` | A pushed commit fails the sign-off rules | Fix the sign-off the message names |
+| `push_person_pr` | A push or ref write onto a person's PR branch, or a check for that failed | Push to the agent's own branch; for a failed lookup, check GitHub access |
+| `push_guard` | The metric's code for `push_person_pr` on a lane's relayed push | As for `push_person_pr` |
+| `merge_method_label` | An agent tried to set or remove a `merge-method/*` label | A maintainer sets it |
+| `relay_target` | The request named another host or an ambiguous path (answered 400) | Fix the client's URL |
+| `egress_policy` | The destination is barred by the egress lists; the log line names `policy` and `pattern` | Change the list only if the destination is needed |
+| `sni_refused` | The TLS server name was refused; the log line gives `reason` | Fix the client or its proxy settings |
+| `denied`, `unspecified` | No more specific code | Read the refusal text in the log |
+
+The sandbox read relay refuses separately and is not in that counter. Look for
+`sandbox read relay: refused Job request`, which carries `status`, `reason` and
+running `total_407`, `total_403` and `total_503`, at most once per status every
+10 seconds. A 503 with `credential_mint_error` means the read credential could
+not be minted. A scoped sandbox Job gets no GraphQL, so `gh pr view` and
+`gh pr list` are refused there by design; it reads GitHub over REST.
+
 ### Nudge or restart one agent
 
 ```sh
