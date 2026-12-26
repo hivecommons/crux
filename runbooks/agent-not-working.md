@@ -104,8 +104,14 @@ This applies where the host runs crux's proxy (`proxy` package); its log lines
 are in that process's log. A refusal is usually policy working as configured,
 so restarting the agent does not clear it.
 
-Every refusal carries its reason code in the `X-Hive-Proxy-Reason` header, so
-check `crux logs NAME` for what the agent received. Most refusals are 403s
+A refused GitHub or Linear request normally carries its reason code in the
+`X-Hive-Proxy-Reason` header, so check `crux logs NAME` for what the agent
+received. Refusals of a destination or connection (`egress_policy`,
+`sni_refused`, `relay_target` and the destination classes `link-local`,
+`private`, `carrier-grade NAT`, `multicast`, `unspecified`) send no such header:
+read the response body if there is one, and the proxy log. A refused transparent
+TLS connection, or one refused after its `CONNECT` was accepted, is only closed.
+Most refusals with the header are 403s
 whose one-line body ends in a trailing `reason=<code>`. Two are not:
 `repo_auto_merge_disabled` answers with a JSON body whose `reason` field holds
 the refusal text, not the code, and `review_thread_retry` is a retryable 503
@@ -142,7 +148,8 @@ counts every one by `reason`.
 | `relay_target` | The request named another host or an ambiguous path (answered 400) | Fix the client's URL |
 | `egress_policy` | The destination is barred by the egress lists; the log line names `policy` and `pattern` | Change the list only if the destination is needed |
 | `sni_refused` | The TLS server name was refused; the log line gives `reason` | Fix the client or its proxy settings |
-| `denied`, `unspecified` | No more specific code | Read the refusal text in the log |
+| `link-local`, `private`, `carrier-grade NAT`, `multicast` | A plain HTTP forward or uninspected tunnel to an address that is not globally routable (link-local includes cloud instance metadata) | Change the client if it should not be calling that address. For a deliberate private egress, the operator can set `HIVE_PROXY_ALLOW_PRIVATE_FORWARD=true` and restart the proxy; this lifts the guard for every such address, metadata included |
+| `denied`, `unspecified` | No more specific code; `unspecified` is also the destination guard refusing an unspecified or unreadable address | Read the refusal text in the log |
 
 The sandbox read relay refuses separately and is not in that counter. Look for
 `sandbox read relay: refused Job request`, which carries `status`, `reason` and
