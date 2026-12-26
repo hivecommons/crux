@@ -124,11 +124,16 @@ func TestControlCloseDropsAttachedClients(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, r := dialAttach(t, dir, s.ID())
+	// The screen follows the reply, so a Close before it arrives may drop it.
+	paint := make([]byte, 5)
+	if _, err := io.ReadFull(r, paint); err != nil || string(paint) != "PAINT" {
+		t.Fatalf("after the reply: %q, %v; want the screen", paint, err)
+	}
 	if err := c.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if rest, err := io.ReadAll(r); err != nil || string(rest) != "PAINT" {
-		t.Fatalf("client got %q, %v; want the screen, then EOF", rest, err)
+	if rest, err := io.ReadAll(r); err != nil || len(rest) != 0 {
+		t.Fatalf("client got %q, %v; want EOF", rest, err)
 	}
 	if _, err := os.Lstat(ControlSocketPath(dir, s.ID())); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("socket left behind: %v", err)
