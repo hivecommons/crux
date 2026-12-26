@@ -20,6 +20,8 @@ func TestRESTListsOpenIssues(t *testing.T) {
 		want                      bool
 	}{
 		{"the reported bypass", "GET", "/repos/o/config/issues", "state=open&per_page=100", true},
+		{"lower-case get", "get", "/repos/o/r/issues", "", true},
+		{"mixed-case get on search", "GeT", "/search/issues", "", true},
 		{"default state is open", "GET", "/repos/o/r/issues", "", true},
 		{"state all", "GET", "/repos/o/r/issues", "state=all", true},
 		{"trailing slash", "GET", "/repos/o/r/issues/", "", true},

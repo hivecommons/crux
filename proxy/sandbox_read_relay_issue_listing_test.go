@@ -61,6 +61,38 @@ func TestSandboxReadRelayIssueListing(t *testing.T) {
 	}
 }
 
+// The relay allows a method in any case (SandboxReadPolicy upper-cases it) and
+// forwards it unchanged, so a case variant of GET — `curl -X get` — must be
+// held to read_surface.block_issue_listing too, not forwarded with the read
+// token attached.
+func TestSandboxReadRelayIssueListingCaseVariantMethod(t *testing.T) {
+	h := newRelayHarness(t, func() (string, error) { return testReadToken, nil })
+	scopeUpstream(h)
+	h.relay.p.SetIssueListingBlockedFunc(enforceOnly("deps"))
+	user, release := enrollLane(t, h.relay, "deps", true)
+	defer release()
+	for _, method := range []string{"get", "GeT"} {
+		tc, status := h.connect(t, user, "api.github.com:443")
+		if status != http.StatusOK {
+			t.Fatalf("CONNECT status = %d", status)
+		}
+		resp := roundTrip(t, tc, method, "api.github.com", "/repos/priv/a/issues", nil)
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("%s: status = %d %q, want 403", method, resp.StatusCode, body)
+		}
+		if !strings.Contains(string(body), "read_surface.block_issue_listing") {
+			t.Fatalf("%s: refusal must name the setting, got %q", method, body)
+		}
+	}
+	if h.dials.Load() != 0 {
+		t.Fatal("a refused listing opened an upstream connection")
+	}
+}
+
 // A listing another lane fetched is not served to a listed lane from the cache.
 func TestSandboxReadRelayIssueListingNotServedFromCache(t *testing.T) {
 	h := newRelayHarness(t, func() (string, error) { return testReadToken, nil })

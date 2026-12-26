@@ -44,9 +44,13 @@ const issueListingReason = "issue listing is refused for this lane (read_surface
 const issueListingUnknownReason = "the proxy could not evaluate read_surface.block_issue_listing for this request, so the issue listing is refused: policy checks fail closed. Retry shortly; if it keeps happening, report it to the operator as a hive fault."
 
 // restListsOpenIssues reports whether a REST request enumerates open issues.
-// path is the canonical gate path (repoScopePath).
+// path is the canonical gate path (repoScopePath). The method is matched
+// case-insensitively: the sandbox read relay allows a method in any case
+// (SandboxReadPolicy upper-cases it) and forwards it unchanged, so a case
+// variant of GET must be classified as the listing it denotes rather than
+// passed around this gate with the read token attached.
 func restListsOpenIssues(method, path, rawQuery string) bool {
-	if method != http.MethodGet {
+	if !strings.EqualFold(method, http.MethodGet) {
 		return false
 	}
 	collection := issueCollectionPath.MatchString(path)
