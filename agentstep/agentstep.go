@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -84,6 +85,9 @@ type Host struct {
 	Scrub func(string) string
 	// Now is the clock; nil uses time.Now.
 	Now func() time.Time
+	// Logger receives a Warn line when a step's record or transcript cannot
+	// be saved; nil discards.
+	Logger *slog.Logger
 }
 
 func (h Host) scrub(s string) string {
@@ -243,7 +247,7 @@ func execute(ctx context.Context, host Host, store Store, step api.Step, p plan)
 		step.Usage.OutputTokens += outcome.Usage.OutputTokens
 		if outcome.Status != "" {
 			a.Status, a.Reason = outcome.Status, outcome.Reason
-			_ = store.AppendTranscript(step.N, a)
+			appendTranscript(host, store, step, a)
 			return finish(host, store, step, outcome.Status, outcome.Reason, nil)
 		}
 		if outcome.Answer == nil {
@@ -253,12 +257,12 @@ func execute(ctx context.Context, host Host, store Store, step api.Step, p plan)
 		}
 		if len(violations) == 0 {
 			a.Status = api.StepSucceeded
-			_ = store.AppendTranscript(step.N, a)
+			appendTranscript(host, store, step, a)
 			step.Answer = outcome.Answer
 			return finish(host, store, step, api.StepSucceeded, "", nil)
 		}
 		a.Status, a.Violations = api.StepSchemaMismatch, violations
-		_ = store.AppendTranscript(step.N, a)
+		appendTranscript(host, store, step, a)
 		prompt = p.prompt + "\n\n" + CorrectivePrompt(p.rawSch, violations, p.retries-n)
 	}
 	return finish(host, store, step, api.StepSchemaMismatch, fmt.Sprintf("the answer did not match output_schema after %d attempt(s)", step.Attempts), violations)
@@ -366,6 +370,14 @@ func readBounded(root *os.Root, rel string, max int64) ([]byte, error) {
 	return data, nil
 }
 
+// appendTranscript records one attempt; a failure does not fail the step,
+// but is logged because the record still names the transcript.
+func appendTranscript(host Host, store Store, step api.Step, a attempt) {
+	if err := store.AppendTranscript(step.N, a); err != nil && host.Logger != nil {
+		host.Logger.Warn("agentstep: step transcript not written", "run", step.Run, "step", step.N, "attempt", a.Attempt, "error", err)
+	}
+}
+
 // finish writes the terminal record and announces it on the run.
 func finish(host Host, store Store, step api.Step, status, reason string, violations []api.SchemaViolation) api.Step {
 	now := host.now()
@@ -373,7 +385,11 @@ func finish(host Host, store Store, step api.Step, status, reason string, violat
 	if status != api.StepSucceeded {
 		step.Answer = nil
 	}
-	_ = store.Write(step)
+	// The step is returned and signalled either way; without this line a
+	// record still reading "running" has no cause on file.
+	if err := store.Write(step); err != nil && host.Logger != nil {
+		host.Logger.Warn("agentstep: step record not saved", "run", step.Run, "step", step.N, "status", status, "error", err)
+	}
 	if host.Signal != nil {
 		data, err := json.Marshal(api.SignalStepData{Step: step.N, Status: status, Attempts: step.Attempts})
 		if err == nil {

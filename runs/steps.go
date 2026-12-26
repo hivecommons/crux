@@ -136,6 +136,7 @@ func (s *Service) RunStep(ctx context.Context, id string, req api.StepRequest) (
 		MaxTimeout: time.Duration(s.Config.MaxTimeoutMs) * time.Millisecond,
 		Signal:     func(kind, msg string, data json.RawMessage) { s.signal(id, kind, msg, data) },
 		Scrub:      s.scrub,
+		Logger:     s.Logger,
 	}
 	if s.CmdLog != nil {
 		if log, err := s.CmdLog(host.RunDir); err == nil {
