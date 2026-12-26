@@ -1,7 +1,9 @@
 package proxy
 
 import (
+	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -191,4 +193,38 @@ func (p *GitHubProxy) SetIssueListingBlockedFunc(fn func(agent string) bool) {
 	p.issueListingMu.Lock()
 	p.issueListingBlocked = fn
 	p.issueListingMu.Unlock()
+}
+
+// sandboxReadIssueListingReason is issueListingReason for a sandbox Job. It
+// names REST reads only: the relay refuses a scoped Job GraphQL, which
+// `gh issue view` uses, and search.
+const sandboxReadIssueListingReason = "issue listing is refused for this lane (read_surface.block_issue_listing): the kick message is the work list. Do NOT retry through another client. Reads that still work: one issue with `gh api repos/OWNER/REPO/issues/NUMBER`, and closed issues with `gh api \"repos/OWNER/REPO/issues?state=closed\"`."
+
+// issueListingRefusal applies the per-lane issue-listing gate to a request the
+// relay's read policy allowed. A scoped kick's GraphQL is left to
+// scopeDecision, which refuses all of it. A GraphQL body is restored for
+// forwarding; sandboxReadGraphQLBody has already bounded it.
+func (r *SandboxReadRelay) issueListingRefusal(kick *sandboxReadKick, host string, req *http.Request) (string, bool) {
+	if host != sandboxReadAPIHost {
+		return "", false
+	}
+	var listing bool
+	if sandboxReadIsGraphQL(host, req) {
+		if kick.scoped {
+			return "", false
+		}
+		body, err := io.ReadAll(req.Body)
+		req.Body = io.NopCloser(bytes.NewReader(body))
+		listing = err != nil || graphQLListsIssues(body)
+	} else {
+		listing = restListsOpenIssues(req.Method, repoScopePath(req), req.URL.RawQuery)
+	}
+	if !listing {
+		return "", false
+	}
+	reason, refused := r.p.issueListingRefusal(kick.agent)
+	if reason == issueListingReason {
+		reason = sandboxReadIssueListingReason
+	}
+	return reason, refused
 }
