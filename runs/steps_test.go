@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -96,6 +98,35 @@ func TestSessionRunsStepsUntilCancelled(t *testing.T) {
 	}
 	if again := f.cancel(run.ID); !again.AlreadyFinished {
 		t.Fatalf("second cancel = %+v", again)
+	}
+}
+
+// A step whose record or transcript cannot be saved still returns its
+// outcome, so the service's logger is the only place the failure shows.
+func TestUnsavedStepReachesTheServiceLogger(t *testing.T) {
+	var runDir string
+	f := newFixture(t, newFakeLauncher(func(_ context.Context, _ sandbox.LaunchSpec) (sandbox.Result, error) {
+		// A directory where each file goes makes both writes fail, as root too.
+		dir := agentstep.Store{RunDir: runDir}.Dir(1)
+		for _, name := range []string{agentstep.TranscriptName, agentstep.RecordName + ".tmp"} {
+			if err := os.Mkdir(filepath.Join(dir, name), 0o700); err != nil {
+				t.Error(err)
+			}
+		}
+		return sandbox.Result{Stdout: `{"verdict":"pass"}`}, nil
+	}))
+	logger, logbuf := testLogger()
+	f.svc.Logger = logger
+	run := f.session()
+	runDir = f.svc.Store.Path(run.ID)
+	if _, err := f.svc.RunStep(context.Background(), run.ID, stepReq("first")); err != nil {
+		t.Fatal(err)
+	}
+	f.cancel(run.ID)
+	for _, want := range []string{"agentstep: step transcript not written", "agentstep: step record not saved"} {
+		if !strings.Contains(logbuf.String(), want) {
+			t.Errorf("logs = %q, want %q", logbuf.String(), want)
+		}
 	}
 }
 
