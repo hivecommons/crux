@@ -46,3 +46,46 @@ func TestSignalsRunbookListsEveryInstrument(t *testing.T) {
 		t.Fatal("no instrument names found; the pattern no longer matches the sources")
 	}
 }
+
+// TestRunbookListsEveryProxyRefusalReason keeps the refusal table in
+// runbooks/agent-not-working.md complete: a reason code an operator sees on a
+// 403 or 503, or on crux.proxy.blocked.requests, must have a row saying what
+// to do. Codes are declared across the whole proxy package — some in const
+// blocks (denial_message.go, tunnel_metrics.go), some as standalone
+// `const DenyReason... = "..."` declarations (review_thread.go,
+// reference_repos.go) — so every non-test proxy/*.go file is scanned and the
+// pattern allows an optional leading const; a code declared anywhere else
+// would otherwise pass unseen.
+func TestRunbookListsEveryProxyRefusalReason(t *testing.T) {
+	runbook, err := os.ReadFile(filepath.Join("runbooks", "agent-not-working.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	constant := regexp.MustCompile(`(?m)^\s*(?:const\s+)?(?:DenyReason|blockedReason)[A-Za-z]*\s*=\s*"([a-z_]+)"`)
+	found := 0
+	err = filepath.WalkDir("proxy", func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		src, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		for _, m := range constant.FindAllSubmatch(src, -1) {
+			found++
+			if code := string(m[1]); !strings.Contains(string(runbook), "`"+code+"`") {
+				t.Errorf("%s: reason %q is not in the refusal table of runbooks/agent-not-working.md", path, code)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if found == 0 {
+		t.Fatal("no reason codes found; the pattern no longer matches the sources")
+	}
+}
