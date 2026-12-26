@@ -66,8 +66,18 @@ func TestManagerOnLibghostty(t *testing.T) {
 	launch(m.Start)
 	kick("first kick")
 
+	// The kill is setup, not the assertion: it only means to LOSE the
+	// server, and the line below is what the Manager must survive. A server
+	// that exited on its own a moment earlier — one CI run has seen it,
+	// hivecommons/crux#296 — already is that loss, so an already-gone pid
+	// (signal 0 fails) is tolerated. A kill that fails while the server
+	// still stands stays fatal, and a wrongly tolerated one cannot pass
+	// either: a live session trips the assert below by definition.
 	if err := exec.Command("kill", "-9", pid).Run(); err != nil {
-		t.Fatalf("killing server %q: %v", pid, err)
+		if exec.Command("kill", "-0", pid).Run() == nil {
+			t.Fatalf("killing server %q: %v", pid, err)
+		}
+		t.Logf("server %q had already exited on its own; treating it as lost", pid)
 	}
 	testutil.Eventually(t, 10*time.Second, func() bool { return !m.tmuxSessionExistsForAgent(agent) }, "the session outlived its server")
 	launch(m.Restart)
