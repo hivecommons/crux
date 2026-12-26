@@ -6,6 +6,12 @@ here. (Until 2026-12-14 this repository was a published copy of Hive's
 `src/crux`; the mirror was retired in
 [hivecommons/hive#23890](https://github.com/hivecommons/hive/pull/23890).)
 
+## Finding something to work on
+
+- Browse [`good first issue`](https://github.com/hivecommons/crux/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) for small, well-scoped tasks, or [`help wanted`](https://github.com/hivecommons/crux/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22) for work maintainers would welcome help with.
+- Ask setup and contributor questions on [Discord](https://hivecommons.dev/discord).
+- Meet the maintainers at the biweekly [Hive Commons community meeting](https://docs.hivecommons.dev/docs/community/meetings).
+
 ## Hive v6's in-tree copy is frozen
 
 Hive's `v6` branch still carries a copy of this module at `src/crux`, but
@@ -151,4 +157,4 @@ consume a specific tag instead of `main` — open a PR in Hive that runs
 ## Security
 
 Do not file vulnerabilities as public issues. Follow Hive's
-[SECURITY.md](https://github.com/hivecommons/hive/blob/v5/SECURITY.md).
+[SECURITY.md](https://github.com/hivecommons/hive/blob/v6/SECURITY.md).
