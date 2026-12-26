@@ -149,6 +149,7 @@ counts every one by `reason`.
 | `egress_policy` | The destination is barred by the egress lists; the log line names `policy` and `pattern` | Change the list only if the destination is needed |
 | `sni_refused` | The TLS server name was refused; the log line gives `reason` | Fix the client or its proxy settings |
 | `link-local`, `private`, `carrier-grade NAT`, `multicast` | A plain HTTP forward or uninspected tunnel to an address that is not globally routable (link-local includes cloud instance metadata) | Change the client if it should not be calling that address. For a deliberate private egress, the operator can set `HIVE_PROXY_ALLOW_PRIVATE_FORWARD=true` and restart the proxy; this lifts the guard for every such address, metadata included |
+| `loopback` | The destination guard refused a plain forward or `CONNECT` to the proxy's own loopback — almost always a client that ignored `NO_PROXY` (agents are handed `NO_PROXY=127.0.0.1,localhost,::1`). It is logged at Debug and is the one destination class not counted in `crux.proxy.blocked.requests` | Fix the client's proxy settings so loopback bypasses the proxy |
 | `denied`, `unspecified` | No more specific code; `unspecified` is also the destination guard refusing an unspecified or unreadable address | Read the refusal text in the log |
 
 The sandbox read relay refuses separately and is not in that counter. Look for

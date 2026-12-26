@@ -51,17 +51,20 @@ func TestSignalsRunbookListsEveryInstrument(t *testing.T) {
 // runbooks/agent-not-working.md complete: a reason code an operator sees on a
 // 403 or 503, or on crux.proxy.blocked.requests, must have a row saying what
 // to do. Codes are declared across the whole proxy package — some in const
-// blocks (denial_message.go, tunnel_metrics.go), some as standalone
-// `const DenyReason... = "..."` declarations (review_thread.go,
+// blocks (denial_message.go, tunnel_metrics.go, plain_forward_guard.go), some
+// as standalone `const DenyReason... = "..."` declarations (review_thread.go,
 // reference_repos.go) — so every non-test proxy/*.go file is scanned and the
 // pattern allows an optional leading const; a code declared anywhere else
-// would otherwise pass unseen.
+// would otherwise pass unseen. The destination-guard values
+// (plainForwardReason... in plain_forward_guard.go) are user-facing strings,
+// not policy codes, so they contain `-`, spaces and capitals
+// ("carrier-grade NAT"); the value group must allow those too.
 func TestRunbookListsEveryProxyRefusalReason(t *testing.T) {
 	runbook, err := os.ReadFile(filepath.Join("runbooks", "agent-not-working.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	constant := regexp.MustCompile(`(?m)^\s*(?:const\s+)?(?:DenyReason|blockedReason)[A-Za-z]*\s*=\s*"([a-z_]+)"`)
+	constant := regexp.MustCompile(`(?m)^\s*(?:const\s+)?(?:DenyReason|blockedReason|plainForwardReason)[A-Za-z]*\s*=\s*"([a-zA-Z][a-zA-Z_ -]*)"`)
 	found := 0
 	err = filepath.WalkDir("proxy", func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
