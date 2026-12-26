@@ -1,0 +1,67 @@
+name: Mutation (advisory)
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '**.go'
+      - '!**_test.go'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mutation-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  mutation:
+    name: mutation
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Install tmux
+        run: sudo apt-get update -q && sudo apt-get install -y -q tmux
+      - name: Install gremlins
+        run: go install github.com/go-gremlins/gremlins/cmd/gremlins@v0.6.0
+      - name: Mutate changed packages
+        shell: bash
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          export PATH="$(go env GOPATH)/bin:$PATH"
+          changed=$(git diff --name-only --diff-filter=d "origin/$BASE_REF...HEAD" -- '*.go' \
+            | { grep -vE '(_test\.go$|(^|/)testdata/)' || true; })
+          # gremlins mutates a package's whole subtree, so drop nested packages.
+          roots=""
+          for pkg in $(printf '%s\n' "$changed" | sed -e '/^$/d' -e 's|^[^/]*$|.|' -e 's|/[^/]*$||' | LC_ALL=C sort -u); do
+            covered=0
+            for r in $roots; do
+              if [ "$r" = . ] || [[ "$pkg" == "$r"/* ]]; then covered=1; fi
+            done
+            [ "$covered" -eq 1 ] || roots="$roots $pkg"
+          done
+          for pkg in $roots; do
+            log="$RUNNER_TEMP/gremlins.log"
+            status=ok
+            # Run inside the package with diff.relative so gremlins' diff paths
+            # match the files it mutates (hivecommons/hive#17463).
+            (cd "$pkg" && GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=diff.relative GIT_CONFIG_VALUE_0=true \
+              gremlins unleash --workers 2 --timeout-coefficient 3 --diff "origin/$BASE_REF") 2>&1 \
+              | tee "$log" || status="gremlins failed, not judged"
+            {
+              echo "### $pkg: $status"
+              echo '```'
+              grep -E 'LIVED|NOT COVERED|Killed:|Lived:|Not covered:|efficacy|coverage' "$log" || true
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          done
