@@ -18,7 +18,13 @@ jobs:
   mutation:
     name: mutation
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # The job bound is a backstop that should never fire: a job cancelled by
+    # its own timeout-minutes reports a cancelled check and a cancelled run,
+    # which the merge automation reads as a failed context, so an advisory job
+    # held approved pull requests. The gremlins step carries its own bound
+    # below this one and is continue-on-error, so the job concludes success and
+    # the last step says the score was not measured.
+    timeout-minutes: 30
     continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -33,6 +39,9 @@ jobs:
       - name: Install gremlins
         run: go install github.com/go-gremlins/gremlins/cmd/gremlins@v0.6.0
       - name: Mutate changed packages
+        id: gremlins
+        timeout-minutes: 20
+        continue-on-error: true
         shell: bash
         env:
           BASE_REF: ${{ github.base_ref }}
@@ -50,14 +59,21 @@ jobs:
             done
             [ "$covered" -eq 1 ] || roots="$roots $pkg"
           done
+          # mutation.started names the package gremlins is on and
+          # mutation.unjudged the ones it failed on; mutation.finished exists
+          # only when the loop ran to its end, so its absence in the report
+          # step means the step bound stopped the run.
+          : > "$RUNNER_TEMP/mutation.unjudged"
           for pkg in $roots; do
             log="$RUNNER_TEMP/gremlins.log"
             status=ok
+            echo "$pkg" > "$RUNNER_TEMP/mutation.started"
             # Run inside the package with diff.relative so gremlins' diff paths
             # match the files it mutates (hivecommons/hive#17463).
             (cd "$pkg" && GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=diff.relative GIT_CONFIG_VALUE_0=true \
               gremlins unleash --workers 2 --timeout-coefficient 3 --diff "origin/$BASE_REF") 2>&1 \
               | tee "$log" || status="gremlins failed, not judged"
+            [ "$status" = ok ] || echo "$pkg" >> "$RUNNER_TEMP/mutation.unjudged"
             {
               echo "### $pkg: $status"
               echo '```'
@@ -65,3 +81,26 @@ jobs:
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
           done
+          : > "$RUNNER_TEMP/mutation.finished"
+
+      # Never fails the job: it only turns an unmeasured score into a warning
+      # and a job summary line, so a green advisory check is not read as a
+      # measured one.
+      - name: Report an unmeasured mutation score
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          reason=""
+          if [ ! -f "$RUNNER_TEMP/mutation.finished" ]; then
+            if [ -f "$RUNNER_TEMP/mutation.started" ]; then
+              reason="stopped in $(cat "$RUNNER_TEMP/mutation.started") (timed out at the 20-minute step bound, or the step failed)"
+            else
+              reason="the step failed before gremlins ran on any package"
+            fi
+          elif [ -s "$RUNNER_TEMP/mutation.unjudged" ]; then
+            reason="gremlins failed on $(paste -sd' ' "$RUNNER_TEMP/mutation.unjudged")"
+          fi
+          if [ -n "$reason" ]; then
+            echo "::warning title=Mutation (advisory)::mutation score not measured: $reason"
+            echo "**Mutation score not measured: $reason.** This job is advisory and concludes success; the changed lines have no complete mutation score on this head." >> "$GITHUB_STEP_SUMMARY"
+          fi
