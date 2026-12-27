@@ -180,7 +180,7 @@ Other Info lines name the agent and host behind a refusal:
 | `sandbox read relay: tunnel refused` | With an upstream proxy, the destination guard refused a non-GitHub host; `error` says why. Without one, a refused or failed connection answers 502 and this line is only at Debug |
 | `sandbox read relay: request refused` | Not an allowed read (including a GraphQL document that is not a single read-only query), a path with a dot segment, or a request that does not match its `CONNECT` host |
 | `sandbox read relay: request refused, key released` | The kick is over and its relay key no longer works |
-| `sandbox read relay: issue listing refused` | `read_surface.block_issue_listing` covers this agent, so give it its work list in the kick; or the setting could not be evaluated, which also refuses |
+| `sandbox read relay: listing refused` | `read_surface.block_issue_listing` or `read_surface.block_pr_listing` covers this agent, so give it its work list in the kick; a setting that could not be evaluated also refuses |
 | `sandbox read relay: request outside repository scope` | A scoped Job asked for a private repository outside its scope, or sent GraphQL or a request that names no single repository, such as a search |
 
 ### Nudge or restart one agent
