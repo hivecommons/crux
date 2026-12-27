@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -21,7 +22,13 @@ import (
 func installSuExecScript(t *testing.T, script string) {
 	t.Helper()
 	p := filepath.Join(stubBinDir, "su-exec")
-	if err := os.WriteFile(p, []byte(script), 0o755); err != nil {
+	// Hold ForkLock while the stub is open for writing: a child forked by a
+	// parallel test would otherwise inherit that descriptor and make the exec
+	// below fail with "text file busy" (golang/go#22315).
+	syscall.ForkLock.RLock()
+	err := os.WriteFile(p, []byte(script), 0o755)
+	syscall.ForkLock.RUnlock()
+	if err != nil {
 		t.Fatalf("writing su-exec stub: %v", err)
 	}
 	t.Cleanup(func() { _ = os.Remove(p) })
