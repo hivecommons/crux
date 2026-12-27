@@ -130,10 +130,14 @@ func gatePathRawRequest(host, method, path, body string) string {
 }
 
 // newGatePathTestProxy answers the lane write guard's PR lookup offline with a
-// hive-authored PR, so update-branch is judged by the path gates alone.
+// hive-authored PR, so update-branch is judged by the path gates alone. The
+// App bot identity is the login the person's-PR rule matches that PR's author
+// against: without it the rule finds no hive login and refuses the write as a
+// person's, fail-closed.
 func newGatePathTestProxy() *GitHubProxy {
 	p := newTestProxy()
 	p.referenceLookup = func(string, string) ([]byte, error) { return []byte(pullHiveJSON), nil }
+	p.SetAppBotIdentityFunc(func() (int64, string) { return 1, hiveAppLogin })
 	return p
 }
 
