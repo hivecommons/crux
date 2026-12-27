@@ -159,6 +159,29 @@ running `total_407`, `total_403` and `total_503`, at most once per status every
 not be minted. A scoped sandbox Job gets no GraphQL, so `gh pr view` and
 `gh pr list` are refused there by design; it reads GitHub over REST.
 
+A Job that gets HTTP 429 with `this Job used its GitHub read budget` has spent
+its per-kick budget of requests to `api.github.com`. This is not in the totals
+above and writes no `refused Job request` line, only the Info line
+`sandbox read relay: per-kick budget exhausted`, naming the agent. The Job can
+retry after `Retry-After`. The default budget is 600 requests an hour with a
+burst of 200. An answer served straight from the relay's cache does not spend
+it, but one the relay first revalidates with GitHub does, which for a scoped
+Job includes every cached read of a repository not known to be public. If the
+agent needs more, raise
+`agent_sandbox.job.github_read_proxy.requests_per_hour`, remembering that all
+Jobs share one read token. The setting is hive-wide and does not change the
+burst.
+
+Other Info lines name the agent and host behind a refusal:
+
+| Log line | Meaning |
+| --- | --- |
+| `sandbox read relay: tunnel refused` | With an upstream proxy, the destination guard refused a non-GitHub host; `error` says why. Without one, a refused or failed connection answers 502 and this line is only at Debug |
+| `sandbox read relay: request refused` | Not an allowed read (including a GraphQL document that is not a single read-only query), a path with a dot segment, or a request that does not match its `CONNECT` host |
+| `sandbox read relay: request refused, key released` | The kick is over and its relay key no longer works |
+| `sandbox read relay: issue listing refused` | `read_surface.block_issue_listing` covers this agent, so give it its work list in the kick; or the setting could not be evaluated, which also refuses |
+| `sandbox read relay: request outside repository scope` | A scoped Job asked for a private repository outside its scope, or sent GraphQL or a request that names no single repository, such as a search |
+
 ### Nudge or restart one agent
 
 ```sh

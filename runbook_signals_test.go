@@ -92,3 +92,28 @@ func TestRunbookListsEveryProxyRefusalReason(t *testing.T) {
 		t.Fatal("no reason codes found; the pattern no longer matches the sources")
 	}
 }
+
+// TestRunbookListsEveryReadRelayRefusalLine keeps the sandbox read relay part
+// of runbooks/agent-not-working.md complete. The per-status WARN does not name
+// the agent, and a budget 429 does not write it at all, so an operator needs
+// every per-request refusal line to find which agent was turned away and why.
+func TestRunbookListsEveryReadRelayRefusalLine(t *testing.T) {
+	runbook, err := os.ReadFile(filepath.Join("runbooks", "agent-not-working.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := os.ReadFile(filepath.Join("proxy", "sandbox_read_relay.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := regexp.MustCompile(`logger\.(?:Info|Warn)\("(sandbox read relay: [^"]*(?:refused|exhausted|outside)[^"]*)"`)
+	matches := line.FindAllSubmatch(src, -1)
+	if len(matches) == 0 {
+		t.Fatal("no relay refusal lines found; the pattern no longer matches the source")
+	}
+	for _, m := range matches {
+		if msg := string(m[1]); !strings.Contains(string(runbook), "`"+msg+"`") {
+			t.Errorf("relay log line %q is not in runbooks/agent-not-working.md", msg)
+		}
+	}
+}
