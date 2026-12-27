@@ -514,8 +514,8 @@ func (r *SandboxReadRelay) intercept(conn net.Conn, host string, kick *sandboxRe
 		}
 		// Checked before the cache, so a listed lane is not served a listing
 		// another lane fetched.
-		if reason, refused := r.issueListingRefusal(kick, host, req); refused {
-			r.p.logger.Info("sandbox read relay: issue listing refused", "agent", agentName, "host", host, "method", req.Method)
+		if reason, refused := r.listingRefusal(kick, host, req); refused {
+			r.p.logger.Info("sandbox read relay: listing refused", "agent", agentName, "host", host, "method", req.Method)
 			writeRelayRefusal(client, reason)
 			return
 		}

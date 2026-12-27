@@ -64,8 +64,11 @@ const (
 
 // restListsOpenPRs reports whether a REST request enumerates open pull
 // requests. path is the canonical gate path (repoScopePath).
+//
+// The method is matched case-insensitively, as restListsOpenIssues does: the
+// sandbox read relay forwards a case variant of GET unchanged.
 func restListsOpenPRs(method, path, rawQuery string) bool {
-	if method != http.MethodGet {
+	if !strings.EqualFold(method, http.MethodGet) {
 		return false
 	}
 	pulls := prCollectionPath.MatchString(path)
