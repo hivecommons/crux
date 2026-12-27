@@ -65,7 +65,7 @@ func TestGatePathVerdictParity(t *testing.T) {
 		{name: "REST write at tier", method: "POST", path: "/repos/org/repo/issues/42/labels", body: `["bug"]`, mode: agent.ModeIssuesOnly},
 		{name: "PR create hard-denied", method: "POST", path: "/repos/org/repo/pulls", body: `{"title":"t"}`, mode: agent.ModeIssuesAndPRs, wantBlock: true, wantReason: DenyReasonHardDeny},
 		{name: "merge hard-denied", method: "PUT", path: "/repos/org/repo/pulls/7/merge", mode: agent.ModeIssuesPRsMerge, wantBlock: true, wantReason: DenyReasonHardDeny},
-		{name: "update-branch at merge tier", method: "POST", path: "/repos/org/repo/pulls/7/update-branch", mode: agent.ModeIssuesPRsMerge},
+		{name: "update-branch at merge tier", method: "PUT", path: "/repos/org/repo/pulls/7/update-branch", mode: agent.ModeIssuesPRsMerge},
 		{name: "GraphQL query", method: "POST", path: "/graphql", body: `{"query":"{ viewer { login } }"}`, mode: agent.ModeAdvisory},
 		{name: "GraphQL mutation below tier", method: "POST", path: "/graphql", body: `{"query":"mutation { addComment(input:{subjectId:\"x\"}){ clientMutationId } }"}`, mode: agent.ModeAdvisory, wantBlock: true, wantReason: DenyReasonGraphQLMutation},
 		{name: "GraphQL mutation at tier", method: "POST", path: "/graphql", body: `{"query":"mutation { addComment(input:{subjectId:\"x\"}){ clientMutationId } }"}`, mode: agent.ModeIssuesOnly},
@@ -77,9 +77,9 @@ func TestGatePathVerdictParity(t *testing.T) {
 				ghePath = gheGraphQLAPIPath
 			}
 
-			dotcomBlocked, dotcomReason, _ := runGatePathExchange(t, newTestProxy(), "api.github.com", tc.mode,
+			dotcomBlocked, dotcomReason, _ := runGatePathExchange(t, newGatePathTestProxy(), "api.github.com", tc.mode,
 				gatePathRawRequest("api.github.com", tc.method, tc.path, tc.body))
-			gheBlocked, gheReason, gheForwarded := runGatePathExchange(t, newTestProxy(), gatePathTestHost, tc.mode,
+			gheBlocked, gheReason, gheForwarded := runGatePathExchange(t, newGatePathTestProxy(), gatePathTestHost, tc.mode,
 				gatePathRawRequest(gatePathTestHost, tc.method, ghePath, tc.body))
 
 			if dotcomBlocked != tc.wantBlock {
@@ -127,6 +127,14 @@ func TestGatePathWriteSurfaceGraphQLQueryNotREST(t *testing.T) {
 // request-target guard refuses it before any gate runs.
 func gatePathRawRequest(host, method, path, body string) string {
 	return fmt.Sprintf("%s %s HTTP/1.1\r\nHost: %s\r\nContent-Length: %d\r\n\r\n%s", method, path, host, len(body), body)
+}
+
+// newGatePathTestProxy answers the lane write guard's PR lookup offline with a
+// hive-authored PR, so update-branch is judged by the path gates alone.
+func newGatePathTestProxy() *GitHubProxy {
+	p := newTestProxy()
+	p.referenceLookup = func(string, string) ([]byte, error) { return []byte(pullHiveJSON), nil }
+	return p
 }
 
 // runGatePathExchange drives one raw request through the MITM relay for host
