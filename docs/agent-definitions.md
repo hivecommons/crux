@@ -124,7 +124,7 @@ nested types. Durations are Go `time.Duration` strings (`30m`, `1h`).
 | `model` | string | backend's own default | The backend CLI. |
 | `reasoning_effort` | string | backend default | Backends with an effort control: `cline` (`none\|low\|medium\|high\|xhigh`), `codex` (`minimal\|low\|medium\|high\|xhigh`), `agy` (`low\|medium\|high\|xhigh\|max`), `claude` (`low\|medium\|high\|xhigh\|max`), `copilot` (per-model levels from the model catalog, within `none\|minimal\|low\|medium\|high\|xhigh\|max`; Auto never carries one), `omp` (passed as `--thinking`: `off\|minimal\|low\|medium\|high\|xhigh\|max\|auto`). On `litellm` the accepted values are the ones the gateway advertises for the selected model (fallback set `low\|medium\|high`). Backends with no effort control ignore it. |
 | `max_context_tokens` | int | 0 = discover | The Claude CLI on inference-routed models (`CLAUDE_CODE_MAX_CONTEXT_TOKENS`). |
-| `auto_comp_window_tokens` | int | 0 = unset | The Claude CLI's auto-compaction window; values below 100000 are ignored. |
+| `auto_compact_window_tokens` | int | 0 = unset | The Claude CLI's auto-compaction window; values below 100000 are ignored. |
 | `cli_pinned` | bool | false | Recorded for Hive's CLI version pinning (the runtime's `PinCLI`/`UnpinCLI` paths). |
 | `launch_cmd` | string | backend's built-in command | The launcher — replaces the whole launch command. Usually set indirectly via `agent_spec`. |
 | `agent_spec` | string | "" | Path to an agent spec file (see `skillreg.LoadAgentSpec`) that can supply the launch command, skills and mode. |
@@ -240,6 +240,57 @@ default) keeps the CLI's own tool set.
 | `bob` | block | — | The bob backend only: `session_label` overrides the `--instance-id` label. |
 | `bob_display_name` | string | — | Legacy flat spelling of `bob.session_label`; use the block in new configs. |
 | `advisor` | block | inherit fleet | Hive's advisor lane: any of `enabled`, `model`, `instructions`, `daily_budget_tokens`, `timeout_s`, `max_consecutive_blocks`, `backend`. |
+
+### Nested key index
+
+Every nested key, listed under the block that holds it. A block that is a
+list or a map takes these keys in each entry. The index records what the
+schema accepts; the linked source says how each value is merged with the
+host's global settings and validated.
+
+| Block | Keys | What it holds |
+|---|---|---|
+| `review_models` | `pool`, `exclude_author_model`, `exclude_author_family`, `fallback` | Which models may review. [`config/agent_runtime.go`](../config/agent_runtime.go) |
+| `review_models.pool` | `backend`, `model`, `effort` | One permitted reviewer model. [`config/agent_runtime.go`](../config/agent_runtime.go) |
+| `review_heads` | `backend`, `model`, `alias`, `replicas` | One reviewer head. [`config/review_heads.go`](../config/review_heads.go) |
+| `session_recycle` | `enabled`, `max_rss_mb`, `max_age`, `min_idle` | Idle-session recycling policy. [`config/session_recycle.go`](../config/session_recycle.go) |
+| `cli_memory` | `auto_memory`, `clear_on_kick`, `drain_to_knowledge`, `drain_on_write` | The CLI's persistent memory. [`config/cli_memory.go`](../config/cli_memory.go) |
+| `bob` | `session_label` | bob-only options. [`config/agent_config.go`](../config/agent_config.go) |
+| `task_mcp` | `drop_stuffed_context` | Task MCP options. [`config/task_mcp.go`](../config/task_mcp.go) |
+| `prompt_source` | `type`, `owner`, `repo`, `path`, `ref` | Kick prompt pulled from GitHub. [`config/agent_runtime.go`](../config/agent_runtime.go) |
+| `definition_source` | `type`, `owner`, `repo`, `path`, `ref`, `url`, `discovered` | Live-linked portable definition. [`config/agent_runtime.go`](../config/agent_runtime.go) |
+| `stats_display` | `key`, `label`, `source`, `field`, `style`, `icon`, `trend_field`, `target`, `desc` | One metric on the agent card. [`config/agent_runtime.go`](../config/agent_runtime.go) |
+| `advisor` | `enabled`, `model`, `instructions`, `daily_budget_tokens`, `timeout_s`, `max_consecutive_blocks`, `backend` | Advisor lane override. [`config/advisor_override.go`](../config/advisor_override.go) |
+| `sandbox` | `enabled`, `image`, `env_allowlist`, `network_mode`, `timeout_s`, `runtime`, `job`, `openshell`, `substrate`, `publish`, `preflight`, `setup`, `venv_cache` | Per-agent sandbox opt-in. [`config/agent_config.go`](../config/agent_config.go) |
+| `sandbox.job` | `workspace_claim`, `workspace_claim_mount`, `node_selector`, `pod_labels`, `pod_annotations`, `affinity`, `tolerations`, `resources`, `service_account`, `scheduler_name`, `env_from_secrets`, `volumes`, `ttl_seconds`, `schedule_timeout_s`, `start_grace_s`, `relay_image`, `relay_run_as_user`, `image_pull_secrets`, `github_read_proxy`, `inference_proxy`, `workspace_transport`, `workspace_size_limit`, `runtime_class_name` | Kubernetes Job runtime settings. [`config/agent_sandbox_job.go`](../config/agent_sandbox_job.go) |
+| `sandbox.job.affinity` | `nodeAffinity` | Node affinity, in Kubernetes spelling. [`config/job_affinity.go`](../config/job_affinity.go) |
+| `sandbox.job.affinity.nodeAffinity` | `requiredDuringSchedulingIgnoredDuringExecution`, `preferredDuringSchedulingIgnoredDuringExecution` | Required and preferred node rules. [`config/job_affinity.go`](../config/job_affinity.go) |
+| `sandbox.job.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution` | `nodeSelectorTerms` | Terms a node must match. [`config/job_affinity.go`](../config/job_affinity.go) |
+| `sandbox.job.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms` | `matchExpressions` | One required term. [`config/job_affinity.go`](../config/job_affinity.go) |
+| `sandbox.job.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms.matchExpressions` | `key`, `operator`, `values` | One node label requirement. [`config/job_affinity.go`](../config/job_affinity.go) |
+| `sandbox.job.affinity.nodeAffinity.preferredDuringSchedulingIgnoredDuringExecution` | `weight`, `preference` | Weighted node preference. [`config/job_affinity.go`](../config/job_affinity.go) |
+| `sandbox.job.affinity.nodeAffinity.preferredDuringSchedulingIgnoredDuringExecution.preference` | `matchExpressions` | The preferred term. [`config/job_affinity.go`](../config/job_affinity.go) |
+| `sandbox.job.affinity.nodeAffinity.preferredDuringSchedulingIgnoredDuringExecution.preference.matchExpressions` | `key`, `operator`, `values` | One node label requirement. [`config/job_affinity.go`](../config/job_affinity.go) |
+| `sandbox.job.tolerations` | `key`, `operator`, `value`, `effect` | One pod toleration. [`config/sandbox_job_types.go`](../config/sandbox_job_types.go) |
+| `sandbox.job.resources` | `limits`, `requests` | Kubernetes resource limits and requests. [`config/sandbox_job_types.go`](../config/sandbox_job_types.go) |
+| `sandbox.job.volumes` | `name`, `claim`, `mount_path`, `read_only` | One extra PVC mounted into the Job. [`config/sandbox_job_types.go`](../config/sandbox_job_types.go) |
+| `sandbox.job.github_read_proxy` | `enabled`, `listen_addr`, `endpoint`, `no_proxy`, `requests_per_hour` | Read-only GitHub relay for Job kicks. [`config/sandbox_job_types.go`](../config/sandbox_job_types.go) |
+| `sandbox.job.inference_proxy` | `enabled`, `listen_addr`, `endpoint` | Inference listener for Job kicks. [`config/sandbox_job_types.go`](../config/sandbox_job_types.go) |
+| `sandbox.openshell` | `gateway_url`, `namespace`, `policy_profile`, `timeout_s`, `token_env`, `insecure_tls`, `workspace_claim`, `workspace_claim_mount`, `allow_hosts`, `binaries`, `runtime_class_name`, `node_selector`, `tolerations` | OpenShell runtime settings. [`config/agent_config_openshell.go`](../config/agent_config_openshell.go) |
+| `sandbox.openshell.tolerations` | `key`, `operator`, `value`, `effect` | One pod toleration. [`config/sandbox_job_types.go`](../config/sandbox_job_types.go) |
+| `sandbox.substrate` | `endpoint`, `atespace`, `token_env`, `token_file`, `ca_file`, `insecure_tls`, `timeout_s`, `router_url`, `router_client_bundle`, `router_ca_file`, `bridge_port`, `image`, `bridge_command`, `cpu_millicores`, `memory_bytes`, `worker_selector`, `snapshot_on_idle`, `allow_hosts`, `policy_profile`, `broker` | Substrate runtime settings. [`config/agent_config_substrate.go`](../config/agent_config_substrate.go) |
+| `sandbox.substrate.broker` | `enabled`, `host`, `port`, `listen`, `tls_cert_file`, `tls_key_file`, `issuer`, `issuer_ca_file`, `audience`, `token_lifetime_s`, `require_gateway_svid`, `gateway_client_ca_file`, `gateway_spiffe_id`, `max_bundle_bytes` | Substrate credential broker; only `enabled` is read per agent. [`config/agent_config_substrate.go`](../config/agent_config_substrate.go) |
+| `sandbox.publish` | `verify`, `verify_timeout_s` | Verify commands run before publishing. [`config/agent_config.go`](../config/agent_config.go) |
+| `sandbox.preflight` | `commands`, `timeout_s`, `total_timeout_s`, `retry_delay_s` | Commands run in the Job before the agent. [`config/sandbox_preflight.go`](../config/sandbox_preflight.go) |
+| `sandbox.setup` | `commands`, `health_commands`, `timeout_s`, `total_timeout_s` | Workspace setup and health commands. [`config/sandbox_setup.go`](../config/sandbox_setup.go) |
+| `sandbox.venv_cache` | `extra_key_files` | Extra cache-key files for the shared venv cache. [`config/agent_sandbox_venv_cache.go`](../config/agent_sandbox_venv_cache.go) |
+| `standby` | `enabled`, `auto_dispatch`, `min_model_capability`, `daily_cap_per_contributor` | Standby-contributor block. [`config/standby.go`](../config/standby.go) |
+| `channels` | `type`, `enabled` | One trigger channel. [`config/agent_runtime.go`](../config/agent_runtime.go) |
+| `tools` | `preset`, `allow`, `rules` | Tool preset, allowlist and rules. [`config/agent_runtime.go`](../config/agent_runtime.go) |
+| `tools.rules` | `pattern`, `action`, `reason` | One allow or deny rule. [`config/agent_runtime.go`](../config/agent_runtime.go) |
+| `connections` | `name`, `type`, `uri`, `auth`, `env_name`, `options` | One external integration. [`config/agent_runtime.go`](../config/agent_runtime.go) |
+| `connections.auth` | `type`, `env_var`, `file` | How the connection authenticates. [`config/agent_runtime.go`](../config/agent_runtime.go) |
+| `variables` | `type`, `scope`, `default`, `value`, `env`, `command`, `url`, `headers` | One `${NAME}` substitution. [`config/agent_runtime.go`](../config/agent_runtime.go) |
 
 ### Ownership markers (do not write by hand)
 

@@ -67,7 +67,9 @@ Recorded back-port exceptions:
    the backend list, the `crux serve` flags, the repository paths it
    names — are re-derived from the code, so adding a method, verb,
    backend, serve flag or renaming a path goes red until the README
-   follows (#285).
+   follows (#285). `agent_definitions_reference_test.go` does the same for
+   the YAML keys of `config.AgentConfig` in `docs/agent-definitions.md`
+   (#415).
 
 The module stays standalone: it must never import
 `github.com/hivecommons/hive`. Host-specific behaviour belongs behind the
