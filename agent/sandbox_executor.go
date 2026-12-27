@@ -446,7 +446,9 @@ func (e *SandboxExecutor) runKick(ctx context.Context, spec SandboxKickSpec, bro
 		runErr = res.noteTimeout(spec, sres, provider != nil, runErr)
 	}
 	res.TranscriptPath = filepath.Join(workspace, sandboxTranscriptRelPath)
-	_ = writeTranscript(res.TranscriptPath, sres)
+	if err := writeTranscript(res.TranscriptPath, sres); err != nil && e.Logger != nil {
+		e.Logger.Warn("sandbox run transcript not written", "agent", spec.Agent, "kick_id", spec.KickID, "error", err)
+	}
 	res.ReportPath, res.Report, res.ReportStatus = collectAgentReport(workspace)
 	headSHA, count, commitErr := e.commitsSince(ctx, workspace, baseSHA)
 	res.HeadSHA, res.CommitCount = headSHA, count

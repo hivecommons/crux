@@ -111,6 +111,12 @@ Attribute domains:
   `agentstep: step transcript not written`, naming the run and step. After the
   first, the saved record can still read `running`; check the free space and
   permissions of the run store.
+- A sandbox run whose transcript cannot be written keeps its outcome and
+  writes a Warn line, `sandbox run transcript not written`, naming the agent
+  and kick. Check the free space and permissions of the sandbox workspace.
+- `agent UID map not saved` names the file that could not be written after an
+  agent was added. The new UID is in use but not recorded in that file, so
+  whatever reads it (including the next boot) does not see the assignment.
 - Watchdog restart `outcome` is `completed`, `failed`, or `wedged_timeout`
   (the reconciler detected a restart running past its hard timeout; the
   attempt itself may still return later and also count `completed` or

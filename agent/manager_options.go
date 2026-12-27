@@ -39,8 +39,14 @@ func (m *Manager) saveUIDMap() {
 		return
 	}
 	path := m.effectiveUIDMapPath()
-	_ = m.uidMap.Save(path)
+	m.saveUIDMapTo(path)
 	if path == PersistedUIDMapPath && UIDMapPath != "" && UIDMapPath != path {
-		_ = m.uidMap.Save(UIDMapPath)
+		m.saveUIDMapTo(UIDMapPath)
+	}
+}
+
+func (m *Manager) saveUIDMapTo(path string) {
+	if err := m.uidMap.Save(path); err != nil {
+		m.logger.Warn("agent UID map not saved", "path", path, "error", err)
 	}
 }
