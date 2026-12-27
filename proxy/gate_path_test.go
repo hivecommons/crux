@@ -122,6 +122,104 @@ func TestGatePathWriteSurfaceGraphQLQueryNotREST(t *testing.T) {
 	}
 }
 
+// TestGatePathUntrustedReadTaintParity: the response-side taint observer
+// (#24004) must judge the same route the request-side gates judged. Its
+// patterns anchor on the github.com spelling and it runs AFTER the restore
+// that hands the forward the client's spelling, so a GHE issue read relayed
+// as /api/v3/repos/... is classified, and the observer told, the gate
+// spelling — otherwise the session-taint labels are silently never recorded
+// for GHE reads.
+func TestGatePathUntrustedReadTaintParity(t *testing.T) {
+	RegisterGitHubHost(gatePathTestHost)
+	t.Cleanup(func() { unregisterGitHubHost(gatePathTestHost) })
+
+	observed := make(chan string, 2)
+	newObservedProxy := func() *GitHubProxy {
+		p := newGatePathTestProxy()
+		p.SetResponseBodyTaint(func(agent, path, contentEncoding string, body []byte) {
+			observed <- path
+		})
+		return p
+	}
+
+	// Both spellings of the same issue read; each exchange returns only
+	// after the relayed body reached the client, so the observation (which
+	// fires when the body is drained or closed) has happened by then.
+	runGatePathTaintExchange(t, newObservedProxy(), "api.github.com", "/repos/org/repo/issues/123")
+	runGatePathTaintExchange(t, newObservedProxy(), gatePathTestHost, "/api/v3/repos/org/repo/issues/123")
+
+	var paths []string
+	for {
+		select {
+		case p := <-observed:
+			paths = append(paths, p)
+			continue
+		default:
+		}
+		break
+	}
+	want := "/repos/org/repo/issues/123"
+	if len(paths) != 2 || paths[0] != want || paths[1] != want {
+		t.Errorf("taint observer saw paths %q, want the gate spelling %q for both spellings", paths, want)
+	}
+}
+
+// runGatePathTaintExchange relays one advisory GET through the MITM relay
+// like runGatePathExchange, but the fake upstream answers with a JSON body
+// and the client drains it, so a response-body wrapper's observation fires
+// before the exchange returns.
+func runGatePathTaintExchange(t *testing.T, p *GitHubProxy, host, path string) {
+	t.Helper()
+	clientConn, proxyClient := net.Pipe()
+	upstreamConn, proxyUpstream := net.Pipe()
+
+	proxyDone := make(chan struct{})
+	go func() {
+		defer close(proxyDone)
+		p.proxyHTTPHost(proxyClient, proxyUpstream, host, "scanner", agent.ModeAdvisory, agent.AgentCapabilities{})
+		_ = proxyClient.Close()
+		_ = proxyUpstream.Close()
+	}()
+
+	const body = `{"body":"outside text"}`
+	go func() {
+		req, err := http.ReadRequest(bufio.NewReader(upstreamConn))
+		if err != nil {
+			return
+		}
+		if req.Body != nil {
+			_, _ = io.Copy(io.Discard, req.Body)
+			_ = req.Body.Close()
+		}
+		_, _ = io.WriteString(upstreamConn, fmt.Sprintf(
+			"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s", len(body), body))
+	}()
+
+	go func() { _, _ = io.WriteString(clientConn, gatePathRawRequest(host, "GET", path, "")) }()
+
+	_ = clientConn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	var sb strings.Builder
+	buf := make([]byte, 4096)
+	for !strings.Contains(sb.String(), body) {
+		n, err := clientConn.Read(buf)
+		sb.Write(buf[:n])
+		if err != nil {
+			break
+		}
+	}
+	_ = clientConn.Close()
+	select {
+	case <-proxyDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("proxyHTTPHost did not return after the client hung up")
+	}
+	_ = upstreamConn.Close()
+
+	if head := sb.String(); !strings.Contains(head, " 200 ") {
+		t.Fatalf("unexpected response from the relay:\n%s", head)
+	}
+}
+
 // gatePathRawRequest renders a request line + headers for the MITM relay. The
 // Host header must name the same host the relay was entered for, or the
 // request-target guard refuses it before any gate runs.

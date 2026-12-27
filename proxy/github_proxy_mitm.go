@@ -84,8 +84,9 @@ func (p *GitHubProxy) proxyHTTPHostFor(client net.Conn, upstream net.Conn, host,
 		// client's spelling is restored before the request is forwarded, so
 		// upstream receives exactly what the agent sent.
 		origPath, origRawPath := req.URL.Path, req.URL.RawPath
-		if gate := gatePathForHost(host, req.URL.Path); gate != origPath {
-			req.URL.Path = gate
+		gatePath := gatePathForHost(host, req.URL.Path)
+		if gatePath != origPath {
+			req.URL.Path = gatePath
 			req.URL.RawPath = ""
 		}
 
@@ -650,10 +651,13 @@ func (p *GitHubProxy) proxyHTTPHostFor(client net.Conn, upstream net.Conn, host,
 		// Observe (never alter) the body of an untrusted issue/pull/comment
 		// read so the host can taint the consuming session (#24004). The
 		// wrapper relays every byte unchanged and hands the host a bounded
-		// prefix once the body has been read.
+		// prefix once the body has been read. The route is judged, and the
+		// observer told, the gate spelling: the restore above has already
+		// handed the forward the client's /api/v3 spelling, which these
+		// patterns do not match (#413).
 		if p.responseBodyTaint != nil && agentName != internalCallerName &&
-			resp.StatusCode == http.StatusOK && isUntrustedBodyRESTRead(req.Method, req.URL.Path) {
-			resp.Body = responseBodyTaintRead(resp.Body, agentName, req.URL.Path, resp.Header.Get("Content-Encoding"), p.responseBodyTaint)
+			resp.StatusCode == http.StatusOK && isUntrustedBodyRESTRead(req.Method, gatePath) {
+			resp.Body = responseBodyTaintRead(resp.Body, agentName, gatePath, resp.Header.Get("Content-Encoding"), p.responseBodyTaint)
 		}
 
 		if filterAgentHeaders {

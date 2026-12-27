@@ -29,7 +29,9 @@ import (
 const responseBodyTaintLimit = 256 * 1024
 
 // ResponseBodyTaint receives the relayed body of an untrusted read. agent is
-// the identified caller, path the request path, contentEncoding the response's
+// the identified caller, path the gate spelling of the request path (the
+// github.com spelling: a registered GHE host's /api/v3 prefix is stripped,
+// #413), contentEncoding the response's
 // Content-Encoding header (the body bytes are relayed verbatim, so a compressed
 // body must be decoded by the observer before scanning; an empty or "identity"
 // value means plain text). It must not block and must not panic; any panics are
