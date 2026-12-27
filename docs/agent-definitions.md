@@ -187,9 +187,26 @@ you send work yourself with `crux kick`.
 
 | Key | Type | Default | Honored by |
 |---|---|---|---|
-| `tools` | block | `mode` governs | The launcher and proxy: `preset` (`advisory`, `issues-only`, `issues-prs`, `full` — each maps to a mode and a default deny set) plus `rules` ([] of `{pattern, action: allow\|deny, reason}`); an explicit `allow` overrides a preset `deny` for the same pattern. A pattern is a plain case-insensitive substring, a `*` wildcard, or a `/regex/`. |
+| `tools` | block | `mode` governs | The launcher and proxy: `preset` (`advisory`, `issues-only`, `issues-prs`, `full` — each maps to a mode and a default deny set) plus `rules` ([] of `{pattern, action: allow\|deny, reason}`); an explicit `allow` overrides a preset `deny` for the same pattern. A pattern is a plain case-insensitive substring, a `*` wildcard, or a `/regex/`. Also `allow` ([]string): see [the built-in tool allowlist](#the-built-in-tool-allowlist-toolsallow). |
 | `connections` | []block | — | The launcher: external service integrations, MCP servers chief among them. Fields: `name`, `type`, `uri`, `auth` (`{type, env_var, file}`), `env_name`, `options` (map). |
 | `task_mcp` | block | — | Hive's task MCP: `drop_stuffed_context` (bool) renders stuffed work lists as refs only. |
+
+#### The built-in tool allowlist (`tools.allow`)
+
+`allow` names the built-in tools a session gets, for example
+`allow: [Read, Grep, Bash]`. The `claude` CLI is launched with
+`--tools <names>`, so every built-in tool not listed is absent. Empty (the
+default) keeps the CLI's own tool set.
+
+- Only the `claude` CLI launch applies it, which includes model gateways
+  served through that CLI. Other backends ignore it.
+- Sandbox runs (`sandbox`) build their own command and do not apply it.
+- MCP tools are not affected; restrict them with `rules` and `connections`.
+- A `launch_cmd` replaces the whole command, so the list is not applied.
+- Entries are plain tool names. At launch, anything else (an `mcp__` name, a
+  `Bash(...)` pattern, `default`) is dropped, and if no entry is left the
+  session gets the CLI's **full** default set. An `agent_spec` with such an
+  entry fails to load instead.
 
 ### Presentation
 
