@@ -17,7 +17,9 @@ concurrency:
 jobs:
   mutation:
     name: mutation
-    runs-on: ubuntu-latest
+    # Same image as ci.yml's test-agent lane (crux#7): gremlins needs a green
+    # baseline, and ./agent is only validated on this one.
+    runs-on: ubuntu-24.04
     # The job bound is a backstop that should never fire: a job cancelled by
     # its own timeout-minutes reports a cancelled check and a cancelled run,
     # which the merge automation reads as a failed context, so an advisory job
@@ -45,6 +47,8 @@ jobs:
         shell: bash
         env:
           BASE_REF: ${{ github.base_ref }}
+          # Same test selection as ci.yml; gremlins has no -short flag of its own.
+          GOFLAGS: -short
         run: |
           set -euo pipefail
           export PATH="$(go env GOPATH)/bin:$PATH"
