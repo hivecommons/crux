@@ -76,6 +76,19 @@ func (p *GitHubProxy) proxyHTTPHostFor(client net.Conn, upstream net.Conn, host,
 			return
 		}
 
+		// #413: normalise a GitHub Enterprise request into the github.com
+		// spelling every gate below reads (/api/v3/... → /...,
+		// /api/graphql → /graphql), once, before any gate sees the path —
+		// the mode table, GraphQL detection and repo extraction all judge
+		// the same path instead of each pattern picking its own prefix. The
+		// client's spelling is restored before the request is forwarded, so
+		// upstream receives exactly what the agent sent.
+		origPath, origRawPath := req.URL.Path, req.URL.RawPath
+		if gate := gatePathForHost(host, req.URL.Path); gate != origPath {
+			req.URL.Path = gate
+			req.URL.RawPath = ""
+		}
+
 		blocked := false
 		closeAfterBlock := false
 		blockReason := ""
@@ -550,6 +563,10 @@ func (p *GitHubProxy) proxyHTTPHostFor(client net.Conn, upstream net.Conn, host,
 			reqSpan.finish(tunnelOutcomeClientError, "")
 			return
 		}
+		// #413: every gate has read the path by now; hand the forward the
+		// client's original spelling so upstream sees exactly what was sent.
+		req.URL.Path, req.URL.RawPath = origPath, origRawPath
+
 		// Git smart HTTP uses chunked streaming that http.ReadResponse
 		// can't handle reliably. After the ACMM check passes, forward
 		// the request and switch to raw bidirectional streaming.
