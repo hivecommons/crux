@@ -1,6 +1,7 @@
 package crux
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -20,7 +21,11 @@ func TestBackendAuthRunbookCoversEveryStatus(t *testing.T) {
 	if len(statuses) == 0 {
 		t.Fatal("no backend-auth statuses found in backend_auth.go")
 	}
-	doc, err := os.ReadFile(filepath.Join("..", "docs", "backend-auth-recovery-runbook.md"))
+	runbook := filepath.Join("..", "docs", "backend-auth-recovery-runbook.md")
+	doc, err := os.ReadFile(runbook)
+	if errors.Is(err, os.ErrNotExist) {
+		t.Skipf("%s not present (crux tested outside the hive tree)", runbook)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
