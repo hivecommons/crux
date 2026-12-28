@@ -204,6 +204,19 @@ func (p *GitHubProxy) proxyHTTPHostFor(client net.Conn, upstream net.Conn, host,
 						}
 					}
 				}
+				// A read of a repository in neither project.repos nor
+				// project.reference_repos, from a lane under
+				// read_surface.block_unlisted_repos (#27484). A GraphQL
+				// body (a GitHub Enterprise /api/graphql included, since
+				// gatePathForHost has already normalised it to /graphql)
+				// is judged by the GraphQL branch below instead.
+				if !blocked && !IsGraphQLPath(req.URL.Path) && (host == "" || IsGitHubHost(host)) {
+					if reason, refused := p.requestUnlistedRepoReadRefusal(agentName, req); refused {
+						blocked = true
+						blockReason = reason
+						blockCode = DenyReasonUnlistedRepo
+					}
+				}
 			}
 		}
 
@@ -283,6 +296,15 @@ func (p *GitHubProxy) proxyHTTPHostFor(client net.Conn, upstream net.Conn, host,
 							blockReason = reason
 							blockCode = DenyReasonPRListing
 						}
+					}
+				}
+				if !blocked && (host == "" || IsGitHubHost(host)) {
+					// read_surface.block_unlisted_repos (#27484): a
+					// `repository` field or a repo: qualifier in `search`.
+					if reason, refused := p.graphQLUnlistedRepoReadRefusal(agentName, body); refused {
+						blocked = true
+						blockReason = reason
+						blockCode = DenyReasonUnlistedRepo
 					}
 				}
 			}
