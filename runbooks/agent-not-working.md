@@ -124,7 +124,7 @@ counts every one by `reason`.
 
 | Reason | What refused it | Action |
 | --- | --- | --- |
-| `mode_denied` | The agent's mode does not allow the request | Change the mode only if the agent should have it. If a log line says the agent could not be identified, fix UID attribution instead |
+| `mode_denied` | The agent's mode does not allow the request | Change the mode only if the agent should have it. If a log line says the agent could not be identified, [fix UID attribution](#when-the-proxy-cannot-identify-the-agent) instead |
 | `hard_deny` | A route no agent may call directly, such as creating or merging a PR | The agent uses the alternative named in the message |
 | `repo_not_in_config` | The repository is not in the host's configured list | Add it to the config if the agent should work there |
 | `reference_repo` | A write to a reference repository (`project.reference_repos`) beyond what its tier allows; reads always pass | This is the operator's scoping, not an outage: put findings in the authorized repo, or widen the entry's tier if the write is intended |
@@ -183,6 +183,34 @@ Other Info lines name the agent and host behind a refusal:
 | `sandbox read relay: request refused, key released` | The kick is over and its relay key no longer works |
 | `sandbox read relay: listing refused` | `read_surface.block_issue_listing` or `read_surface.block_pr_listing` covers this agent, so give it its work list in the kick; a setting that could not be evaluated also refuses |
 | `sandbox read relay: request outside repository scope` | A scoped Job asked for a private repository outside its scope, or sent GraphQL or a request that names no single repository, such as a search |
+
+#### When the proxy cannot identify the agent
+
+The proxy names an agent by the UID that owns its socket, using
+`/var/run/hive/uid-map.json`. A caller it cannot name is treated as ADVISORY,
+so its writes are refused as `mode_denied` while its agent mode is correct.
+Changing the mode does not help. A blocked write can log
+`proxy: agent could not be identified` with `reason` and `peer_uid` (`-1` when
+no UID was resolved):
+
+| `reason` | Cause | Action |
+| --- | --- | --- |
+| `no_uid_map` | The proxy had no readable map when it started, and logged `proxy: no UID map` then. It does not pick one up later | Make `/var/run/hive/uid-map.json` exist and parse (normally the entrypoint's root phase writes it), then restart the proxy |
+| `shared_uid_mode` | The map gives no agent its own UID and forced egress is off, so every process shares one UID | Run agents under their own UIDs. See `HIVE_PROXY_ADVISORY_OK` below if the platform cannot |
+| `uid_not_in_map` | `peer_uid` belongs to no agent in the map | Check which process runs as `peer_uid`. For an agent added at runtime, look for `agent UID map not saved` (the manager could not write the map) or `proxy: UID map changed but could not be reloaded` (the proxy kept the old one), and fix the file they name |
+| `port_not_in_socket_table` | The connection was not in `/proc/net/tcp` or `tcp6`: it had already closed, or the proxy cannot see the caller's sockets | A single occurrence can be a closed connection. If it repeats, check that the agent and the proxy share a network namespace |
+| `no_peer_port` | The connection's peer address had no usable port | Not expected over TCP; report it with the log line |
+
+The agent runtime, which may log to a different place from the proxy, warns
+`UID map unusable`, with `path` and `error`, when a map exists but cannot be
+loaded. It tries `/data/.hive/uid-map.json` first, then
+`/var/run/hive/uid-map.json`; if neither loads, agents share one UID. Repair the
+file named, then restart.
+
+`HIVE_PROXY_ADVISORY_OK=true` makes the proxy, after a restart, take the name
+the caller sends whenever UID attribution fails. Any process that can reach the
+proxy can then claim to be any agent, so use it only where that is accepted,
+such as local development.
 
 ### Nudge or restart one agent
 
