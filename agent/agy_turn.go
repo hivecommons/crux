@@ -381,6 +381,8 @@ type agyTurnRenderer struct {
 	recordFile string
 	commands   map[int]string
 	recorded   map[int]bool
+	// recordWarned limits the unwritable-record-file warning to once a turn.
+	recordWarned bool
 }
 
 func newAgyTurnRenderer(w io.Writer, started time.Time) *agyTurnRenderer {
@@ -545,7 +547,8 @@ func (r *agyTurnRenderer) handleStep(s *agyStepUpdate) {
 
 // recordRunCommand appends the repeat-failure record of a run_command step
 // once it ends, at most once per step. Fails open: an unwritable record file
-// means no record and nothing else.
+// does not stop the turn, but the pane says so once, because a monitor with no
+// records looks the same as an agent with no failing commands.
 func (r *agyTurnRenderer) recordRunCommand(s *agyStepUpdate) {
 	if r.recordFile == "" {
 		return
@@ -570,7 +573,10 @@ func (r *agyTurnRenderer) recordRunCommand(s *agyStepUpdate) {
 	r.mu.Unlock()
 	if ok {
 		rec.Time = r.now()
-		_ = AppendRepeatFailureRecord(r.recordFile, rec)
+		if err := AppendRepeatFailureRecord(r.recordFile, rec); err != nil && !r.recordWarned {
+			r.recordWarned = true
+			r.emit(fmt.Sprintf("▸ warning: repeat-failure record not written: %v\n", err))
+		}
 	}
 }
 

@@ -94,6 +94,23 @@ func TestRepeatFailureAgyRunCommandSteps(t *testing.T) {
 	}
 }
 
+// TestRepeatFailureAgyRecordWriteFailureWarnsOnce: an unwritable record file
+// is stated in the pane once a turn, not once a command.
+func TestRepeatFailureAgyRecordWriteFailureWarnsOnce(t *testing.T) {
+	var pane strings.Builder
+	r := newAgyTurnRenderer(&pane, time.Now())
+	r.recordFile = filepath.Join(t.TempDir(), "missing", "records.jsonl")
+	for _, line := range []string{
+		`{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"false"},"output":"Exit code: 1"}}}`,
+		`{"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"false"},"output":"Exit code: 1"}}}`,
+	} {
+		r.handleLine([]byte(line))
+	}
+	if got := strings.Count(pane.String(), "repeat-failure record not written"); got != 1 {
+		t.Fatalf("warnings = %d, want 1; pane = %q", got, pane.String())
+	}
+}
+
 // TestRepeatFailureAgyKickPassesRecordFile: a headless kick passes the record
 // file only while the check is on, read at each kick.
 func TestRepeatFailureAgyKickPassesRecordFile(t *testing.T) {
