@@ -2,7 +2,6 @@ package kubejob
 
 import (
 	"encoding/json"
-	"errors"
 	"math"
 	"os"
 	"strings"
@@ -15,9 +14,10 @@ import (
 	"github.com/hivecommons/crux/sandbox/substratebridge"
 )
 
-// copyAdmissionPolicyPath is the copy transport's admission policy, relative
-// to this package (#19694).
-const copyAdmissionPolicyPath = "../../deploy/k8s/sandbox-job-copy-admission.yaml"
+// copyAdmissionPolicyPath is the copy transport's admission policy (#19694):
+// a byte-identical copy of hive's src/deploy/k8s/sandbox-job-copy-admission.yaml
+// on its v7 branch, which hive checks against the pinned module (#429).
+const copyAdmissionPolicyPath = "testdata/sandbox-job-copy-admission.yaml"
 
 const (
 	celTestNamespace = "spoke"
@@ -46,9 +46,6 @@ type admissionPolicy struct {
 func loadAdmissionPrograms(t *testing.T, path string) []cel.Program {
 	t.Helper()
 	raw, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		t.Skipf("%s not present (crux tested outside the hive tree)", path)
-	}
 	if err != nil {
 		t.Fatal(err)
 	}

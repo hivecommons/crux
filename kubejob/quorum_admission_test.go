@@ -2,7 +2,6 @@ package kubejob
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -280,9 +279,6 @@ func TestQuorumAdmissionProbeMessagesMatchThePolicies(t *testing.T) {
 		copyAdmissionPolicyPath: quorumSecretOwnerRuleMessage,
 	} {
 		raw, err := os.ReadFile(path)
-		if errors.Is(err, os.ErrNotExist) {
-			t.Skipf("%s not present (crux tested outside the hive tree)", path)
-		}
 		if err != nil {
 			t.Fatal(err)
 		}

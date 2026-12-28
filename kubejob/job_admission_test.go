@@ -12,9 +12,10 @@ import (
 	"github.com/hivecommons/crux/sandbox"
 )
 
-// jobAdmissionPolicyPath is the Job admission policy, relative to this
-// package (#27248).
-const jobAdmissionPolicyPath = "../../deploy/k8s/sandbox-job-admission.yaml"
+// jobAdmissionPolicyPath is the Job admission policy (#27248): a
+// byte-identical copy of hive's src/deploy/k8s/sandbox-job-admission.yaml on
+// its v7 branch, which hive checks against the pinned module (#429).
+const jobAdmissionPolicyPath = "testdata/sandbox-job-admission.yaml"
 
 // TestJobRuntimeRefusedWhenTheAdmissionPolicyIsNotEnforced (#27248): a kick
 // runs only when the dry-run probe Job is denied by the Job admission policy;
