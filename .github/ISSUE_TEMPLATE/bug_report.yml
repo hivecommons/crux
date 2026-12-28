@@ -1,0 +1,105 @@
+name: Bug report
+description: Crux crashes, misbehaves, or does something its docs say it should not.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug in crux.
+
+        **Do not file security vulnerabilities as public issues.** Crux's
+        code is covered by Hive's
+        [SECURITY.md](https://github.com/hivecommons/hive/blob/v6/SECURITY.md);
+        follow it instead.
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: A clear, short description of the bug. If crux printed an error, quote it here.
+      placeholder: "crux kick my-agent exited 1 with ..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps-to-reproduce
+    attributes:
+      label: Steps to reproduce
+      description: |
+        The commands or API calls that trigger the bug, in order. Where it
+        helps, include the agent definition YAML (with secrets removed) and
+        the `crux serve` flags if you run the HTTP API.
+      placeholder: |
+        1. crux serve --definitions dir/ &
+        2. crux kick my-agent
+        3. ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect to happen?
+      description: What the docs promised, or what the command should have done instead.
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: crux version
+      description: |
+        The output of `crux --version`. If it prints `dev` (a plain `go
+        build`), give the commit you built from.
+      placeholder: "crux version 0.6.0 ..."
+    validations:
+      required: true
+
+  - type: dropdown
+    id: install-path
+    attributes:
+      label: How did you install crux?
+      options:
+        - Homebrew (brew install hivecommons/hive/crux)
+        - Go (go install github.com/hivecommons/crux/cmd/crux@latest)
+        - Container image (ghcr.io/hivecommons/crux)
+        - Release archive from the releases page
+        - Built from source
+        - Other / not sure
+    validations:
+      required: true
+
+  - type: input
+    id: backend
+    attributes:
+      label: Agent backend
+      description: |
+        If the bug involves an agent, the `backend:` value from its
+        definition. The canonical list is `config.CLIBackends` in
+        `config/agent_runtime.go` (claude, copilot, goose, codex, pi, bob,
+        aider, gemini, agy, opencode, kilo, muse, omp, openhands,
+        omnigent, cline, qwen, crush, droid, codewhale, kiro, grok, hermes,
+        openclaw). Write "not sure" if you do not know.
+      placeholder: claude
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system and architecture
+      options:
+        - macOS (Apple silicon, darwin/arm64)
+        - macOS (Intel, darwin/amd64)
+        - Linux (amd64)
+        - Linux (arm64)
+        - Other / not sure
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs and output
+      description: |
+        Anything crux printed — command output, `crux serve` logs, agent
+        session logs. Paste as text, not screenshots.
+      render: shell

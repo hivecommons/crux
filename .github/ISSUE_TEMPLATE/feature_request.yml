@@ -1,0 +1,60 @@
+name: Feature request
+description: Suggest a change or new capability for crux.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for suggesting a change to crux.
+
+        Setup and contributor questions are better asked in the
+        [Hive Commons Discord](https://hivecommons.dev/discord) — a feature
+        request here should describe a change to crux itself.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: |
+        The task or workflow you want to accomplish, and what makes it
+        hard, impossible, or awkward with crux today. Say what you do now
+        as a workaround, if you have one.
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: What should crux do instead?
+      description: |
+        The behaviour you want, as concretely as you can. For a CLI change,
+        sketch the command; for the HTTP API or Go API, sketch the call.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you have considered
+      description: Other ways to get the same result, and why they fall short.
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Which part of crux does this touch?
+      multiple: true
+      options:
+        - crux CLI
+        - crux serve HTTP API
+        - Go API (crux imported as a module)
+        - Agent backends and launch
+        - Documentation or runbooks
+        - Not sure
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Anything else that helps — links, related issues, examples from other tools.
