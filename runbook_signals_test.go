@@ -120,7 +120,7 @@ func TestRunbookListsEveryReadRelayRefusalLine(t *testing.T) {
 
 // TestRunbookListsEveryUnidentifiedReason keeps the attribution table in
 // runbooks/agent-not-working.md complete: an unidentified agent has its writes
-// refused as mode_denied, and the logged reason is all that says why.
+// refused although its mode is correct, and the logged reason is all that says why.
 func TestRunbookListsEveryUnidentifiedReason(t *testing.T) {
 	runbook, err := os.ReadFile(filepath.Join("runbooks", "agent-not-working.md"))
 	if err != nil {
@@ -130,7 +130,7 @@ func TestRunbookListsEveryUnidentifiedReason(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	constant := regexp.MustCompile(`(?m)^\s*unidentified[A-Za-z]+\s*=\s*"([a-z_]+)"`)
+	constant := regexp.MustCompile(`(?m)^\s*(?:const\s+)?unidentified[A-Za-z]+\s*=\s*"([a-z_]+)"`)
 	matches := constant.FindAllSubmatch(src, -1)
 	if len(matches) == 0 {
 		t.Fatal("no unidentified reasons found; the pattern no longer matches the source")
