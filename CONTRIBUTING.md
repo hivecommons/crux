@@ -120,10 +120,23 @@ an ordinary addition.
 
 ## Releases
 
-Before tagging, rename the "Unreleased" section of
-`runbooks/API-CHANGELOG.md` to the coming tag and start a fresh, empty
-"Unreleased" section; the release notes embed that file, so the mechanism
-API record ships with the release.
+Before tagging, do the two steps the v1.0 stability bar counts on
+(runbooks/ROADMAP.md, "The stability bar"); a release does not ship
+without both (crux#438):
+
+1. Rename the "Unreleased" section of `runbooks/API-CHANGELOG.md` to the
+   coming tag and start a fresh, empty "Unreleased" section. Every minor
+   release gets a section, including one that changed no mechanism
+   surface — record that as "No mechanism surface changed in this
+   release" — so the bar's criterion 4 ("every minor release since the
+   changelog started lists its mechanism API additions") stays checkable
+   in the file rather than remembered. The release notes embed that file,
+   so the mechanism API record ships with the release.
+2. Evaluate the v1.0 bar and record the outcome in that release's
+   changelog section: met or not, which criterion is outstanding, and
+   which minor release the evaluation moves to. An evaluation that
+   happened but was not recorded is a missed release step, not a
+   deferred one.
 
 A release is the consumer vehicle for the install paths the README front
 door serves — Homebrew, `go install`, the container image and the release

@@ -265,12 +265,17 @@ jobs:
         # -cover and the tee feed the coverage job below: the tagged
         # build is the only one that compiles libghostty.go and
         # libghostty_pane.go, so without this log their statements
-        # never enter any scored denominator (crux#274). The Manager
-        # step below deliberately does NOT tee into this log: it runs
-        # one test of ./agent, and a partial figure for that package
-        # would drag the worst-of score below its floor for no reason.
+        # never enter any scored denominator (crux#274). -v, like the
+        # rest and agent lanes, puts the --- SKIP markers in the log so
+        # the skip-accounting gate can read this lane too (#436): the
+        # tagged run is the only one that executes the tagged backend,
+        # so a skip here would otherwise silence its contract tests
+        # with every lane green. The Manager step below deliberately
+        # does NOT tee into this log: it runs one test of ./agent, and
+        # a partial figure for that package would drag the worst-of
+        # score below its floor for no reason.
         run: |
-          PKG_CONFIG_PATH="${LGVT_PREFIX}/lib/pkgconfig" go test -race -count=1 -timeout 10m -cover -tags libghostty ./agent/sessionbackend/... ./agent/tmuxcompat ./cmd/crux-tmux 2>&1 | tee test-libghostty.log
+          PKG_CONFIG_PATH="${LGVT_PREFIX}/lib/pkgconfig" go test -race -count=1 -timeout 10m -cover -v -tags libghostty ./agent/sessionbackend/... ./agent/tmuxcompat ./cmd/crux-tmux 2>&1 | tee test-libghostty.log
           exit "${PIPESTATUS[0]}"
       - name: Upload test log for the coverage gate
         if: ${{ always() }}
@@ -418,11 +423,13 @@ jobs:
       - name: Check test skips against the baseline
         # #248: a skipped test reads exactly like a passing one to the floors
         # gate above (the package still reports ok with coverage), so skips
-        # are accounted for separately: every --- SKIP in the two verbose
+        # are accounted for separately: every --- SKIP in the three verbose
         # lane logs must have a justified entry in the checked-in baseline,
-        # and a skip nobody baselined fails here. Stale baseline entries are
-        # reported as cleanup hints, not failures.
-        run: bash .github/scripts/check-test-skips.sh logs/test-rest.log logs/test-agent.log
+        # and a skip nobody baselined fails here. The third log is the
+        # libghostty lane's (#436): the only run against the tagged backend,
+        # whose skips must not hide behind the other lanes' green. Stale
+        # baseline entries are reported as cleanup hints, not failures.
+        run: bash .github/scripts/check-test-skips.sh logs/test-rest.log logs/test-agent.log logs/test-libghostty.log
 
   lint:
     name: golangci-lint
