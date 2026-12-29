@@ -10,54 +10,41 @@ import (
 	"syscall"
 )
 
+// reapAgentCLI finds and SIGKILLs every CLI process belonging to the given
+// agent, matched by the HIVE_AGENT=<name> marker in the process environment.
+// This marker is inlined into every launch command (buildEnvPrefix) and set on
+// the tmux session (ensureTmuxSession), so it uniquely identifies an agent's CLI
+// processes — unlike UID matching, which cannot distinguish agents that share
+// the dev UID (UID isolation disabled). Returns the number of processes killed.
+//
+// This is the single-CLI guarantee: before every (re)launch, any pre-existing
+// or leaked CLI for the agent is terminated, so an agent can never accumulate
+// concurrent claude processes on different models. tmux kill-session alone is
+// insufficient — a detached node/claude child can survive the session's SIGHUP
+// and keep hitting the gateway (403-flooding the pane on a stale model).
 func (m *Manager) reapAgentCLI(agent *AgentProcess) int {
-	procPath := procRoot
 	marker := "HIVE_AGENT=" + agent.Name
 
-	entries, err := os.ReadDir(procPath)
-	if err != nil {
-		m.logger.Warn("reapAgentCLI: failed to read /proc", "agent", agent.Name, "error", err)
-		return 0
-	}
-
 	killed := 0
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
+	err := processScan(func(pid int, cmdline string, environ func() string) {
+		// pid <= 0 would signal a whole process group.
+		if pid <= 0 || pid == os.Getpid() || !containsCLIMarker(cmdline) {
+			return
 		}
-		pid, err := strconv.Atoi(entry.Name())
-		if err != nil {
-			continue
+		// Match the exact agent so we never kill another agent's CLI when UIDs
+		// are shared.
+		if !environHasMarker(environ(), marker) {
+			return
 		}
-		if pid == os.Getpid() {
-			continue
-		}
-
-		// cmdline is NUL-separated; read it raw and check for a CLI binary.
-		cmdlineRaw, err := os.ReadFile(filepath.Join(procPath, entry.Name(), "cmdline"))
-		if err != nil || len(cmdlineRaw) == 0 {
-			continue
-		}
-		cmdline := strings.ReplaceAll(string(cmdlineRaw), "\x00", " ")
-		if !containsCLIMarker(cmdline) {
-			continue
-		}
-
-		// environ is NUL-separated KEY=VALUE pairs. Match the exact agent so we
-		// never kill another agent's CLI when UIDs are shared.
-		environRaw, err := os.ReadFile(filepath.Join(procPath, entry.Name(), "environ"))
-		if err != nil {
-			continue
-		}
-		if !environHasMarker(string(environRaw), marker) {
-			continue
-		}
-
 		if err := syscall.Kill(pid, syscall.SIGKILL); err == nil {
 			killed++
 			m.logger.Info("reaped agent CLI process",
 				"agent", agent.Name, "pid", pid, "cmdline", truncateStr(cmdline, 120))
 		}
+	})
+	if err != nil {
+		m.logger.Warn("reapAgentCLI: failed to list processes", "agent", agent.Name, "error", err)
+		return 0
 	}
 	if killed > 0 {
 		m.logger.Info("reapAgentCLI complete", "agent", agent.Name, "killed", killed)
@@ -65,7 +52,7 @@ func (m *Manager) reapAgentCLI(agent *AgentProcess) int {
 	return killed
 }
 
-// containsCLIMarker reports whether a /proc cmdline names a known CLI binary.
+// containsCLIMarker reports whether a process cmdline names a known CLI binary.
 func containsCLIMarker(cmdline string) bool {
 	for _, marker := range cliProcessMarkers {
 		if strings.Contains(cmdline, marker) {
@@ -75,7 +62,7 @@ func containsCLIMarker(cmdline string) bool {
 	return false
 }
 
-// environHasMarker reports whether a raw NUL-separated /proc environ blob
+// environHasMarker reports whether a raw NUL-separated environ blob
 // contains the exact HIVE_AGENT=<name> pair. Splitting on NUL and comparing
 // whole entries avoids a prefix collision between "scanner" and "scanner-2".
 func environHasMarker(environ, marker string) bool {

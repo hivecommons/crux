@@ -440,21 +440,9 @@ var cliProcessMarkers = []string{
 	"bob",
 }
 
-// reapAgentCLI finds and SIGKILLs every CLI process belonging to the given
-// agent, matched by the HIVE_AGENT=<name> marker in /proc/<pid>/environ. This
-// marker is inlined into every launch command (buildEnvPrefix) and set on the
-// tmux session (ensureTmuxSession), so it uniquely identifies an agent's CLI
-// processes — unlike UID matching, which cannot distinguish agents that share
-// the dev UID (UID isolation disabled). Returns the number of processes killed.
-//
-// This is the single-CLI guarantee: before every (re)launch, any pre-existing
-// or leaked CLI for the agent is terminated, so an agent can never accumulate
-// concurrent claude processes on different models. tmux kill-session alone is
-// insufficient — a detached node/claude child can survive the session's SIGHUP
-// and keep hitting the gateway (403-flooding the pane on a stale model).
-// procRoot is the /proc mount the reaper scans. A var (not const) so tests can
-// point it at a fake proc tree on non-Linux hosts; production value is "/proc"
-// and nothing on the launch path mutates it.
+// procRoot is the /proc mount the process scans read. A var (not const) so tests
+// can point it at a fake proc tree; production value is "/proc" and nothing on
+// the launch path mutates it.
 var procRoot = "/proc"
 
 func (m *Manager) Restart(ctx context.Context, name string) error {

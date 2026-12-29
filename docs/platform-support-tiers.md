@@ -90,6 +90,7 @@ so, instead of returning zero or an empty result.
 | Linux | darwin | On darwin |
 | --- | --- | --- |
 | `agent/permissions_entry_linux.go` | `agent/permissions_entry_other.go` | Same repair, pinned through a write or parent-directory descriptor because there is no `O_PATH` |
+| `agent/reap_scan_other.go` | `agent/reap_scan_darwin.go` | Same pre-relaunch reap of leftover CLI processes, matched on `HIVE_AGENT` through `sysctl` instead of `/proc`. A process whose environment darwin withholds (another user's when not root, or a code-signing restricted binary) is left alone |
 | `agent/tmuxcompat/procname_linux.go`, `termios_linux.go` | `agent/tmuxcompat/procname_darwin.go`, `termios_darwin.go` | Same behavior |
 | `egressmark/somark_linux.go` | `egressmark/somark_other.go` | No-op: `SO_MARK` and the iptables redirect it exempts from are Linux-only |
 | `posture/check_linux.go` | `posture/check_other.go` | Reports no gaps without inspecting anything; an empty result is not evidence of containment |
@@ -127,9 +128,7 @@ yet. Each has a tracker with a keep/drop-by date
 removes it from this list, and a drop decision moves it to "Linux only by
 design" above.
 
-- **Leftover CLI processes are not reaped before a relaunch**
-  ([#500](https://github.com/hivecommons/crux/issues/500)). The reaper scans
-  `/proc`; on darwin it logs a warning and kills nothing.
+None listed today.
 
 ## Silent supervision failures
 

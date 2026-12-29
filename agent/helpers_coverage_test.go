@@ -9,9 +9,9 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// reapAgentCLI / killAgentProcesses — /proc-based; on non-Linux /proc is
-// absent so these exercise the ReadDir-error branch. containsCLIMarker and
-// environHasMarker are pure and always testable.
+// reapAgentCLI / killAgentProcesses against the host, with nothing to match.
+// killAgentProcesses is /proc-based, so on darwin it takes the ReadDir-error
+// branch. containsCLIMarker and environHasMarker are pure.
 // ---------------------------------------------------------------------------
 
 func TestReapAgentCLI_NoProc(t *testing.T) {
@@ -19,8 +19,7 @@ func TestReapAgentCLI_NoProc(t *testing.T) {
 	m.mu.RLock()
 	agent := m.agents["a"]
 	m.mu.RUnlock()
-	// On darwin /proc doesn't exist -> returns 0; on linux it scans and finds
-	// no matching HIVE_AGENT marker for this test agent -> also 0.
+	// No process carries a HIVE_AGENT marker for this test agent -> 0.
 	if n := m.reapAgentCLI(agent); n != 0 {
 		t.Errorf("expected 0 reaped for a fresh test agent, got %d", n)
 	}

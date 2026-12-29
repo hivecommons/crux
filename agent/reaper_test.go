@@ -1,8 +1,11 @@
 package agent
 
 import (
+	"bufio"
+	"encoding/binary"
+	"fmt"
+	"os"
 	"os/exec"
-	"runtime"
 	"syscall"
 	"testing"
 	"time"
@@ -54,43 +57,56 @@ func TestEnvironHasMarker(t *testing.T) {
 	}
 }
 
-// TestReapAgentCLI_KillsMarkedProcess spawns a real process carrying the
-// HIVE_AGENT env marker and a cmdline that looks like a CLI, then verifies
-// reapAgentCLI kills it — and leaves an unrelated agent's process alone. This
-// exercises the /proc scan, so it only runs on Linux.
-func TestReapAgentCLI_KillsMarkedProcess(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skipf("reapAgentCLI reads /proc; Linux only (GOOS=%s)", runtime.GOOS)
-	}
+const reapTargetEnv = "CRUX_TEST_REAP_TARGET"
 
+// A re-executed test binary parks here as a process for the reaper to find.
+// Package variables initialize before any init, so the child never reaches the
+// agent-pane guard or TestMain. /bin/sleep would not do: darwin can withhold a
+// system binary's environment.
+var _ = parkAsReapTarget()
+
+func parkAsReapTarget() bool {
+	if os.Getenv(reapTargetEnv) == "" {
+		return false
+	}
+	fmt.Println("ready")
+	time.Sleep(time.Minute)
+	os.Exit(0)
+	return true
+}
+
+// startReapTarget runs a child whose argv names a CLI ("goose", so no real CLI
+// is needed) and whose environment names agentName.
+func startReapTarget(t *testing.T, agentName string) *exec.Cmd {
+	t.Helper()
+	cmd := exec.Command(os.Args[0])
+	cmd.Args = []string{"goose"}
+	cmd.Env = []string{"HIVE_AGENT=" + agentName, reapTargetEnv + "=1"}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatalf("stdout pipe: %v", err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("could not start target process: %v", err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _, _ = cmd.Process.Wait() })
+	if _, err := bufio.NewReader(stdout).ReadString('\n'); err != nil {
+		t.Fatalf("target process never came up: %v", err)
+	}
+	return cmd
+}
+
+// TestReapAgentCLI_KillsMarkedProcess verifies, against the host's real process
+// table, that reapAgentCLI kills a CLI carrying the agent's HIVE_AGENT marker
+// and leaves another agent's alone.
+func TestReapAgentCLI_KillsMarkedProcess(t *testing.T) {
 	m := NewManager(map[string]config.AgentConfig{
 		"scanner":   {Backend: "claude"},
 		"scanner-2": {Backend: "claude"},
 	}, discardLogger(), ProjectContext{})
 
-	// Long-lived process whose cmdline contains "goose" (a CLI marker) tagged as
-	// belonging to "scanner". Using goose avoids needing a real claude binary.
-	target := exec.Command("goose", "3600")
-	target.Path = "/bin/sleep" // exec the real sleep; argv[0] still carries "goose"
-	target.Args = []string{"goose", "3600"}
-	target.Env = []string{"HIVE_AGENT=scanner", "PATH=/usr/bin:/bin"}
-	if err := target.Start(); err != nil {
-		t.Skipf("could not start target process: %v", err)
-	}
-	defer func() { _ = target.Process.Kill() }()
-
-	// Decoy belonging to a different agent must NOT be reaped.
-	decoy := exec.Command("goose", "3600")
-	decoy.Path = "/bin/sleep"
-	decoy.Args = []string{"goose", "3600"}
-	decoy.Env = []string{"HIVE_AGENT=scanner-2", "PATH=/usr/bin:/bin"}
-	if err := decoy.Start(); err != nil {
-		t.Skipf("could not start decoy process: %v", err)
-	}
-	defer func() { _ = decoy.Process.Kill() }()
-
-	// Give /proc time to expose the new PIDs' cmdline/environ.
-	time.Sleep(200 * time.Millisecond)
+	target := startReapTarget(t, "scanner")
+	decoy := startReapTarget(t, "scanner-2")
 
 	agent := m.agents["scanner"]
 	reaped := m.reapAgentCLI(agent)
@@ -113,6 +129,44 @@ func TestReapAgentCLI_KillsMarkedProcess(t *testing.T) {
 	// the exact agent, never another agent sharing the dev UID.
 	if !processAlive(decoy.Process.Pid) {
 		t.Errorf("decoy pid %d (scanner-2) was killed; reaper matched wrong agent", decoy.Process.Pid)
+	}
+}
+
+func TestParseProcArgs2(t *testing.T) {
+	buf := func(argc uint32, rest string) []byte {
+		return append(binary.NativeEndian.AppendUint32(nil, argc), rest...)
+	}
+	cases := []struct {
+		name             string
+		in               []byte
+		cmdline, environ string
+		ok               bool
+	}{
+		{
+			name:    "padded path, argv, environment, trailing kernel strings",
+			in:      buf(2, "/usr/bin/node\x00\x00\x00node\x00claude\x00A=1\x00HIVE_AGENT=scanner\x00\x00ptr_munge=\x00"),
+			cmdline: "node claude", environ: "A=1\x00HIVE_AGENT=scanner", ok: true,
+		},
+		{
+			name:    "empty argument does not end argv",
+			in:      buf(3, "/x\x00claude\x00-p\x00\x00HIVE_AGENT=scanner\x00\x00"),
+			cmdline: "claude -p ", environ: "HIVE_AGENT=scanner", ok: true,
+		},
+		{
+			name:    "argument is never read as environment",
+			in:      buf(2, "/x\x00claude\x00HIVE_AGENT=scanner\x00"),
+			cmdline: "claude HIVE_AGENT=scanner", ok: true,
+		},
+		{name: "argc past the buffer", in: buf(9, "/x\x00claude\x00")},
+		{name: "unterminated path", in: buf(1, "/x")},
+		{name: "short", in: []byte{1, 0}},
+	}
+	for _, c := range cases {
+		cmdline, environ, ok := parseProcArgs2(c.in)
+		if cmdline != c.cmdline || environ != c.environ || ok != c.ok {
+			t.Errorf("%s: parseProcArgs2 = %q, %q, %v; want %q, %q, %v",
+				c.name, cmdline, environ, ok, c.cmdline, c.environ, c.ok)
+		}
 	}
 }
 

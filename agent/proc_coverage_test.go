@@ -11,12 +11,13 @@ import (
 	"github.com/hivecommons/crux/config"
 )
 
-// withFakeProc redirects procRoot to a temp dir for the duration of a test.
+// withFakeProc redirects procRoot to a temp dir, and makes the reaper scan it
+// on any host, for the duration of a test.
 func withFakeProc(t *testing.T, dir string) {
 	t.Helper()
-	orig := procRoot
-	procRoot = dir
-	t.Cleanup(func() { procRoot = orig })
+	orig, origScan := procRoot, processScan
+	procRoot, processScan = dir, scanProcFS
+	t.Cleanup(func() { procRoot, processScan = orig, origScan })
 }
 
 // writeProcEntry creates a fake /proc/<pid>/ dir with cmdline, environ, and
