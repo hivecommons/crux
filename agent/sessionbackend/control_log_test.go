@@ -194,6 +194,13 @@ func TestStopLogsControlSocketStop(t *testing.T) {
 // TestControlMetricsRecordBoundedAttributes: the counters export one request
 // count per bounded op — never a client-supplied op string verbatim — and a
 // bare accept-failure count.
+// distinctOf builds a Distinct key; NewSet returns a value and Equivalent has a
+// pointer receiver in this otel version, so it cannot be chained.
+func distinctOf(kvs ...attribute.KeyValue) attribute.Distinct {
+	set := attribute.NewSet(kvs...)
+	return set.Equivalent()
+}
+
 func TestControlMetricsRecordBoundedAttributes(t *testing.T) {
 	reader := sdkmetric.NewManualReader()
 	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
@@ -212,12 +219,12 @@ func TestControlMetricsRecordBoundedAttributes(t *testing.T) {
 	}
 	want := map[string]map[attribute.Distinct]int64{
 		controlRequestsMetric: {
-			attribute.NewSet(attrOp.String("info")).Equivalent():         1,
-			attribute.NewSet(attrOp.String("capture")).Equivalent():      2,
-			attribute.NewSet(attrOp.String(controlOpOther)).Equivalent(): 1,
+			distinctOf(attrOp.String("info")):         1,
+			distinctOf(attrOp.String("capture")):      2,
+			distinctOf(attrOp.String(controlOpOther)): 1,
 		},
 		controlAcceptErrorsMetric: {
-			attribute.NewSet().Equivalent(): 1,
+			distinctOf(): 1,
 		},
 	}
 	seen := map[string]bool{}
