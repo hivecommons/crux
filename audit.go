@@ -81,6 +81,9 @@ const (
 //
 // Implementations must be safe for concurrent use and must not block: the
 // agent manager calls Record while holding its mutex on the launch path.
+//
+// A sink whose writes can fail should also implement ErrorAuditSink, or the
+// failures stay invisible. Emitters deliver through EmitAudit.
 type AuditSink interface {
 	// Record persists one lifecycle event. actor is the responsible user, or
 	// "system" for hive-originated events. fields carries structured context

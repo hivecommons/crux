@@ -161,8 +161,9 @@ type Service struct {
 	// ReadSignals still reads what an earlier process wrote.
 	Signals *signals.Book
 	// Logger receives the run lifecycle's Warn lines — a run that failed,
-	// timed out or was left unfinished by a restart, and for a step whose
-	// record or transcript could not be saved; nil discards.
+	// timed out or was left unfinished by a restart, a step whose record or
+	// transcript could not be saved, and a runner turn signal that could
+	// not be appended; nil discards.
 	Logger *slog.Logger
 
 	mu     sync.Mutex
@@ -656,26 +657,6 @@ func (s *Service) execute(ctx context.Context, id string, p plan, a *active) {
 		d.Stdout, d.StdoutTruncatedAt = stdout, stdoutCut
 		d.Stderr, d.StderrTruncatedAt = stderr, stderrCut
 	})
-}
-
-// signal appends a runner signal to run id; a failure is dropped, because
-// signals report on the run and must never stop it.
-func (s *Service) signal(id, kind, message string, data json.RawMessage) {
-	if s.Signals == nil {
-		return
-	}
-	_, _ = s.Signals.Append(id, s.Store.Path(id), signals.Signal{Kind: kind, Source: api.SignalSourceRunner, Message: message, Data: data})
-}
-
-// signalDone appends the run's done signal: its terminal status, the exit
-// code when one was read and whether it timed out, with the reason as the
-// message.
-func (s *Service) signalDone(id string, d api.SignalDoneData, reason string) {
-	raw, err := json.Marshal(d)
-	if err != nil {
-		return
-	}
-	s.signal(id, api.SignalDone, reason, raw)
 }
 
 // commandStarted appends the dispatched command to the run's command log

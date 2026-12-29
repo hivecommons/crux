@@ -1,0 +1,4 @@
+# aider --version
+aider 0.86.2
+# /run ls /nonexistent with a tty
+{"agent":"rf-harness","backend":"aider","time":"2026-12-29T18:04:01+00:00","raw_command":"ls /nonexistent","exit_code":2,"failed":true,"route":"aider_bashrc"}

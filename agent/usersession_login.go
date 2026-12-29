@@ -400,15 +400,14 @@ func (r *UserSessionRuntime) syncClaudeLogin(id, trigger string, mode sessionLog
 }
 
 // loginAudit is the audit function of a session login check made by the
-// runtime, nil when no sink is installed.
+// runtime.
 func (r *UserSessionRuntime) loginAudit() func(string, map[string]any) {
 	r.auditMu.Lock()
 	sink := r.auditSink
 	r.auditMu.Unlock()
-	if sink == nil {
-		return nil
+	return func(action string, fields map[string]any) {
+		crux.EmitAudit(r.logger, sink, auditActorSystem, action, "", fields)
 	}
-	return func(action string, fields map[string]any) { sink.Record(auditActorSystem, action, "", fields) }
 }
 
 // ---- manager side

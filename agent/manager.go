@@ -732,7 +732,7 @@ type Manager struct {
 	// auditSink, when set, receives agent lifecycle events (start, stop,
 	// launch failure, backend/model change) for durable, queryable recording
 	// in the dashboard's audit store. Nil in tests / non-dashboard setups, in
-	// which case every audit call is a no-op. See pkg/agent/audit.go for why
+	// which case records are only counted as no_sink. See pkg/agent/audit.go for why
 	// this is an injected interface rather than a direct pkg/dashboard import,
 	// and why it is an atomic.Pointer rather than m.mu-guarded state.
 	auditSink atomic.Pointer[AuditSink]

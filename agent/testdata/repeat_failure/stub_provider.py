@@ -10,7 +10,9 @@ RF_EXTRA_ARGS, a JSON object, adds arguments to the tool call next to
 `command` (a CLI whose shell tool requires more fields).
 
 A POST to a path ending in /responses is answered in the OpenAI Responses
-streaming format instead (Muse Code); a request that does not offer the tool
+streaming format instead (Muse Code), and one ending in /messages in the
+Anthropic Messages format (Claude Code, which also gets a token count from
+/messages/count_tokens); in both, a request that does not offer the tool
 (a background helper agent) answers with plain text.
 """
 import json
@@ -48,8 +50,15 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         req = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))) or b"{}")
-        if self.path.rstrip("/").endswith("/responses"):
+        path = self.path.split("?", 1)[0].rstrip("/")
+        if path.endswith("/responses"):
             self.responses_api(req)
+            return
+        if path.endswith("/messages/count_tokens"):
+            self.send_json({"input_tokens": 1})
+            return
+        if path.endswith("/messages"):
+            self.messages_api(req)
             return
         answered = any(m.get("role") == "tool" for m in req.get("messages", []))
         if answered:
@@ -106,6 +115,53 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         for seq, ev in enumerate(events):
             ev["sequence_number"] = seq
+            self.wfile.write(b"event: " + ev["type"].encode() + b"\ndata: " + json.dumps(ev).encode() + b"\n\n")
+        self.wfile.flush()
+
+    def send_json(self, obj):
+        body = json.dumps(obj).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def messages_api(self, req):
+        offered = any(t.get("name") == TOOL for t in req.get("tools", []))
+        answered = not offered or any(
+            isinstance(b, dict) and b.get("type") == "tool_result"
+            for m in req.get("messages", []) if isinstance(m.get("content"), list)
+            for b in m["content"])
+        if answered:
+            block = {"type": "text", "text": "DONE"}
+        else:
+            block = {"type": "tool_use", "id": "toolu_rf_1", "name": TOOL,
+                     "input": dict(EXTRA_ARGS, command=COMMAND)}
+        stop = "end_turn" if answered else "tool_use"
+        msg = {"id": "msg_rf_1", "type": "message", "role": "assistant", "model": MODEL,
+               "content": [block], "stop_reason": stop, "stop_sequence": None,
+               "usage": {"input_tokens": 1, "output_tokens": 1}}
+        if not req.get("stream"):
+            self.send_json(msg)
+            return
+        if answered:
+            start, delta = dict(block, text=""), {"type": "text_delta", "text": block["text"]}
+        else:
+            start = dict(block, input={})
+            delta = {"type": "input_json_delta", "partial_json": json.dumps(block["input"])}
+        events = [
+            {"type": "message_start", "message": dict(msg, content=[], stop_reason=None)},
+            {"type": "content_block_start", "index": 0, "content_block": start},
+            {"type": "content_block_delta", "index": 0, "delta": delta},
+            {"type": "content_block_stop", "index": 0},
+            {"type": "message_delta", "delta": {"stop_reason": stop, "stop_sequence": None},
+             "usage": {"output_tokens": 1}},
+            {"type": "message_stop"},
+        ]
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        for ev in events:
             self.wfile.write(b"event: " + ev["type"].encode() + b"\ndata: " + json.dumps(ev).encode() + b"\n\n")
         self.wfile.flush()
 

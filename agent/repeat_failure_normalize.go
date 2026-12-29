@@ -28,6 +28,12 @@ var defaultRepeatFailureExclusions = []string{"gh pr checks", "gh run watch"}
 var (
 	// Claude Code: source <snapshot> && eval '<cmd>' \< /dev/null && pwd -P >| <cwd-file>
 	claudeWrapperRe = regexp.MustCompile(`(?s)^source\s+\S+\s+&&\s+(?:\S+=\S+\s+)*eval\s+'(.*)'(?:\s+\\?<\s*/dev/null)?(?:\s+&&\s+pwd\s+-P\s+>\|?\s*\S+)?\s*$`)
+	// Claude Code 2.1.358 puts a preamble before the eval, starting with
+	// `source <snapshot>`, or `${BASH_VERSINFO+false}` when there is no
+	// snapshot, and writes each ' in <cmd> as '"'"'. A long command's record
+	// is cut to fit one line, so the tail is matched separately.
+	claudePreambleRe = regexp.MustCompile(`(?s)^(?:source\s|\$\{BASH_VERSINFO\+false\}).*?\\builtin shopt -u extglob failglob .*?\s&&\s+eval\s+'(.*)$`)
+	claudeTailRe     = regexp.MustCompile(`'(?:\s+<\s*/dev/null)?\s+&&\s+pwd\s+-P\s+>\|\s*\S*claude-\w+-cwd$`)
 	// Gemini CLI: { <cmd>; }; __code=$?; pgrep -g 0 >/tmp/... 2>&1; exit $__code;
 	// optionally preceded by a `shopt ...;` preamble.
 	geminiWrapperRe = regexp.MustCompile(`(?s)^(?:shopt\s[^;]*;\s*)?\{\s*(.*?);?\s*\};\s*__code=\$\?;.*\bexit\s+\$__code;?\s*$`)
@@ -47,6 +53,8 @@ func NormalizeRepeatFailureCommand(raw string) string {
 	cmd := strings.TrimSpace(raw)
 	if m := claudeWrapperRe.FindStringSubmatch(cmd); m != nil {
 		cmd = strings.ReplaceAll(m[1], `'\''`, `'`)
+	} else if m := claudePreambleRe.FindStringSubmatch(cmd); m != nil {
+		cmd = strings.ReplaceAll(claudeTailRe.ReplaceAllString(m[1], ""), `'"'"'`, `'`)
 	} else if m := geminiWrapperRe.FindStringSubmatch(cmd); m != nil {
 		cmd = m[1]
 	}
