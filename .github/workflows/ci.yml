@@ -75,17 +75,21 @@ jobs:
         # package-level ok/coverage lines identical (the floors gate parses
         # them unchanged) and puts the --- SKIP markers in the log, which the
         # skip-accounting gate in the coverage job diffs against its baseline
-        # (#248): a test that never runs must not read as green.
+        # (#248): a test that never runs must not read as green. The macOS
+        # leg's log gets its own name: the gates score it apart from the
+        # Linux one (#453).
+        env:
+          TEST_LOG: ${{ runner.os == 'macOS' && 'test-rest-darwin.log' || 'test-rest.log' }}
         run: |
           # shellcheck disable=SC2046
-          go test -short -race -count=1 -timeout 20m -cover -v $(go list ./... | grep -v '/agent$') 2>&1 | tee test-rest.log
+          go test -short -race -count=1 -timeout 20m -cover -v $(go list ./... | grep -v '/agent$') 2>&1 | tee "$TEST_LOG"
           exit "${PIPESTATUS[0]}"
       - name: Upload test log for the coverage gate
-        if: ${{ always() && runner.os == 'Linux' }}
+        if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: test-log-rest
-          path: test-rest.log
+          name: test-log-rest${{ runner.os == 'macOS' && '-darwin' || '' }}
+          path: test-rest*.log
           if-no-files-found: error
           retention-days: 1
 
@@ -164,19 +168,19 @@ jobs:
         # the coverage job (#248) without changing the coverage lines.
         env:
           HIVE_TEST_REQUIRE_BEHAVIOURAL: '1'
+          TEST_LOG: ${{ runner.os == 'macOS' && 'test-agent-darwin.log' || 'test-agent.log' }}
         run: |
-          go test -short -race -count=1 -timeout 35m -cover -v ./agent/... 2>&1 | tee test-agent.log
+          go test -short -race -count=1 -timeout 35m -cover -v ./agent/... 2>&1 | tee "$TEST_LOG"
           exit "${PIPESTATUS[0]}"
       - name: Upload test log for the coverage gate
-        # Linux-only, like the build job's test-rest.log upload: two matrix
-        # legs cannot upload the same artifact name, and the gate wants
-        # exactly one log per package so its worst-state-per-package score
-        # is unchanged (a macOS log would add darwin-skipped coverage).
-        if: ${{ always() && runner.os == 'Linux' }}
+        # One artifact name per leg. The gates score each platform's logs in
+        # a run of their own, so a darwin figure never merges into the Linux
+        # worst-state score (#453).
+        if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: test-log-agent
-          path: test-agent.log
+          name: test-log-agent${{ runner.os == 'macOS' && '-darwin' || '' }}
+          path: test-agent*.log
           if-no-files-found: error
           retention-days: 1
 
@@ -399,6 +403,9 @@ jobs:
     # sessionbackend is scored conservatively across both denominators.
     # The same downloaded logs also feed the test-skip gate (#248): a skip reads
     # as ok to the floors, so skips are diffed against .github/test-skip-baseline.txt.
+    # The macOS legs' logs (*-darwin.log) are the only ones that compile the
+    # darwin and !linux files, so both gates run a second time over them alone,
+    # with GOOS=darwin (#453).
     name: coverage floors
     needs: [build, test-agent, libghostty]
     if: ${{ !cancelled() }}
@@ -432,6 +439,19 @@ jobs:
         # whose skips must not hide behind the other lanes' green. Stale
         # baseline entries are reported as cleanup hints, not failures.
         run: bash .github/scripts/check-test-skips.sh logs/test-rest.log logs/test-agent.log logs/test-libghostty.log
+      - name: Check per-package coverage on darwin
+        # Same floors, on the macOS legs' own denominator (#453).
+        run: GOOS=darwin bash .github/scripts/coverage-floors.sh logs/test-rest-darwin.log logs/test-agent-darwin.log
+      - name: Check darwin test skips against the baselines
+        # Also reads .github/test-skip-baseline-darwin.txt, which the Linux
+        # run above does not.
+        run: GOOS=darwin bash .github/scripts/check-test-skips.sh logs/test-rest-darwin.log logs/test-agent-darwin.log
+      - name: Conditional-build gate self-test
+        run: bash .github/scripts/test-check-conditional-builds.sh
+      - name: Account for conditionally compiled files
+        # #453: every non-test .go file compiles in a build one of the gates
+        # above scores, or says in the baseline why it does not.
+        run: bash .github/scripts/check-conditional-builds.sh
 
   lint:
     name: golangci-lint
@@ -635,7 +655,10 @@ jobs:
         run: |
           set -euo pipefail
           shellcheck --version
-          shellcheck -S warning .github/scripts/*.sh scripts/smoke.sh forgejwt/testdata/forgejo-live.sh sandbox/substrateapi/generate.sh
+          shellcheck -S warning .github/scripts/*.sh scripts/smoke.sh forgejwt/testdata/forgejo-live.sh \
+            sandbox/substrateapi/generate.sh \
+            agent/testdata/repeat_failure/copilot/record.sh agent/testdata/repeat_failure/muse/run.sh \
+            agent/testdata/repeat_failure/omp/run.sh agent/testdata/repeat_failure/openhands/run.sh
 
   smoke:
     name: smoke crux serve (${{ matrix.os }})

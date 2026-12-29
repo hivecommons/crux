@@ -720,6 +720,9 @@ a refusal.
   Hive-coupled plumbing, same scope as `inference`.
 - `watsonx`: swaps an IBM Cloud API key for a short-lived IAM token.
   Hive-coupled plumbing, same scope as `inference`.
+- `taskmcp`: the read-only, task-scoped MCP handler and wire types a host
+  serves to its agents. Hive-coupled plumbing, not supported surface: nothing
+  in crux mounts it (see [`docs/task-mcp.md`](docs/task-mcp.md)).
 - `watchdog`: the per-agent liveness and readiness loop that heals stalls.
 - `trajectory`: a second-model check that an agent is still on task.
 - `logscrub`: a log handler that masks tokens and other secrets.

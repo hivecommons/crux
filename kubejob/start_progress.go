@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -158,7 +157,7 @@ func (l *Launcher) pullMarker(ctx context.Context, ns, pod, waitingReason string
 	raw, err := l.do(ctx, http.MethodGet, path, nil)
 	if err != nil {
 		eventsUnreadable.Do(func() {
-			slog.Warn("kubejob: cannot list the kick pod's events, so the start grace cannot see an image pull and stays at its base (grant get and list on events, deploy/k8s/sandbox-job-rbac.yaml)", "err", err)
+			l.log().Warn("kubejob: cannot list the kick pod's events, so the start grace cannot see an image pull and stays at its base (grant get and list on events, deploy/k8s/sandbox-job-rbac.yaml)", "err", err)
 		})
 		return pullActivity{}
 	}

@@ -231,14 +231,14 @@ func Resolve(ctx context.Context, req ToolRequest, acmmLevel int, agentId AgentI
 	return v
 }
 
-// EvaluateAndAudit runs Resolve and emits the verdict to the provided AuditSink if configured.
+// EvaluateAndAudit runs Resolve and emits the verdict to the provided AuditSink
+// if configured, through crux.EmitAudit: a verdict with no sink, or one whose
+// sink reports a failed write, is counted and never changes the verdict.
 func EvaluateAndAudit(ctx context.Context, req ToolRequest, acmmLevel int, agentId AgentIdentity, scanner SecurityScanner, sink crux.AuditSink, actor string) Verdict {
 	v := Resolve(ctx, req, acmmLevel, agentId, scanner)
-	if sink != nil {
-		if actor == "" {
-			actor = "system"
-		}
-		sink.Record(actor, crux.AuditToolApproval, agentId.Name, v.AuditFields())
+	if actor == "" {
+		actor = "system"
 	}
+	crux.EmitAudit(nil, sink, actor, crux.AuditToolApproval, agentId.Name, v.AuditFields())
 	return v
 }

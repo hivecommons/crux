@@ -143,6 +143,12 @@ func TestSandboxRunMetricsRecordBoundedAttributes(t *testing.T) {
 	sm.record(SandboxKickResult{TimedOut: true, TimeoutPhase: "scheduling (waiting for a node: port is already allocated)", PRWithheld: "agent reported failure"},
 		errors.New("sandbox kick timed out"), false)
 	sm.record(SandboxKickResult{}, context.Canceled, true)
+	// The launcher's failure reason labels a failed run, collapsed to "other"
+	// outside the enum, and never a cancelled one (#488).
+	unhealthy := SandboxKickResult{Sandbox: sandbox.Result{Node: "n1", FailReason: sandbox.FailReasonNodeUnhealthy}}
+	sm.record(unhealthy, errors.New("sandbox: node_unhealthy"), false)
+	sm.record(unhealthy, context.Canceled, true)
+	sm.record(SandboxKickResult{Sandbox: sandbox.Result{FailReason: "a reason this label does not know"}}, errors.New("x"), false)
 
 	// Set.Equivalent has a pointer receiver, so the sets need named locals
 	// before the map literal can key off their equivalents.
@@ -158,10 +164,20 @@ func TestSandboxRunMetricsRecordBoundedAttributes(t *testing.T) {
 	cancelled := attribute.NewSet(
 		attrKickOutcome.String(sandboxRunCancelled),
 	)
+	nodeUnhealthy := attribute.NewSet(
+		attrKickOutcome.String(sandboxRunFailed),
+		attrSandboxFailReason.String(sandbox.FailReasonNodeUnhealthy),
+	)
+	unknownReason := attribute.NewSet(
+		attrKickOutcome.String(sandboxRunFailed),
+		attrSandboxFailReason.String(sandboxFailReasonOther),
+	)
 	want := map[attribute.Distinct]int64{
-		pushed.Equivalent():    1,
-		withheld.Equivalent():  1,
-		cancelled.Equivalent(): 1,
+		pushed.Equivalent():        1,
+		withheld.Equivalent():      1,
+		cancelled.Equivalent():     2,
+		nodeUnhealthy.Equivalent(): 1,
+		unknownReason.Equivalent(): 1,
 	}
 	got := collectSandboxRunOutcomes(t, reader)
 	if len(got) != len(want) {
@@ -365,7 +381,10 @@ func TestSandboxRunInfraFailureLogsError(t *testing.T) {
 	if attrs["name"] != "scanner" || !strings.Contains(attrs["error"], sandbox.FailReasonNodeUnhealthy) {
 		t.Errorf("log line attrs = %v", attrs)
 	}
-	wantSet := attribute.NewSet(attrKickOutcome.String(sandboxRunFailed))
+	wantSet := attribute.NewSet(
+		attrKickOutcome.String(sandboxRunFailed),
+		attrSandboxFailReason.String(sandbox.FailReasonNodeUnhealthy),
+	)
 	got := collectSandboxRunOutcomes(t, reader)
 	if got[wantSet.Equivalent()] != 1 {
 		t.Errorf("failed run count = %d (points %v), want 1", got[wantSet.Equivalent()], got)

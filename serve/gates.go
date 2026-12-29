@@ -239,10 +239,11 @@ func (s *Server) writeGateError(w http.ResponseWriter, err error) {
 	s.writeError(w, status, code, err.Error())
 }
 
-// publishGate relays one durable gate change onto /v1/events, without the
-// context payload, audits an operator override and, for a gate opened for
-// a run, appends the matching turn signal to that run.
+// publishGate logs and meters one durable gate change, relays it onto
+// /v1/events without the context payload, audits an operator override and,
+// for a gate opened for a run, appends the matching turn signal to that run.
 func (s *Server) publishGate(op string, rec gates.Record) {
+	s.observeGate(op, rec)
 	typ := api.EventGateOpened
 	switch op {
 	case gates.OpAnswered:

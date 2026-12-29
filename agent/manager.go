@@ -652,6 +652,7 @@ type Manager struct {
 	claudeAuthToken           string
 	claudeOperatorToken       string                   // HIVE_CLAUDE_OAUTH_TOKEN, read once at construction; a dashboard sign-in never replaces it
 	claudeOperatorModeLogOnce sync.Once                // one-time "re-bridge and watchdog suspended" log for operator-token mode (claude_operator_token_mode.go)
+	rssBudgetUnavailableOnce  sync.Once                // one-time "max_rss_mb not enforced" warning where procRoot is unreadable (session_recycle.go, crux#497)
 	plukLogsDirDeniedWarned   atomic.Bool              // errPlukLogsDirDenied already reported at WARN (pluk_dirs.go, #21173)
 	claudeSharedRefresh       claudeSharedRefreshState // hive's own refresh of the shared Claude login (claude_shared_refresh.go)
 	sessionLogins             sessionLoginCache        // user-session login copies already judged (usersession_login.go)
@@ -732,7 +733,7 @@ type Manager struct {
 	// auditSink, when set, receives agent lifecycle events (start, stop,
 	// launch failure, backend/model change) for durable, queryable recording
 	// in the dashboard's audit store. Nil in tests / non-dashboard setups, in
-	// which case every audit call is a no-op. See pkg/agent/audit.go for why
+	// which case records are only counted as no_sink. See pkg/agent/audit.go for why
 	// this is an injected interface rather than a direct pkg/dashboard import,
 	// and why it is an atomic.Pointer rather than m.mu-guarded state.
 	auditSink atomic.Pointer[AuditSink]

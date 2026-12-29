@@ -187,6 +187,9 @@ func TestPrepareJobKickWiresPreflightAndEvents(t *testing.T) {
 	if o.OnEvent == nil {
 		t.Fatal("the launcher's events are not wired")
 	}
+	if o.Logger != m.logger {
+		t.Error("the launcher does not log through the manager's logger")
+	}
 	if got := JobOptionsFromConfig(*m.sandboxConfig.Job).ScheduleTimeout; got != 2*time.Minute {
 		t.Errorf("schedule timeout = %s, want 2m", got)
 	}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -90,11 +89,11 @@ func (l *Launcher) verifyQuorumAdmission(ctx context.Context, ns string, plan *q
 		return nil
 	}
 	if err := l.probeQuorumJobAdmission(ctx, ns, plan); err != nil {
-		slog.Error("kubejob: refusing the quorum pod: an admission policy is missing its Quorum rules", "namespace", ns, "err", err)
+		l.log().Error("kubejob: refusing the quorum pod: an admission policy is missing its Quorum rules", "namespace", ns, "err", err)
 		return fmt.Errorf("kubejob: quorum pod is refused: %w", err)
 	}
 	if err := l.probeQuorumCopyAdmission(ctx, ns); err != nil {
-		slog.Error("kubejob: refusing the quorum pod: an admission policy is missing its Quorum rules", "namespace", ns, "err", err)
+		l.log().Error("kubejob: refusing the quorum pod: an admission policy is missing its Quorum rules", "namespace", ns, "err", err)
 		return fmt.Errorf("kubejob: quorum pod is refused: %w", err)
 	}
 	quorumAdmissionVerified.Store(key, now)

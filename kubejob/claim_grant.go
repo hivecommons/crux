@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"sync"
 	"time"
@@ -55,7 +54,7 @@ func (l *Launcher) claimOwnsPolicy(ctx context.Context, ns string) bool {
 	}
 	allowed, err := l.mayPatchJobs(ctx, ns)
 	if err != nil {
-		slog.Debug("kubejob: could not check the patch grant on jobs; using the owned NetworkPolicy path", "namespace", ns, "err", err)
+		l.log().Debug("kubejob: could not check the patch grant on jobs; using the owned NetworkPolicy path", "namespace", ns, "err", err)
 		return true
 	}
 	claimGrantChecked.Store(key, claimGrantAnswer{allowed: allowed, at: now})
@@ -64,7 +63,7 @@ func (l *Launcher) claimOwnsPolicy(ctx context.Context, ns string) bool {
 		return true
 	}
 	if _, warned := claimGrantWarned.LoadOrStore(key, struct{}{}); !warned {
-		slog.Warn("kubejob: hive's service account cannot patch jobs, so claim kicks with network: none fall back to an unowned NetworkPolicy deleted by name (needs delete on networkpolicies). To fix it, apply the "+claimNetworkNoneRoleName+" Role and RoleBinding from "+claimNetworkNoneRoleFile+" (hub-provisioned spokes get them from the hub on their next manifest apply)",
+		l.log().Warn("kubejob: hive's service account cannot patch jobs, so claim kicks with network: none fall back to an unowned NetworkPolicy deleted by name (needs delete on networkpolicies). To fix it, apply the "+claimNetworkNoneRoleName+" Role and RoleBinding from "+claimNetworkNoneRoleFile+" (hub-provisioned spokes get them from the hub on their next manifest apply)",
 			"namespace", ns)
 	}
 	return false

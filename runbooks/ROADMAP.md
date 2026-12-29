@@ -886,6 +886,41 @@ rely on for routing, logging in and token exchange — and folds into
 whatever stability bar #251 has by then set for the four mechanisms.
 Until then it stays plumbing.
 
+## The task MCP stays Hive-coupled
+
+The `taskmcp` package — the streamable-HTTP handler and wire types for the
+`task_context`, `related_work`, `ci_health`, `context_bundle`,
+`repo_conventions`, `dependencies`, `history` and `knowledge` tools — and the
+agent wiring that gives the server to a launch are runtime-level wiring, like
+the two layers above, not a mechanism and not supported surface. This section
+is the record of that decision
+([#491](https://github.com/hivecommons/crux/issues/491), option A of that
+issue).
+
+It is the transport for Hive's contributor-agent context. Hive mounts the
+handler, implements `taskmcp.Provider`, authenticates callers and owns the data
+served; nothing in crux mounts it, and a plain `crux run` does not turn it on.
+Its wire types name assignments, claims, leases, hold and level-gate policy and
+standby lanes, which "Non-goals" keeps out of crux. They are Hive's policy
+crossing the wire: crux assigns, claims and leases nothing, and carrying these
+shapes does not make them crux concepts.
+
+The package is therefore outside every stability promise in this document: the
+additive-only versioning rule, the vocabulary and dependency gates and the
+stability bar all cover the four mechanisms only. The exported types, the
+`Provider` interface and the wire shapes may change between releases. That does
+not remove the capability Hive requires of a platform
+([`platform-primitives.md`](../docs/platform-primitives.md), R35), and it does
+not relax the launch token handling: scrubbing the token from pane text is a
+safety behaviour, not an API promise.
+
+Splitting a neutral MCP transport from Hive's data types (option B) and
+promoting the package to supported surface (option C) were not taken: no second
+consumer exists for either. The bar for revisiting this is the admission test's
+"Second consumer" row: a named consumer that is not Hive, with a tracked
+commitment to adopt the task MCP. The contract record is
+[`docs/task-mcp.md`](../docs/task-mcp.md).
+
 ## Sequencing
 
 This section originally opened with a gate: "Do not widen the surface yet."

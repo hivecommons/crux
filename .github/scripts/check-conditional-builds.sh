@@ -2,12 +2,13 @@
 # check-conditional-builds.sh - fail-closed accounting for conditionally
 # compiled Go files (crux#453).
 #
-# The coverage floors and the skip gate read only Linux logs (default build
-# and the libghostty-tagged build). A statement that compiles in neither
-# build enters no scored denominator, so no gate sees it. This gate makes that
-# visible: every non-test .go file carrying a build constraint (a //go:build
-# line or a _darwin/_windows/... filename suffix) must either compile in a
-# scored build, or have a justified line in the checked-in baseline.
+# The coverage floors and the skip gate read the logs of three builds: Linux,
+# Linux with -tags libghostty, and darwin. A statement that compiles in none of
+# them enters no scored denominator, so no gate sees it. This gate makes that
+# visible: every non-test .go file must compile in a scored build, or have a
+# justified line in the checked-in baseline. `go list` decides what each build
+# compiles, so build lines and GOOS/GOARCH filename suffixes mean here exactly
+# what they mean to the lanes.
 #
 #   - a file that compiles in a scored build needs nothing;
 #   - an unscored file with no baseline entry FAILS: score it (feed its lane's
@@ -20,7 +21,8 @@
 # Blank lines and whole-line # comments are ignored; sorted LC_ALL=C.
 #
 # Usage: .github/scripts/check-conditional-builds.sh   (run from the module root)
-# Exit 0 = all accounted for, 1 = gate failed, 2 = usage or malformed baseline.
+# Exit 0 = all accounted for, 1 = gate failed, 2 = usage, malformed baseline or
+# a failed `go list`.
 set -euo pipefail
 
 BASELINE=".github/conditional-build-baseline.txt"
@@ -36,50 +38,44 @@ while IFS= read -r line || [ -n "$line" ]; do
   baselined["${line%% *}"]=1
 done <"$BASELINE"
 
-# scored FILE: succeeds when the file compiles in a Linux default build or the
-# Linux libghostty-tagged build, the only builds whose logs the gates consume.
-scored() {
-  local f="$1" base expr
-  base="$(basename "$f" .go)"
-  case "$base" in
-    *_darwin | *_windows | *_freebsd | *_netbsd | *_openbsd | *_plan9 | *_solaris | *_js | *_wasip1) return 1 ;;
-  esac
-  expr="$(grep -m1 '^//go:build ' "$f" || true)"
-  [ -n "$expr" ] || return 0
-  expr="${expr#//go:build }"
-  local gh
-  for gh in 0 1; do
-    local e
-    e="$(sed -E 's/[A-Za-z_][A-Za-z0-9_.]*/ & /g' <<<"$expr" |
-      awk -v gh="$gh" '{ for (i = 1; i <= NF; i++) { t = $i
-        if (t == "linux" || t == "unix") $i = 1
-        else if (t == "libghostty") $i = gh
-        else if (t ~ /^[A-Za-z_]/) $i = 0 } print }')"
-    if [ "$(( e ))" -ne 0 ] 2>/dev/null; then return 0; fi
-  done
-  return 1
+root="$(go list -m -f '{{.Dir}}')" && module="$(go list -m)" ||
+  { echo "::error::go list -m failed (run from the module root)" >&2; exit 2; }
+declare -A compiled=()
+
+# scored_build GOOS GOARCH TAGS PATTERN...: marks the files one scored build
+# compiles. CGO is on, as on the native runner that runs the lane.
+scored_build() {
+  local goos="$1" goarch="$2" tags="$3" files f
+  shift 3
+  files="$(GOOS="$goos" GOARCH="$goarch" CGO_ENABLED=1 go list -tags "$tags" \
+    -f '{{$d := .Dir}}{{range .GoFiles}}{{$d}}/{{.}}{{"\n"}}{{end}}{{range .CgoFiles}}{{$d}}/{{.}}{{"\n"}}{{end}}' "$@")" ||
+    { echo "::error::go list failed for $goos/$goarch tags='$tags'" >&2; exit 2; }
+  while IFS= read -r f; do
+    [ -z "$f" ] || compiled["${f#"$root"/}"]=1
+  done <<<"$files"
 }
 
+# The lanes in .github/workflows/ci.yml whose logs the gates read; keep the two
+# in step. The libghostty lane tests only the packages listed for it.
+scored_build linux amd64 "" ./...
+scored_build linux amd64 libghostty "$module"/agent/sessionbackend/... "$module"/agent/tmuxcompat/... "$module"/cmd/crux-tmux/...
+scored_build darwin arm64 "" ./...
+
 fail=0
-declare -A seen=()
+# The go tool ignores testdata, vendor and names starting with . or _.
 while IFS= read -r f; do
   f="${f#./}"
-  base="$(basename "$f" .go)"
-  constrained=0
-  grep -q '^//go:build ' "$f" && constrained=1
-  case "$base" in *_darwin | *_windows | *_freebsd | *_netbsd | *_openbsd | *_plan9 | *_solaris | *_js | *_wasip1) constrained=1 ;; esac
-  [ "$constrained" -eq 1 ] || continue
-  seen["$f"]=1
-  if scored "$f"; then
+  if [ -n "${compiled[$f]:-}" ]; then
     [ -z "${baselined[$f]:-}" ] || echo "hint: $f is scored now; drop its baseline entry"
   elif [ -z "${baselined[$f]:-}" ]; then
     echo "::error file=$f::compiles in no scored build and has no baseline entry in $BASELINE"
     fail=1
   fi
-done < <(find . -name '*.go' ! -name '*_test.go' ! -path './.git/*' ! -path './vendor/*' | LC_ALL=C sort)
+done < <(find . -mindepth 1 \( -name testdata -o -name vendor -o -name '.*' -o -name '_*' \) -prune \
+  -o -type f -name '*.go' ! -name '*_test.go' -print | LC_ALL=C sort)
 
 for f in "${!baselined[@]}"; do
-  [ -n "${seen[$f]:-}" ] || echo "hint: baseline entry $f matches no constrained file; remove it"
+  [ -f "$f" ] || echo "hint: baseline entry $f matches no file; remove it"
 done
 
 if [ "$fail" -ne 0 ]; then

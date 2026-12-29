@@ -54,8 +54,9 @@ func (m *Manager) SetAuditSink(sink AuditSink) {
 }
 
 // audit records a lifecycle event to the durable audit store, if one is
-// installed. It is deliberately a no-op when no sink is set rather than an
-// error: audit recording must never be able to fail an agent operation.
+// installed. A missing or failing sink is counted (and a failure logged) by
+// crux.EmitAudit rather than returned: audit recording must never be able to
+// fail an agent operation.
 //
 // Stored/read via atomic.Pointer rather than under m.mu for the same reason as
 // isGatewayBackend and bobAPIKeyResolver: this is called from the launch path
@@ -69,11 +70,11 @@ func (m *Manager) audit(action, agentName string, fields map[string]any) {
 // auditWithActor is audit with an explicit responsible user, for the paths
 // where an operator's identity is known (dashboard-initiated switches).
 func (m *Manager) auditWithActor(actor, action, agentName string, fields map[string]any) {
-	p := m.auditSink.Load()
-	if p == nil || *p == nil {
-		return
+	var sink AuditSink
+	if p := m.auditSink.Load(); p != nil {
+		sink = *p
 	}
-	(*p).Record(actor, action, agentName, fields)
+	crux.EmitAudit(m.logger, sink, actor, action, agentName, fields)
 }
 
 // auditFields builds a fields map from alternating key/value pairs; see

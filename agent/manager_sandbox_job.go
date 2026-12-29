@@ -100,6 +100,8 @@ func (m *Manager) prepareJobKickLocked(launcher sandbox.Launcher, agent *AgentPr
 	kl.Options.SetupTotalTimeout = time.Duration(setup.TotalTimeoutS) * time.Second
 	name := agent.Name
 	kl.Options.OnEvent = func(e kubejob.Event) { m.onJobEvent(name, e) }
+	// The manager's logger carries the host's level and OTel logs bridge.
+	kl.Options.Logger = m.logger
 }
 
 // onJobEvent records what the launcher reports while a Job is placed: the

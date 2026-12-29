@@ -1,5 +1,9 @@
 // Package authz is the seam for the authorization decision point described in
-// src/docs/design/authorization-decision-point.md (RFC #18988).
+// docs/authz-shadow-seam.md (this repository's design record and phase
+// status). The full proposal it is phase 0/1 of lives in Hive's v6 tree
+// (src/docs/design/authorization-decision-point.md, RFC #18988 — closed by
+// the close-on-merge automation, not by an enforcement decision); the seam's
+// next step is owned by this repository's keep/drop tracker (issue #483).
 //
 // This is phase 0/1 of that design and it is SHADOW MODE ONLY:
 //
@@ -71,7 +75,7 @@ const KindBranchPush = "branch_push"
 const ForgeGitHub = "github"
 
 // Reason codes. Codes that exist in the proxy keep their spelling (see
-// src/crux/proxy/denial_message.go); the ones below are new and namespaced
+// proxy/denial_message.go); the ones below are new and namespaced
 // to the broker or the seam.
 const (
 	// ReasonOK is the reason on an allow.

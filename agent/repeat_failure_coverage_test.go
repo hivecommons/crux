@@ -96,6 +96,33 @@ func TestRepeatFailureCoverageRowsAreHonest(t *testing.T) {
 	}
 }
 
+// TestRepeatFailureCoverageFollowUpIsLiveTracker is C5/#471: every
+// not-covered row's follow-up issue is this repository's live coverage-debt
+// tracker, and the rendered docs rows link into this repository — not back at
+// the closed hive-tree issue the column pointed at before the debt was
+// re-filed (#474).
+func TestRepeatFailureCoverageFollowUpIsLiveTracker(t *testing.T) {
+	const tracker = 474
+	sawNotCovered := false
+	for _, row := range RepeatFailureCoverageTable() {
+		if row.Covered {
+			continue
+		}
+		sawNotCovered = true
+		if row.FollowUp != tracker {
+			t.Errorf("%s: follow-up issue is #%d, want this repository's tracker #%d", row.Backend, row.FollowUp, tracker)
+		}
+	}
+	if !sawNotCovered {
+		t.Fatal("no not-covered rows to check")
+	}
+	for _, line := range RepeatFailureCoverageMarkdownRows() {
+		if strings.Contains(line, "hivecommons/hive/issues/") {
+			t.Errorf("rendered row links a hive-tree issue instead of this repository's tracker: %s", line)
+		}
+	}
+}
+
 // TestRepeatFailureCoverageDocsMatchCode is C13/C-AC11: the repeated-failure
 // table in docs/backend-support-tiers.md is exactly the rendered code table,
 // so a row changed only in the docs fails here. The doc is part of the module

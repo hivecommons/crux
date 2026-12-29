@@ -112,7 +112,9 @@ const (
 // wedged stops reading as a running background service (#260); since #440
 // a stale loop also turns the route's answer non-2xx (see Health below).
 type BackgroundLoop struct {
-	// Name is the loop's Background method name, as Background lists it.
+	// Name is the loop's Background method name, as Background lists it, or
+	// GateExpirySweep for the server's own gate expiry sweep, which
+	// Background does not list.
 	Name string `json:"name"`
 	// LastTick is when the loop last recorded progress (its start, then each
 	// completed tick); AgeSeconds is how long ago that was at answer time.
@@ -142,8 +144,10 @@ type Health struct {
 	Background []string `json:"background,omitempty"`
 	// BackgroundLoops reports each Background loop's liveness — when it last
 	// recorded progress and whether that is stale — when the runtime
-	// implements crux.BackgroundLoopReporter; absent otherwise. Background
-	// above remains the names of the loops the server runs in-process.
+	// implements crux.BackgroundLoopReporter, plus GateExpirySweep while a
+	// server with a gate service is serving; absent with neither. Background
+	// above remains the names of the crux.Background loops the server runs
+	// in-process.
 	// Like tmux and lanes, the route answers 503 (with this body) when any
 	// loop with a known interval is stale (#440), so an HTTP prober that
 	// reads only the status code sees the degradation.
@@ -168,6 +172,11 @@ type Health struct {
 	// lane routes; absent when it does not. Like tmux, the route answers
 	// 503 (with this body) when the broker is disconnected.
 	Lanes *LaneHealth `json:"lanes,omitempty"`
+	// Audit is the durable audit sink's write state when the server has one
+	// that reports failures (crux.ErrorAuditSink); absent otherwise. Unlike
+	// the fields above it never changes the status: audit recording never
+	// fails an operation.
+	Audit *AuditHealth `json:"audit,omitempty"`
 	// Error and Code are set only on a non-2xx answer and share their wire
 	// keys with api.Error, so the 503 body also decodes as the Error that
 	// Client surfaces in a *StatusError: a caller polling health (the
@@ -191,6 +200,15 @@ type LaneHealth struct {
 	State string `json:"state,omitempty"`
 }
 
+// AuditHealth is the wire form of the durable audit sink's write state.
+type AuditHealth struct {
+	// Failing is whether the most recent write the sink reported on failed.
+	Failing bool `json:"failing"`
+	// ConsecutiveFailures is how many writes in a row have failed; absent
+	// when not failing.
+	ConsecutiveFailures int64 `json:"consecutive_failures,omitempty"`
+}
+
 // HiveCallback is the wire form of the callback client's status.
 type HiveCallback struct {
 	Address   string `json:"address"`
@@ -203,6 +221,12 @@ type HiveCallback struct {
 	FailedCalls int `json:"failed_calls,omitempty"`
 	// LastSuccess is when a call last reached hive; absent if never.
 	LastSuccess *time.Time `json:"last_success,omitempty"`
+	// FailingRoutes counts agents whose inference route the last push could
+	// not deliver to hive, and RouteError is the oldest such failure's latest
+	// error; both absent when none. It can be set while Reachable is true: a
+	// refusal is hive answering.
+	FailingRoutes int    `json:"failing_routes,omitempty"`
+	RouteError    string `json:"route_error,omitempty"`
 }
 
 // ErrVersionMismatch is what CheckVersion returns when a client build and

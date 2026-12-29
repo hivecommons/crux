@@ -68,7 +68,7 @@ func TestPolicyMetricsRecordBoundedAttributes(t *testing.T) {
 			}
 			for _, dp := range sum.DataPoints {
 				attrs := dp.Attributes.ToSlice()
-				if len(attrs) != 1 || attrs[0].Key != attrRefreshOutcome || dp.Value != 1 {
+				if len(attrs) != 1 || attrs[0].Key != attrOutcome || dp.Value != 1 {
 					t.Errorf("%s point %v value=%d unexpected", met.Name, attrs, dp.Value)
 				}
 			}

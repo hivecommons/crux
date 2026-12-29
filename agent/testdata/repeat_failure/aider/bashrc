@@ -1,0 +1,4 @@
+# Hive repeat-failure aider route (hivecommons/hive#14550).
+# Written by Hive while the check is on, in place of the link to the shared rc file; do not edit.
+if [ -r '__RF_SHARED_RC__' ]; then . '__RF_SHARED_RC__'; fi
+if [[ -n ${BASH_EXECUTION_STRING-} && -r '__RF_SCRIPT__' ]]; then . '__RF_SCRIPT__'; fi

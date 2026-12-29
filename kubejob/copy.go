@@ -127,9 +127,7 @@ func refuseCopyWhenHardened(getenv func(string) string) error {
 	if !posture.RequireHardened(getenv) {
 		return nil
 	}
-	err := fmt.Errorf("kubejob: workspace_transport: copy is refused because %s is set: the copy transport runs the kick without the relay containment preflight that enforces it; use the claim transport (workspace_transport: claim) or unset %s", posture.RequireHardenedEnv, posture.RequireHardenedEnv)
-	slog.Error("kubejob: refusing the copy workspace transport on a hardened hive", "env", posture.RequireHardenedEnv, "err", err)
-	return err
+	return fmt.Errorf("kubejob: workspace_transport: copy is refused because %s is set: the copy transport runs the kick without the relay containment preflight that enforces it; use the claim transport (workspace_transport: claim) or unset %s", posture.RequireHardenedEnv, posture.RequireHardenedEnv)
 }
 
 // refuseCopyOutsideRuntimeClass fails a copy-transport kick closed when
@@ -141,9 +139,7 @@ func refuseCopyOutsideRuntimeClass(hiveClass, jobClass string) error {
 	if hiveClass == "" || jobClass != "" {
 		return nil
 	}
-	err := fmt.Errorf("kubejob: workspace_transport: copy is refused because hive's own pod runs under runtimeClassName %q and job.runtime_class_name is empty; the Job would run the agent outside that runtime. Set job.runtime_class_name (or %s), for example to %q", hiveClass, config.SandboxJobRuntimeClassEnv, hiveClass)
-	slog.Error("kubejob: refusing the copy workspace transport outside hive's runtime class", "hive_runtime_class", hiveClass, "err", err)
-	return err
+	return fmt.Errorf("kubejob: workspace_transport: copy is refused because hive's own pod runs under runtimeClassName %q and job.runtime_class_name is empty; the Job would run the agent outside that runtime. Set job.runtime_class_name (or %s), for example to %q", hiveClass, config.SandboxJobRuntimeClassEnv, hiveClass)
 }
 
 // copyPlan is what one copy-transport run adds to its Jobs.
@@ -194,6 +190,7 @@ func (l *Launcher) resolveCopy(ctx context.Context, ns string, spec sandbox.Laun
 		return nil, errors.New("kubejob: workspace_transport: copy needs hive's own pod to carry labels the NetworkPolicy can admit; it has none")
 	}
 	if err := refuseCopyOutsideRuntimeClass(pod.Spec.RuntimeClassName, l.Options.RuntimeClassName); err != nil {
+		l.log().Error("kubejob: refusing the copy workspace transport outside hive's runtime class", "hive_runtime_class", strings.TrimSpace(pod.Spec.RuntimeClassName), "err", err)
 		return nil, err
 	}
 	plan.hiveLabels = pod.Metadata.Labels
@@ -421,13 +418,13 @@ func (l *Launcher) copyToken() string {
 // packRequestBody streams the packed workspace through a pipe, so hive never
 // holds the archive in memory. packErr reports a Pack failure after the
 // request returns, which must not be mistaken for a transport error.
-func packRequestBody(workspace string) (body io.ReadCloser, packErr func() error) {
+func packRequestBody(logger *slog.Logger, workspace string) (body io.ReadCloser, packErr func() error) {
 	pr, pw := io.Pipe()
 	var perr atomic.Value
 	go func() {
 		skipped, err := substratebridge.PackSkipped(workspace, pw)
 		if len(skipped) > 0 {
-			slog.Warn("kubejob: left entries out of the workspace push (sockets, FIFOs, devices, oversized or vanished files)", "workspace", workspace, "skipped", skipped)
+			logger.Warn("kubejob: left entries out of the workspace push (sockets, FIFOs, devices, oversized or vanished files)", "workspace", workspace, "skipped", skipped)
 		}
 		// A closed pipe means the request ended first (the bridge answered
 		// without reading the whole body); the request's own result decides.
@@ -453,7 +450,7 @@ func (l *Launcher) copyWorkspace(ctx context.Context, run *copyRun, ns, job, wor
 	run.base.Store(base)
 	// Push. A 409 means an earlier attempt landed and its answer was lost.
 	if err := l.bridgePoll(ctx, job, "push", func() (bool, error) {
-		body, packErr := packRequestBody(workspace)
+		body, packErr := packRequestBody(l.log(), workspace)
 		code, err := l.bridgeDo(ctx, http.MethodPut, base+substratebridge.PathWorkspace, token, body, nil)
 		_ = body.Close()
 		if perr := packErr(); perr != nil {
@@ -569,7 +566,7 @@ func (l *Launcher) bridgePoll(ctx context.Context, job, phase string, step func(
 				timeouts = 0
 			}
 			if failures == 1 || failures%bridgeLogEvery == 0 {
-				slog.Warn("kubejob: the job bridge is not answering; retrying", "job", job, "phase", phase, "failures", failures, "port", substratebridge.DefaultPort, "err", te.err)
+				l.log().Warn("kubejob: the job bridge is not answering; retrying", "job", job, "phase", phase, "failures", failures, "port", substratebridge.DefaultPort, "err", te.err)
 			}
 			if phase == "push" && timeouts >= bridgeMaxTimeouts {
 				return fmt.Errorf("kubejob: the job bridge of %s did not answer %d connection attempts in a row on TCP %d (last error: %v); with default-deny NetworkPolicies, allow egress from hive's pod to the Job pods (label app.kubernetes.io/managed-by=%s) on that port", job, timeouts, substratebridge.DefaultPort, last, managedByValue)

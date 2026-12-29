@@ -19,24 +19,30 @@ import (
 // binary, pkg/tracing for hive), so recording costs nothing by default
 // and starts exporting once one is set.
 //
-// The outcome attribute is bounded: the runstate terminal status the run
-// finished with (completed, failed, cancelled, unfinished), never a run
-// id, repo, command or free-text reason.
+// The attributes are bounded: the runstate terminal status the run finished
+// with (completed, failed, cancelled, unfinished) and the kind of a runner
+// turn signal that was not written (started, step, done), never a run id,
+// repo, command or free-text reason.
 const (
 	// instrumentationName is the instrumentation scope of the run
 	// lifecycle's metrics.
 	instrumentationName = "github.com/hivecommons/crux/runs"
 
-	runsDurationMetric = "crux.runs.duration"
-	runsOutcomeMetric  = "crux.runs.outcomes"
+	runsDurationMetric       = "crux.runs.duration"
+	runsOutcomeMetric        = "crux.runs.outcomes"
+	runsSignalFailuresMetric = "crux.runs.signal_append_failures"
 )
 
-var attrRunOutcome = attribute.Key("outcome")
+var (
+	attrRunOutcome = attribute.Key("outcome")
+	attrSignalKind = attribute.Key("kind")
+)
 
 // runMetrics holds the contained-run lifecycle instruments.
 type runMetrics struct {
-	duration metric.Float64Histogram
-	outcomes metric.Int64Counter
+	duration       metric.Float64Histogram
+	outcomes       metric.Int64Counter
+	signalFailures metric.Int64Counter
 }
 
 func newRunMetrics(meter metric.Meter) runMetrics {
@@ -47,7 +53,9 @@ func newRunMetrics(meter metric.Meter) runMetrics {
 		metric.WithDescription("Time a contained run took from create to finish."))
 	outcomes, _ := meter.Int64Counter(runsOutcomeMetric,
 		metric.WithDescription("Contained runs and step sessions by their terminal runstate status."))
-	return runMetrics{duration: duration, outcomes: outcomes}
+	signalFailures, _ := meter.Int64Counter(runsSignalFailuresMetric,
+		metric.WithDescription("Runner turn signals that could not be appended, by signal kind."))
+	return runMetrics{duration: duration, outcomes: outcomes, signalFailures: signalFailures}
 }
 
 var globalRunMetrics = sync.OnceValue(func() runMetrics {
@@ -67,6 +75,11 @@ func (m runMetrics) observe(outcome string, d time.Duration) {
 // back at the end.
 func (m runMetrics) count(outcome string) {
 	m.outcomes.Add(context.Background(), 1, metric.WithAttributes(attrRunOutcome.String(outcome)))
+}
+
+// signalFailed counts one runner turn signal that was not written.
+func (m runMetrics) signalFailed(kind string) {
+	m.signalFailures.Add(context.Background(), 1, metric.WithAttributes(attrSignalKind.String(kind)))
 }
 
 // discardLogger is what a Service without a Logger writes to, so the

@@ -20,7 +20,9 @@ curl --unix-socket "$CRUX_SOCKET" http://localhost/v1/health
 `crux --version` prints in the serving process; the wire API is
 same-version only), `agents`, `started_at` and `uptime_seconds`,
 plus `background` (the in-process loops the server runs), `background_loops`
-(per loop: `name`, `last_tick`, `age_seconds`, `interval_seconds`, `stale`) and
+(per loop: `name`, `last_tick`, `age_seconds`, `interval_seconds`, `stale`; this
+includes `GateExpirySweep`, the server's own human-gate expiry sweep, which is
+not listed in `background`) and
 `hive_callback` when configured, and `tmux` (where the program that hosts agent sessions
 resolves on PATH: `tmux`, or `crux-tmux` when `CRUX_SESSION_BACKEND` selects
 the libghostty backend, see `docs/crux-tmux.md`). When that program cannot be
@@ -62,6 +64,14 @@ socket env var). `/v1/health` then carries a `hive_callback` object.
   Fix what the diagnostics' `error` names; the condition clears on the next
   successful refresh. The `crux.hivecap.policy.refresh` metric counts the
   attempts by `outcome` (`ok`, `not_configured`, `error`).
+- `failing_routes` above zero, or a `hive_callback_unavailable` condition with
+  key `inference_routes`: hive does not have those agents' inference routes,
+  so its proxy may refuse their model traffic. This can show while
+  `reachable` is true, because a refusal is hive answering. `route_error`
+  says why (`not_configured` means this hive has no inference route
+  capability), and the server log names each agent as `hive inference route
+  push failed`. The runtime keeps retrying; the fields and condition clear
+  once every route is delivered.
 - Fix the hive side or the socket path/token, not the agents. Once hive
   answers, `reachable` returns to true and `last_success` moves.
 

@@ -12,6 +12,7 @@ import (
 	"github.com/hivecommons/crux/cmdlog"
 	"github.com/hivecommons/crux/config"
 	"github.com/hivecommons/crux/gates"
+	"github.com/hivecommons/crux/kubejob"
 	"github.com/hivecommons/crux/lanes"
 	"github.com/hivecommons/crux/runs"
 	"github.com/hivecommons/crux/runstate"
@@ -224,6 +225,11 @@ func (e *Env) openRuns(workDir, path string) (*runs.Service, error) {
 	// orphaned in-flight runs are visible in `crux serve` logs and at the
 	// collector (hivecommons/crux#280, #254).
 	svc.Logger = e.stderrLogger()
+	if backend != nil {
+		if job, ok := backend.Launcher.(*kubejob.Launcher); ok {
+			job.Options.Logger = svc.Logger
+		}
+	}
 	// S4: every dispatched command is appended to <run dir>/commands.jsonl
 	// by the runner, with the default head/tail output policy. It is set
 	// before Reconcile so a command left in flight gets its ended line.

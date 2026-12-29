@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,6 +15,9 @@ import (
 	"github.com/hivecommons/crux/runstate"
 	"github.com/hivecommons/crux/sandbox"
 	"github.com/hivecommons/crux/signals"
+
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 )
 
 // withSignals turns the fixture's turn signals on.
@@ -136,6 +142,109 @@ func TestReconcileClosesTheSignalsOfARunLeftInFlight(t *testing.T) {
 	got, done, msg := f.kinds(rec.ID)
 	if !slices.Equal(got, []string{"started/runner", "done/runner"}) || done.Status != api.RunUnfinished || msg != ReconcileReason {
 		t.Fatalf("reconciled: %v %+v %q", got, done, msg)
+	}
+}
+
+// signalFailures reads the dropped-signal counter by kind, failing if a
+// point carries any other label.
+func signalFailures(t *testing.T, reader *sdkmetric.ManualReader) map[string]int64 {
+	t.Helper()
+	var rm metricdata.ResourceMetrics
+	if err := reader.Collect(context.Background(), &rm); err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	out := map[string]int64{}
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			if m.Name != runsSignalFailuresMetric {
+				continue
+			}
+			for _, dp := range m.Data.(metricdata.Sum[int64]).DataPoints {
+				attrs := dp.Attributes.ToSlice()
+				if len(attrs) != 1 || attrs[0].Key != attrSignalKind {
+					t.Fatalf("%s attributes = %v, want exactly %s", m.Name, attrs, attrSignalKind)
+				}
+				out[attrs[0].Value.Emit()] += dp.Value
+			}
+		}
+	}
+	return out
+}
+
+// A signal log that cannot be appended to never stops the run, but each lost
+// signal is logged and counted (hivecommons/crux#493).
+func TestLostRunnerSignalsAreLoggedAndCounted(t *testing.T) {
+	cases := []struct {
+		name  string
+		block func(path string) error
+		class string
+	}{
+		{name: "corrupt log", class: "corrupt", block: func(path string) error {
+			return os.WriteFile(path, []byte("secret-not-json\n"), 0o600)
+		}},
+		{name: "unwritable log", class: "other", block: func(path string) error {
+			return os.Mkdir(path, 0o700)
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			reader := useTestRunMetrics(t)
+			f := withSignals(newFixture(t, newFakeLauncher(func(context.Context, sandbox.LaunchSpec) (sandbox.Result, error) {
+				return sandbox.Result{}, nil
+			})))
+			logger, logbuf := testLogger()
+			f.svc.Logger = logger
+			// The provisioner is handed the run directory before the runner
+			// appends its first signal.
+			f.svc.Provisioner = provisionFunc(func(_ context.Context, runDir string, _ api.ContainedRunWorktree) (string, error) {
+				return f.workspace(), tc.block(filepath.Join(runDir, signals.FileName))
+			})
+			wt := &api.ContainedRunWorktree{Repo: "https://github.com/hivecommons/hive", Commit: testSHA}
+			run := f.wait(f.start(api.ContainedRunRequest{Worktree: wt, Command: []string{"make"}}).ID)
+			if run.Status != api.RunCompleted {
+				t.Fatalf("status = %s", run.Status)
+			}
+			// Wait returns once the run's goroutine is done, so both
+			// appends have been attempted.
+			if got := signalFailures(t, reader); got[api.SignalStarted] != 1 || got[api.SignalDone] != 1 || len(got) != 2 {
+				t.Fatalf("failures = %v", got)
+			}
+			out := logbuf.String()
+			for _, kind := range []string{api.SignalStarted, api.SignalDone} {
+				want := `msg="crux runs: turn signal not recorded" run=` + run.ID + " kind=" + kind + " error_class=" + tc.class
+				if !strings.Contains(out, want) {
+					t.Errorf("missing %q in: %s", want, out)
+				}
+			}
+			if strings.Contains(out, "secret-not-json") {
+				t.Errorf("log quotes the signal file: %s", out)
+			}
+		})
+	}
+}
+
+// Reconciling a run whose done signal was written before its record could be
+// is not a lost signal: the log already ends.
+func TestDoneAlreadyRecordedIsNotALostSignal(t *testing.T) {
+	reader := useTestRunMetrics(t)
+	f := withSignals(newFixture(t, blocking()))
+	rec, _, err := f.svc.Store.Create(runstate.Record{Owner: "operator"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.Signals.Append(rec.ID, f.svc.Store.Path(rec.ID), signals.Signal{Kind: api.SignalDone, Source: api.SignalSourceRunner}); err != nil {
+		t.Fatal(err)
+	}
+	logger, logbuf := testLogger()
+	f.svc.Logger = logger
+	if _, err := f.svc.Reconcile(); err != nil {
+		t.Fatal(err)
+	}
+	if got := signalFailures(t, reader); len(got) != 0 {
+		t.Fatalf("failures = %v", got)
+	}
+	if out := logbuf.String(); strings.Contains(out, "turn signal not recorded") {
+		t.Fatalf("logged: %s", out)
 	}
 }
 

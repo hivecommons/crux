@@ -60,16 +60,25 @@ Recorded v6 back-ports:
    coverage floors in `.github/scripts/coverage-floors.sh`, the test-skip
    accounting in `.github/scripts/check-test-skips.sh` (a test that skips
    in a lane needs a justified entry in
-   `.github/test-skip-baseline.txt` — fix the skip rather than baselining
-   it), golangci-lint, govulncheck, gosec, action-pin resolution, the Go
+   `.github/test-skip-baseline.txt`, or in
+   `.github/test-skip-baseline-darwin.txt` if it skips only on macOS — fix the
+   skip rather than baselining it; both gates score the macOS logs apart from
+   the Linux ones), the conditional-build accounting in
+   `.github/scripts/check-conditional-builds.sh` (a non-test `.go` file that
+   no scored build compiles needs a justified entry in
+   `.github/conditional-build-baseline.txt`),
+   golangci-lint, govulncheck, gosec, action-pin resolution, the Go
    file-size ratchet in `.github/go-file-size-ratchet.txt` (split a file
    rather than raising its entry), the mechanism genericity gates in
    `.github/scripts/check-neutral-vocabulary.sh` and
    `.github/scripts/check-mechanism-deps.sh`, the mechanism API ratchet in
    `.github/scripts/check-mechanism-api.sh` (see "The mechanism contract"
    below), shellcheck over the bash gate scripts (`.github/scripts/*.sh`,
-   `scripts/smoke.sh`, `forgejwt/testdata/forgejo-live.sh` and
-   `sandbox/substrateapi/generate.sh`; `make lint-scripts` runs it locally) and a
+   `scripts/smoke.sh`, `forgejwt/testdata/forgejo-live.sh`,
+   `sandbox/substrateapi/generate.sh` and the four repeat-failure harness
+   scripts under `agent/testdata/repeat_failure/` (`copilot/record.sh`,
+   `muse/run.sh`, `omp/run.sh`, `openhands/run.sh`; `make lint-scripts`
+   runs it locally) and a
    `crux serve` smoke. The `go test` run also carries the README
    reference-drift checks (`readme_reference_test.go`): the factual tables
    README.md states — the `crux.Runtime` role table, the Commands table,

@@ -43,6 +43,27 @@ Each session is also reachable by pluk directly, over its
 options, buffers, `-F` conditionals and error texts follow tmux 3.x as far as
 Crux and Hive use them.
 
+## Records
+
+The server writes operational records with `slog` to its stderr: a startup
+that failed, sessions created and ended, its own exit, retried accept
+failures, non-JSON clients it refused, requests that could not be read,
+parsed or answered, and control sockets that never came up. The stream is
+filtered by `CRUX_LOG_LEVEL` (warn by default) like `crux` and
+`crux-session`, and a repeated accept failure records at most once per 10
+seconds per cause.
+
+**`crux-tmux` starts the server with its stderr on `/dev/null`, so the setup
+above keeps none of these records**, whatever the level. They surface only
+where a host runs `tmuxcompat.Serve` itself and passes `WithLogger` a logger
+with somewhere to write. A failed startup is still reported to the client
+that tried it, as `server did not start: <cause>`.
+
+The server also counts sessions, commands and accept failures on the
+OpenTelemetry global providers ([signals](../runbooks/signals.md)); like the
+control sockets' counters, those stay in the process until a host registers a
+provider.
+
 ## Differences from tmux
 
 - One window with one pane per session. `new-window` and `split-window` are

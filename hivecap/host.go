@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -39,12 +40,15 @@ type InferenceRoutes struct {
 	caps    callback.InferenceRouter
 	timeout time.Duration
 
-	mu      sync.Mutex
-	desired map[string]*callback.InferenceRoute // nil value = cleared
-	dirty   map[string]bool
-	wake    chan struct{}
-	pushes  int
-	lastErr error
+	// Logger receives the warning for each failure episode and the line that
+	// ends it; nil is slog.Default(). Set it before Run.
+	Logger *slog.Logger
+
+	mu       sync.Mutex
+	desired  map[string]*callback.InferenceRoute // nil value = cleared
+	dirty    map[string]bool
+	wake     chan struct{}
+	failures map[string]routeFailure
 }
 
 // NewInferenceRoutes builds the pusher over caps; nil caps (or one that is
@@ -54,7 +58,7 @@ func NewInferenceRoutes(caps callback.Capabilities, timeout time.Duration) *Infe
 	if timeout <= 0 {
 		timeout = callback.DefaultTimeout
 	}
-	r := &InferenceRoutes{timeout: timeout, desired: map[string]*callback.InferenceRoute{}, dirty: map[string]bool{}, wake: make(chan struct{}, 1)}
+	r := &InferenceRoutes{timeout: timeout, desired: map[string]*callback.InferenceRoute{}, dirty: map[string]bool{}, wake: make(chan struct{}, 1), failures: map[string]routeFailure{}}
 	if caps != nil {
 		r.caps, _ = caps.(callback.InferenceRouter)
 	}
@@ -87,12 +91,13 @@ func (r *InferenceRoutes) signal() {
 	}
 }
 
-// Pending reports how many routes hive does not have yet, and the last push
-// error (nil when the last push succeeded).
+// Pending reports how many routes hive does not have yet, and the error of
+// the oldest failure still running (nil when no route is failing).
 func (r *InferenceRoutes) Pending() (int, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return len(r.dirty), r.lastErr
+	_, _, err := r.failingLocked()
+	return len(r.dirty), err
 }
 
 // Run pushes dirty routes until ctx ends: at once on every Set/Clear, after
@@ -141,9 +146,12 @@ func (r *InferenceRoutes) flush(ctx context.Context) bool {
 	failed := false
 	for agent, route := range batch {
 		err := r.push(ctx, agent, route)
+		if err != nil && ctx.Err() != nil {
+			// Run is ending; a push cut short by that is not a failure.
+			return false
+		}
+		r.record(agent, route, err)
 		r.mu.Lock()
-		r.pushes++
-		r.lastErr = err
 		if err == nil && batchStill(r.desired[agent], route) {
 			delete(r.dirty, agent)
 			// A cleared route hive has acknowledged needs no further entry.

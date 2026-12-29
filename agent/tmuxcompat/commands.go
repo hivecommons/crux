@@ -192,6 +192,10 @@ func (c *call) newSession(f flags) error {
 	}
 	s.nextID++
 	s.sessions[name] = sess
+	// The session's birth is the server's own record to keep (crux#469):
+	// until now nothing on the server side noted it.
+	s.logInfo("session server: session created", "session", name, "backend", s.backend.Kind())
+	recordTmuxSessionCreated(s.ctx, string(s.backend.Kind()))
 	if f.has('P') {
 		c.format(f, "#{session_name}:", sess, nil)
 	}
