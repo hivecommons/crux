@@ -18,8 +18,11 @@ root packages): CI's `genericity` job runs
 `.github/scripts/check-mechanism-deps.sh`, and the additive-only versioning
 rule is written policy in CONTRIBUTING.md ("The mechanism contract") — and,
 since crux#251, CI-enforced as well (see "The stability bar" below). The
-enforcement paragraphs below name the as-shipped scope. The rules, admission
-test and sequencing below are otherwise the proposal as written.
+enforcement paragraphs below name the as-shipped scope. The rules and
+admission test below are otherwise the proposal as written. The sequencing
+gate the proposal opened with ("do not widen the surface yet" until a
+post-split soak completed) is retired: crux#450, decision taken by hive:
+option A of that issue — see "Sequencing".
 
 This is a planning document, not a runbook. It lives under `runbooks/`
 alongside the operational guides. Since the module sync was retired (#192,
@@ -810,14 +813,42 @@ Until then it stays plumbing.
 
 ## Sequencing
 
-Do not widen the surface yet. Hive v7 is the crux-based line, and it has to
-run its v6-to-v7 sync for a couple of weeks before Crux takes on new public
-contract. Until that soak completes, this roadmap lands as a document and as
-the `examples/plainstore/` consumer only. No behavior change, no adapter that
-pulls an ecosystem SDK into the core, and no new exported surface beyond what
-the example needs.
+This section originally opened with a gate: "Do not widen the surface yet."
+Hive v7, the crux-based line, had to run its v6-to-v7 sync for a couple of
+weeks before Crux took on new public contract; until that soak completed,
+this roadmap would land as a document and as the example consumer only — no
+behavior change, no adapter that pulls an ecosystem SDK into the core, and
+no new exported surface beyond what the example needs.
 
-After the soak, the suggested order is:
+That gate is retired (crux#450, decision taken by hive: option A). The
+staged split closed 2026-10-26
+([hivecommons/hive#14138](https://github.com/hivecommons/hive/issues/14138))
+and the module sync was retired 2026-12-14 (#192), but no record in this
+roadmap, the README or any issue says the soak completed. None is coming
+either: the v6-side sync the soak was watching got its own end-state
+ruling in #255 (v6's in-tree `src/crux` copy frozen as of 2026-12-23,
+back-ports only by recorded exception) — a decision, not a soak signal.
+Meanwhile the surface the gate held back widened anyway, with the
+project's endorsement recorded in this same document: all four
+mechanisms shipped as root packages, the genericity checks were adopted
+(crux#225), and the v0 stability bar and its CI ratchet landed (crux#251).
+Outside the roadmap, the work services (RFC #114) shipped as CLI commands
+and serve routes, and five tagged releases have gone out since the split
+(v0.2.0 on 2026-10-29 through v0.6.0 on 2026-12-23). A gate whose trigger
+condition — an unrecorded soak — has no definition of done anyone can
+check binds nothing real.
+
+New public contract is now gated by what replaced the soak: the admission
+test above ("Admission test for future extractions") for anything that
+would add mechanism surface, and the v1.0 stability bar ("The stability
+bar") for what the mechanism packages may promise. An adapter that pulls
+an ecosystem SDK into the core, or any other widening beyond that, meets
+those two gates or does not ship.
+
+The order the section suggested for after the soak is now part of the
+historical record — all four mechanisms have shipped, as the "Shipped as"
+column of the table above names, so the list below records the proposal's
+reasoning rather than a queue:
 
 1. Effect ledger. It has the clearest failure mode to test and the smallest
    contract to stabilize.
@@ -827,8 +858,9 @@ After the soak, the suggested order is:
 4. Sandbox profiles. It has the largest adapter surface and benefits from
    the versioning and vocabulary checks already being green.
 
-Each step is additive and reversible. If a step does not meet the admission
-test, it stops at the previous step.
+Each step was additive and reversible; the admission test's strictest row,
+a second consumer, is the one still outstanding, and the v1.0 bar above
+tracks it.
 
 ## Credit and the reference implementation
 
