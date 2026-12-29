@@ -7,7 +7,6 @@ TestClaudeSessionOwnerSpec_RefusesRootOwnedFile github.com/hivecommons/crux/agen
 TestFixEntryLeavesAgyCLILogMode github.com/hivecommons/crux/agent # chmod arm runs only as DevUID (1001); the macOS runner user is 501
 TestFixEntryWidensOwnedEntries github.com/hivecommons/crux/agent # chmod arm runs only as DevUID (1001); the macOS runner user is 501
 TestFixPermissionsWidensSharedRepoClone github.com/hivecommons/crux/agent # fixEntry widens only DevUID-owned entries; the macOS runner user is 501
-TestReapAgentCLI_KillsMarkedProcess github.com/hivecommons/crux/agent # the reaper reads /proc; Linux only (docs/platform-support-tiers.md)
 TestRepeatFailureAiderBashrc_RecordsInteractiveDashC github.com/hivecommons/crux/agent # macOS /bin/bash is 3.2, where the route records nothing (#349)
 TestRepeatFailureBashEnv_ChainsExistingBashEnv github.com/hivecommons/crux/agent # macOS /bin/bash is 3.2, where the route records nothing (#349)
 TestRepeatFailureBashEnv_CutsLongCommandToOneLine github.com/hivecommons/crux/agent # macOS /bin/bash is 3.2, where the route records nothing (#349)
