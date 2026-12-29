@@ -16,7 +16,7 @@ import (
 )
 
 // Client drives a `crux serve` over the API. It is the Go form of the curl
-// calls in src/docs/crux-serve.md and what the `crux` CLI uses in remote
+// calls in docs/crux-serve.md and what the `crux` CLI uses in remote
 // mode (--server / CRUX_SERVER). The zero value is not usable; call
 // NewClient.
 type Client struct {
