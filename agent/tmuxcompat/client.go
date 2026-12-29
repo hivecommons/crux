@@ -83,12 +83,12 @@ const logLevelEnvVar = "CRUX_LOG_LEVEL"
 
 // serverLogger builds the server process's operational logger the way those
 // two build theirs: a leveled slog text handler on stderr, filtered by
-// CRUX_LOG_LEVEL (warn by default, so the records a default deployment sees
-// are the failures), bridged onto the OTel logs pipeline by
+// CRUX_LOG_LEVEL (warn by default), bridged onto the OTel logs pipeline by
 // telemetry.SlogHandler when one is registered. The server registers no
-// pipeline itself, so the bridge is a passthrough and stderr is what it
-// was. An unusable level must not take the server down: it is reported and
-// the default kept.
+// pipeline itself, so the bridge is a passthrough, and startServer leaves
+// the spawned server's stderr at /dev/null, so its records are discarded.
+// An unusable level must not take the server down: it is reported and the
+// default kept.
 func serverLogger(w io.Writer) *slog.Logger {
 	level := slog.LevelWarn
 	if s := os.Getenv(logLevelEnvVar); s != "" {
