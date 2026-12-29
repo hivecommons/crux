@@ -1,8 +1,9 @@
 # Runbook: OpenTelemetry signals
 
 Use these signals to locate user impact, then follow the linked incident steps.
-The `crux` binary exports metrics (and, with a logs endpoint, its slog records)
-over OTLP/HTTP when an OTLP endpoint is configured and the signal is enabled.
+The `crux` binary and the `crux-session` session host export metrics (and,
+with a logs endpoint, their slog records) over OTLP/HTTP when an OTLP endpoint
+is configured and the signal is enabled.
 Without an SDK provider, instruments are no-ops. Hive running Crux in-process installs its own telemetry provider; the
 callback instruments are recorded by the process serving the callback API,
 and the contained-run instruments by the process serving `/v1/runs`.
@@ -59,6 +60,8 @@ in a row have the same attributes.
 | `crux.lanes.pending` | Gauge | `lane.id` |
 | `crux.checkout.outcomes` | Counter | `outcome` |
 | `crux.checkout.duration` | Histogram | `outcome` |
+| `crux.session.control.requests` | Counter | `op` |
+| `crux.session.control.accept.errors` | Counter | (none) |
 
 Attribute domains:
 
@@ -219,6 +222,17 @@ Attribute domains:
   `unsupported` one (size could not be measured) was cloned and then
   deleted; each is also a `Warn` line `checkout: evicted checkout during
   size-cap enforcement`. No repo URL, owner or commit id is recorded.
+- Session-control `op` is the bounded protocol enum `info`, `type`, `keys`,
+  `capture`, `pipe`, `attach`, or `other` (anything a client sends that is
+  not one of the protocol's ops), so client input never adds a series; no
+  session id, socket path or request text is recorded.
+  `crux.session.control.accept.errors` has no attributes: it counts retried
+  Accept failures on a served control socket, which have no bounded
+  identity to attach. Only the `crux-session` host exports these — it is
+  the one socket-serving process that registers an OTel meter provider —
+  so absence on a host with no session running is expected, not a gap. The
+  `crux-tmux` server serves control sockets too and counts on the same
+  instruments, but it registers no provider, so nothing leaves it.
 
 ## User-impact signals
 
@@ -247,6 +261,7 @@ ratios, not SLOs or alert thresholds.
 | Inference failures | `crux.proxy.inference.requests` with `status_class=5xx` / all inference requests; inspect `outcome` and 4xx separately. | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
 | Inference gateway faults | `crux.inference.gateway.failing` at 1 names a gateway whose last recorded result was a fault; `crux.inference.gateway.errors` increments by `gateway` and `error_class` show what kind and how often. For `dns` or `connect` check the configured endpoint and network path, for `budget` the rate or spend limit, and for `5xx` the provider. `auth` covers both 401 and 403: a 401 is a rejected gateway key (log line `inference backend auth failure` fires on 401 only), while a 403 is either the gateway's own entitlement or policy refusal or a proxy in front of the gateway — WAF, ELB, ingress — refusing the call (a non-JSON 403 body, log line `inference request refused in front of the gateway`); check the key for a 401, and the model's entitlement or the fronting proxy's access policy for a 403. `other` includes spend refusals that arrive as a 400 (`inference backend refused on a spending limit`; the same refusal on a 429 is counted under `budget`). | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
 | Proxy egress failures | `crux.proxy.tunnel.requests` with `outcome` in `upstream_dial_failed`/`tls_handshake_failed`/`upstream_error` / all tunnel requests; group by `kind` and `error_class`. `blocked` and `refused` are policy decisions: read their rate via `crux.proxy.blocked.requests` by `reason` instead and look the code up in [refused requests](agent-not-working.md#an-agents-github-requests-are-refused). | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
+| Session control socket refusing | `crux.session.control.accept.errors` increments while `crux.session.control.requests` stays flat: the control socket is still bound — so an existence probe sees it and the host looks alive — but its serving loop is refusing every connection, typically fd exhaustion. Each persistent cause also logs one `Warn` record per 10 seconds on the host's stderr with the cause attached; the host's other records (session start, exit, stop-on-signal) are on the same stream. Both signals cover sockets served by the `crux-session` host; the `crux-tmux` server's sockets (a libghostty deployment where the Manager runs `crux-tmux` in place of tmux) emit neither — no exported counters, no stderr records — so there a refusing socket shows only as clients failing to attach or capture. | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
 
 For slow serve, kick, callback, substrate, lane, checkout or inference operations, inspect the matching
 `duration` histogram by its attributes and follow the same investigation link.

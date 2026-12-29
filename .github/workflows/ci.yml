@@ -617,7 +617,7 @@ jobs:
         run: |
           set -euo pipefail
           shellcheck --version
-          shellcheck -S warning .github/scripts/*.sh scripts/smoke.sh
+          shellcheck -S warning .github/scripts/*.sh scripts/smoke.sh forgejwt/testdata/forgejo-live.sh sandbox/substrateapi/generate.sh
 
   smoke:
     name: smoke crux serve (${{ matrix.os }})
