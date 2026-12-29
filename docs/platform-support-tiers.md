@@ -112,15 +112,23 @@ tier-1 promise on darwin:
 ### Gaps
 
 These are supervision behaviors that tier 1 covers and darwin does not deliver
-yet. The PR that closes one removes it from this list.
+yet. Each has a tracker with a keep/drop-by date
+([#497](https://github.com/hivecommons/crux/issues/497)): the PR that closes one
+removes it from this list, and a drop decision moves it to "Linux only by
+design" above.
 
-- **Session recycle ignores the memory budget, silently.**
+- **Session recycle ignores the memory budget**
+  ([#499](https://github.com/hivecommons/crux/issues/499)).
   `session_recycle.max_rss_mb` is measured from `/proc`, so the reading is
-  always 0 and the budget never triggers. `max_age` still recycles.
-- **Leftover CLI processes are not reaped before a relaunch.** The reaper scans
+  always 0 and the budget never triggers. `max_age` still recycles. Crux logs
+  one warning per process when the policy is on and `/proc` cannot be read
+  (`session recycle: memory budget unavailable on this host`).
+- **Leftover CLI processes are not reaped before a relaunch**
+  ([#500](https://github.com/hivecommons/crux/issues/500)). The reaper scans
   `/proc`; on darwin it logs a warning and kills nothing.
 - **The repeated-failure check records nothing under `/bin/bash` 3.2**
-  ([why](backend-support-tiers.md#repeated-failure-check)). `claude` and the
+  ([#501](https://github.com/hivecommons/crux/issues/501);
+  [why](backend-support-tiers.md#repeated-failure-check)). `claude` and the
   four inference backends are covered on that route, so on such a host their
   rows read as on while nothing is recorded and nothing reports it: the
   not-receiving-data safeguard needs a shell-activity signal, which no
