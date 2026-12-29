@@ -102,6 +102,7 @@ func (b *beatingRuntime) BackgroundLoopStatuses() []crux.BackgroundLoopStatus {
 // freshness report: a loop whose last tick is recent reads fresh, one whose
 // last tick is several intervals old reads stale, and a runtime that does
 // not implement crux.BackgroundLoopReporter gets no report at all (#260).
+// Since #440 the stale loop also turns the route's answer non-2xx.
 func TestHealthReportsBackgroundLoopLiveness(t *testing.T) {
 	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
 	rt := &beatingRuntime{Recorder: cruxtest.NewRecorder(), statuses: []crux.BackgroundLoopStatus{
@@ -113,7 +114,7 @@ func TestHealthReportsBackgroundLoopLiveness(t *testing.T) {
 	srv.now = func() time.Time { return now }
 	t.Setenv("PATH", fakeTmuxDir(t))
 	var h api.Health
-	newFamServerFor(t, srv).expect(http.MethodGet, api.PathHealth, nil, http.StatusOK, &h)
+	newFamServerFor(t, srv).expect(http.MethodGet, api.PathHealth, nil, http.StatusServiceUnavailable, &h)
 
 	if len(h.BackgroundLoops) != 3 {
 		t.Fatalf("background loops: %+v", h.BackgroundLoops)
@@ -134,6 +135,31 @@ func TestHealthReportsBackgroundLoopLiveness(t *testing.T) {
 	unknown := h.BackgroundLoops[0]
 	if unknown.Name != "StartAgentTokenRefresh" || unknown.Stale || unknown.IntervalSeconds != 0 {
 		t.Fatalf("unknown-interval loop: %+v", unknown)
+	}
+	// A wedged loop is a 503 an HTTP prober can see, and the body names the
+	// loop (#440) the same way it names a missing tmux or a dead broker.
+	if h.Code != api.CodeUnavailable || !strings.Contains(h.Error, "StartCredentialWatchdog") {
+		t.Fatalf("stale-loop error: %+v", h)
+	}
+}
+
+// TestHealthFreshBackgroundLoopsStay200 pins the other side of #440: loops
+// ticking within their interval — and loops whose interval the runtime does
+// not know, which are never judged stale — leave the route 200 with no
+// error, so the liveness report itself cannot flap a healthy instance.
+func TestHealthFreshBackgroundLoopsStay200(t *testing.T) {
+	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	rt := &beatingRuntime{Recorder: cruxtest.NewRecorder(), statuses: []crux.BackgroundLoopStatus{
+		{Name: "StartTranscriptActivityRefresh", LastTick: now.Add(-2 * time.Second), Interval: 10 * time.Second},
+		{Name: "StartAgentTokenRefresh", LastTick: now.Add(-time.Hour), Interval: 0},
+	}}
+	srv := New(rt)
+	srv.now = func() time.Time { return now }
+	t.Setenv("PATH", fakeTmuxDir(t))
+	var h api.Health
+	newFamServerFor(t, srv).expect(http.MethodGet, api.PathHealth, nil, http.StatusOK, &h)
+	if h.Error != "" || h.Code != "" {
+		t.Fatalf("fresh loops must not fail health: %+v", h)
 	}
 }
 
