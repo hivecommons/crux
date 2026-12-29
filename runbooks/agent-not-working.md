@@ -64,6 +64,14 @@ socket env var). `/v1/health` then carries a `hive_callback` object.
   Fix what the diagnostics' `error` names; the condition clears on the next
   successful refresh. The `crux.hivecap.policy.refresh` metric counts the
   attempts by `outcome` (`ok`, `not_configured`, `error`).
+- `failing_routes` above zero, or a `hive_callback_unavailable` condition with
+  key `inference_routes`: hive does not have those agents' inference routes,
+  so its proxy may refuse their model traffic. This can show while
+  `reachable` is true, because a refusal is hive answering. `route_error`
+  says why (`not_configured` means this hive has no inference route
+  capability), and the server log names each agent as `hive inference route
+  push failed`. The runtime keeps retrying; the fields and condition clear
+  once every route is delivered.
 - Fix the hive side or the socket path/token, not the agents. Once hive
   answers, `reachable` returns to true and `last_success` moves.
 

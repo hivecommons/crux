@@ -1,10 +1,13 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -245,5 +248,56 @@ func TestSampleAndRecycleSessionsPublishesRSSAndRestarts(t *testing.T) {
 	// Snapshot carries the fields to the dashboard.
 	if p := agent.snapshot(); p.SessionRSSMB != 1701 || p.SessionRecycles != 1 {
 		t.Fatalf("snapshot = rss %d recycles %d", p.SessionRSSMB, p.SessionRecycles)
+	}
+}
+
+// crux#497: where procRoot is not a /proc mount (darwin), the RSS budget
+// cannot fire, and crux says so once rather than leaving it dead silently.
+func TestSessionRecycleWarnsOnceWhenRSSBudgetUnavailable(t *testing.T) {
+	oldRoot := procRoot
+	procRoot = filepath.Join(t.TempDir(), "no-proc")
+	t.Cleanup(func() { procRoot = oldRoot })
+
+	var buf bytes.Buffer
+	m := testManager(0)
+	m.logger = slog.New(slog.NewTextHandler(&buf, nil))
+	started := time.Now().Add(-time.Hour)
+	m.agents["scanner"] = &AgentProcess{Name: "scanner", State: StateRunning, StartedAt: &started}
+	oldPID := sessionRecyclePanePID
+	t.Cleanup(func() { sessionRecyclePanePID = oldPID })
+	sessionRecyclePanePID = func(*Manager, *AgentProcess) int { return 100 }
+
+	for range 3 {
+		m.sampleAndRecycleSessions(t.Context(), []sessionRecycleCandidate{{name: "scanner", pane: "busy"}})
+	}
+	if got := strings.Count(buf.String(), "memory budget unavailable"); got != 1 {
+		t.Fatalf("warnings = %d, want exactly 1; log:\n%s", got, buf.String())
+	}
+	if !strings.Contains(buf.String(), "max_rss_mb=1536") {
+		t.Fatalf("warning does not name the budget: %s", buf.String())
+	}
+}
+
+func TestSessionRecycleRSSWarningQuietWhenMeasurableOrOff(t *testing.T) {
+	var buf bytes.Buffer
+	m := testManager(0)
+	m.logger = slog.New(slog.NewTextHandler(&buf, nil))
+
+	oldRoot := procRoot
+	t.Cleanup(func() { procRoot = oldRoot })
+
+	procRoot = t.TempDir() // readable: the budget works, nothing to say
+	m.warnRSSBudgetUnavailableOnce("scanner", (&config.SessionRecycleConfig{}).Effective())
+
+	procRoot = filepath.Join(t.TempDir(), "no-proc")
+	off := false
+	m.warnRSSBudgetUnavailableOnce("scanner", (&config.SessionRecycleConfig{Enabled: &off}).Effective())
+	noBudget := &config.SessionRecycleConfig{}
+	eff := noBudget.Effective()
+	eff.MaxRSSMB = 0
+	m.warnRSSBudgetUnavailableOnce("scanner", eff)
+
+	if buf.Len() != 0 {
+		t.Fatalf("unexpected warning: %s", buf.String())
 	}
 }

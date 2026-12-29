@@ -218,7 +218,7 @@ entry. The remaining setters, all on the same callback endpoint:
 
 | Setter | Callback route (capability) | Fail-closed behaviour |
 |---|---|---|
-| `SetInferenceCallbacks` | `PUT`/`DELETE /v1/inference/routes/{agent}` (`inference_routes`): the manager pushes each agent's inference route into hive's proxy | route not installed; the agent runs without a per-agent route |
+| `SetInferenceCallbacks` | `PUT`/`DELETE /v1/inference/routes/{agent}` (`inference_routes`): the manager pushes each agent's inference route into hive's proxy | route not installed, so hive's proxy may refuse the agent's model traffic; the push is retried, logged once per failure, shown on health as `hive_callback.failing_routes`/`route_error`, and after a minute raised as `hive_callback_unavailable` with key `inference_routes` |
 | `SetSandboxMutationBoundary` | `POST /v1/effects`, `POST /v1/effects/{id}/end` (`effects`): two-phase claim/end over hive's journaling boundary | mutation refused |
 | `SetAppAuth` | `POST /v1/tokens` with `{agent, tier}` and no repos (installation-wide, what `AppAuth.ScopedToken(tier)` mints in-process); `hivecap.AppTokenWriter` writes the token in place (`O_TRUNC`, `0600`) to the agent's existing cache file and nowhere else, never logging it. `HIVE_PROXY_INJECT_GH_AUTH` is refused in sidecar mode (`ErrProxyInjectionUnsupported`) rather than writing the real token | cache file untouched; the agent keeps its last token or runs read-only |
 | `SetAgentMint` | `POST /v1/tokens/mint` (`agent_mint`); a hive with mint disabled answers `404 not_configured`, which the writer maps to the in-process "mint off" contract (`""`, no error) | no mint token |

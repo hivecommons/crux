@@ -33,8 +33,7 @@ builds it.
    package including `./agent` (with behavioural tests failing closed), and the
    `crux serve` smoke.
 3. The coverage floors and the test-skip baseline score the statements and
-   skips only that platform compiles or runs. Darwin does not meet this yet
-   ([#453](https://github.com/hivecommons/crux/issues/453)).
+   skips only that platform compiles or runs.
 4. Supervision features work there, or the platform difference is listed on
    this page.
 5. Platform-specific code meets the [compatibility bar](#compatibility-bar).
@@ -57,7 +56,7 @@ From [`ci.yml`](../.github/workflows/ci.yml),
 | `go test ./agent` | yes | yes |
 | `smoke crux serve` | yes | yes |
 | cross-compile, amd64 and arm64 | yes | yes |
-| coverage floors and test-skip baseline | yes | no (#453) |
+| coverage floors and test-skip baseline | yes | yes (arm64), scored apart from Linux |
 | golangci-lint, govulncheck, gosec | yes | no, so darwin-only files are not analysed |
 | `lanes`/`api`/`serve` integration without `-short` | yes | no |
 | nightly unshortened `./agent` | yes | no |
@@ -112,21 +111,27 @@ tier-1 promise on darwin:
 ### Gaps
 
 These are supervision behaviors that tier 1 covers and darwin does not deliver
-yet. The PR that closes one removes it from this list.
+yet. Each has a tracker with a keep/drop-by date
+([#497](https://github.com/hivecommons/crux/issues/497)): the PR that closes one
+removes it from this list, and a drop decision moves it to "Linux only by
+design" above.
 
-- **Session recycle ignores the memory budget, silently.**
+- **Session recycle ignores the memory budget**
+  ([#499](https://github.com/hivecommons/crux/issues/499)).
   `session_recycle.max_rss_mb` is measured from `/proc`, so the reading is
-  always 0 and the budget never triggers. `max_age` still recycles.
-- **Leftover CLI processes are not reaped before a relaunch.** The reaper scans
+  always 0 and the budget never triggers. `max_age` still recycles. Crux logs
+  one warning per process when the policy is on and `/proc` cannot be read
+  (`session recycle: memory budget unavailable on this host`).
+- **Leftover CLI processes are not reaped before a relaunch**
+  ([#500](https://github.com/hivecommons/crux/issues/500)). The reaper scans
   `/proc`; on darwin it logs a warning and kills nothing.
 - **The repeated-failure check records nothing under `/bin/bash` 3.2**
-  ([why](backend-support-tiers.md#repeated-failure-check)). The rows for
+  ([#501](https://github.com/hivecommons/crux/issues/501);
+  [why](backend-support-tiers.md#repeated-failure-check)). The rows for
   `claude`, the four inference backends and `aider` read as on while nothing
   is recorded. The not-receiving-data safeguard needs a shell-activity
   signal, which these backends lack. `aider` sources the same recorder from
   `~/.bashrc` and runs it under `/bin/bash` too.
-- **Coverage and skip gates do not see darwin**
-  ([#453](https://github.com/hivecommons/crux/issues/453)).
 
 ## Silent supervision failures
 

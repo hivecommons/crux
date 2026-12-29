@@ -60,8 +60,14 @@ Recorded v6 back-ports:
    coverage floors in `.github/scripts/coverage-floors.sh`, the test-skip
    accounting in `.github/scripts/check-test-skips.sh` (a test that skips
    in a lane needs a justified entry in
-   `.github/test-skip-baseline.txt` — fix the skip rather than baselining
-   it), golangci-lint, govulncheck, gosec, action-pin resolution, the Go
+   `.github/test-skip-baseline.txt`, or in
+   `.github/test-skip-baseline-darwin.txt` if it skips only on macOS — fix the
+   skip rather than baselining it; both gates score the macOS logs apart from
+   the Linux ones), the conditional-build accounting in
+   `.github/scripts/check-conditional-builds.sh` (a non-test `.go` file that
+   no scored build compiles needs a justified entry in
+   `.github/conditional-build-baseline.txt`),
+   golangci-lint, govulncheck, gosec, action-pin resolution, the Go
    file-size ratchet in `.github/go-file-size-ratchet.txt` (split a file
    rather than raising its entry), the mechanism genericity gates in
    `.github/scripts/check-neutral-vocabulary.sh` and
@@ -156,6 +162,19 @@ Close such an issue only with a commit on `main` that carries
 hand port carries it. If nothing in the v6 commit applies here (for example
 it only edits a test this repository dropped), or its change is already here
 without the line, the closing commit still carries the line and says why.
+
+The drift report (`v6-drift.yml`, daily) is the other half of the
+arrangement's soundness (crux#459): it compares this repository with v6's
+in-tree `src/crux` at the content level, through the same path and module
+rewrites the sync's ports apply, and keeps every divergent path as a row in
+one open issue (`[drift] crux main vs Hive v6 src/crux`) whose body it
+replaces each run. A `v6-ahead` row is an un-ported v6 change — the rule
+above applies to it; a `crux-ahead` row needs nothing, this repository is
+the source of truth. The report's one red condition is a `crux-ahead` row
+that later converges while its v6 commit stood still: the shape of a port
+silently replacing a change made here (the #357 class), so check those
+before closing them. A deliberate hand port that takes v6's side of a file
+can trip it; the row asks for a look, not for a revert.
 
 ## Releases
 

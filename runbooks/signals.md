@@ -52,6 +52,7 @@ in a row have the same attributes.
 | `crux.callback.requests` | Counter | `capability`, `status_class`, `code` |
 | `crux.callback.request.duration` | Histogram | `capability`, `status_class`, `code` |
 | `crux.hivecap.policy.refresh` | Counter | `outcome` |
+| `crux.hivecap.inference.routes.pushes` | Counter | `outcome` |
 | `crux.proxy.inference.requests` | Counter | `status_class`, `outcome` |
 | `crux.proxy.inference.duration` | Histogram | `status_class`, `outcome` |
 | `crux.proxy.inference.retries` | Counter | `route`, `status` |
@@ -198,6 +199,10 @@ Attribute domains:
   capability and no snapshot was ever fetched; the runtime is on its own
   configuration and no condition is raised), or `error` (any other failure,
   including `not_configured` after a snapshot was fetched).
+- Inference route push `outcome` is `delivered`, `refused` (hive answered with
+  any other refusal), `not_configured` (hive has no inference route
+  capability), or `unavailable` (transport failure or 5xx). One count per
+  attempt, retries and the one-minute resync included.
 - Inference translator `outcome` is `ok`, `unidentified_caller`, `no_route`,
   or `upstream_error`. Resilience `route` is the configured backend name,
   not the serve route pattern; retry `status` is the upstream HTTP status
@@ -314,6 +319,7 @@ ratios, not SLOs or alert thresholds.
 | Sandbox node faults | `crux.sandbox.job.node_retries` by `fail_reason`, and `crux.sandbox.job.node_breaker.trips`, are event counts, not failure ratios: a retried launch can still succeed. A trip, or a sustained retry rate, points at a sick node; the launcher's Warn lines name it. | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
 | Callback failures | `crux.callback.requests` with `status_class=5xx` / all callback requests; inspect `capability` and `code`, and review 4xx refusals separately. Requests that never reach the callback server are not counted. | [Is the hive callback reachable?](agent-not-working.md#2-is-the-hive-callback-reachable) |
 | Stale hive policy | `crux.hivecap.policy.refresh` with `outcome=error` / all refreshes. Sustained `error` means the runtime is enforcing an old snapshot; the `hive_callback_unavailable` condition with key `policy` carries `error` and `snapshot_age`. A steady `not_configured` with no condition is a hive without the policy capability, not an outage. | [Is the hive callback reachable?](agent-not-working.md#2-is-the-hive-callback-reachable) |
+| Undelivered inference routes | `crux.hivecap.inference.routes.pushes` with `outcome` in `refused`/`unavailable` / all pushes. A route that has failed for a minute raises `hive_callback_unavailable` with key `inference_routes`, and `/v1/health` carries `failing_routes` and `route_error`. `not_configured` counts include the clears sent for agents that need no route, so read the health field rather than that rate. | [Is the hive callback reachable?](agent-not-working.md#2-is-the-hive-callback-reachable) |
 | Substrate kick failures | `crux.substratebridge.requests` with `status_class=5xx` / all bridge requests, and the same ratio for `crux.substratebroker.requests`; group by `route` and `code`. Review broker `forbidden` and `unprocessable` separately: they are usually writes the broker refused, but a sudden rise in `forbidden` across all routes can mean the egress gateway path is broken. | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
 | Gates expiring unanswered | `crux.gates.outcomes` with `status=expired` / all gate outcomes; read with `crux.gates.waiting` and `crux.gates.oldest_wait`. An expiry means a run asked for a person and none answered in time. `crux gate list --status waiting` shows what is waiting now; the server log names each expired gate. | [Why is one agent not working?](agent-not-working.md#3-why-is-one-agent-not-working) |
 | Lane broker failures | `crux.lanes.operations` with `outcome` in `unavailable`, `timeout` or `error` / all lane operations; group by `lane.operation` and `lane.id`. `empty` is an idle claim, not a failure; review `invalid`, `forbidden`, `conflict`, `cursor`, `stale` and `capacity` separately as caller-side refusals. A burst of `unavailable` across every operation means the NATS connection is down: look for the broker's disconnect log line. | [Is the server up?](agent-not-working.md#1-is-the-server-up) |

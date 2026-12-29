@@ -167,6 +167,10 @@ func (h *hiveCallback) install(ctx context.Context, rt crux.Runtime, srv *serve.
 		// waits on hive; the boundary fails closed when hive is away.
 		m.SetInferenceCallbacks(h.set.Inference.Set, h.set.Inference.Clear)
 		go h.set.Inference.Run(ctx, 0)
+		// A route hive will not take denies that agent its model while the
+		// endpoint may still read as reachable. Stream only, like the policy
+		// watch.
+		go hivecap.WatchInferenceRoutes(ctx, h.set.Inference, 0, 0, srv.StreamConditions())
 		m.SetSandboxMutationBoundary(h.set.Mutation)
 		// Credential writers: App tokens and the opt-in mint are minted by
 		// hive and only cached here; Bob's key is read through hive. All
@@ -214,6 +218,9 @@ func (h *hiveCallback) health() api.HiveCallback {
 	if !st.LastSuccess.IsZero() {
 		last := st.LastSuccess
 		out.LastSuccess = &last
+	}
+	if n, _, err := h.set.Inference.Failing(); n > 0 {
+		out.FailingRoutes, out.RouteError = n, err.Error()
 	}
 	return out
 }

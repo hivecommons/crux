@@ -1,7 +1,3 @@
 # Conditionally compiled files that compile in no build whose log the coverage
 # and skip gates consume (crux#453). Each line: <path> # <justification>.
-agent/permissions_entry_other.go # !linux; tested only on the macOS legs, whose coverage is discarded
-agent/tmuxcompat/procname_darwin.go # darwin suffix; tested only on the macOS legs
-agent/tmuxcompat/termios_darwin.go # darwin suffix; tested only on the macOS legs
-egressmark/somark_other.go # !linux; no consumed log compiles it
-posture/check_other.go # !linux; no consumed log compiles it
+# Empty: the Linux, libghostty and darwin builds compile every file.

@@ -24,7 +24,11 @@
 # reported NOT MEASURED and fails the gate (fail closed: a lost shard log must
 # not read as "all green").
 #
-# Usage: .github/scripts/coverage-floors.sh <go-test-log>...
+# One run scores one platform's denominator: pass it that platform's logs
+# only, and set GOOS for any platform but Linux so `go list` names its
+# packages (crux#453). The floors are the same for every platform.
+#
+# Usage: [GOOS=darwin] .github/scripts/coverage-floors.sh <go-test-log>...
 #   Run from the module root. Each log is the combined stdout+stderr of a
 #   `go test -cover ...` invocation (the agent job and the rest job each
 #   produce one). Writes a report to $GITHUB_STEP_SUMMARY when set.
@@ -178,7 +182,7 @@ while read -r p; do
 done < existing-pkgs.txt
 
 {
-  echo "## Per-package coverage"
+  echo "## Per-package coverage${GOOS:+ ($GOOS)}"
   echo ""
   echo -e "${REPORT}"
 } | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"

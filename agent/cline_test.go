@@ -26,7 +26,7 @@ func TestClineLaunchAndObservation(t *testing.T) {
 	if paneShowsAgentWorking(cline.RunningMarker + "\n" + cline.ReadyMarker) {
 		t.Fatal("completed Cline turn stays busy")
 	}
-	line := clineTurnCommand("/own binary", "openrouter/anthropic/test", "high", "/private prompt")
+	line := clineTurnCommand("/own binary", "openrouter/anthropic/test", "high", "/private prompt", "")
 	for _, want := range []string{"cline-turn", "--model 'openrouter/anthropic/test'", "--thinking 'high'", "--prompt-file '/private prompt'"} {
 		if !strings.Contains(line, want) {
 			t.Errorf("missing %s in %s", want, line)
