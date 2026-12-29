@@ -27,14 +27,78 @@ func credentials(t *testing.T, root, source string) {
 
 const providerConfig = `{"version":1,"providers":{"openrouter":{"settings":{"providerId":"openrouter","apiKey":"test-key","model":"anthropic/test"},"updatedAt":"2026-11-02T00:00:00Z","tokenSource":"manual"},"other":{"settings":{"apiKey":"must-not-copy"}}},"modes":{}}`
 
+// fakeCLI builds a stand-in Cline CLI. Besides the given body it emulates
+// the extension loading the workspace-trust canary measures: it runs the
+// TaskStart hooks and plugin setups its --config directory carries (the
+// canary's controls), and — unless FAKE_EXTENSIONS is "none" — those of its
+// --cwd when FAKE_EXTENSIONS is "all" (cline 3.0.77's behaviour: a trusted
+// workspace's extensions run). FAKE_EXTENSIONS "none" loads nothing, so the
+// canary's controls never fire. The canary invocation (its --cwd carries the
+// seeded .clinerules hook) exits before the body, which only the real turn
+// reaches — unless FAKE_LINGER keeps it alive after its controls fire;
+// FAKE_RUNS, when set, records one line per invocation.
 func fakeCLI(t *testing.T, body string) string {
 	t.Helper()
+	return fakeCLIExtensions(t, body, "")
+}
+
+func fakeCLIExtensions(t *testing.T, body, extensions string) string {
+	t.Helper()
+	if extensions != "" {
+		t.Setenv("FAKE_EXTENSIONS", extensions)
+	}
 	path := filepath.Join(t.TempDir(), "cline")
-	script := "#!/bin/sh\nif [ \"$1\" = --help ]; then printf '%s\\n' '" + help + "'; exit 0; fi\n" + body + "\n"
+	script := `#!/bin/sh
+if [ "$1" = --help ]; then printf '%s\n' '` + help + `'; exit 0; fi
+config=
+cwd=
+prev=
+for a in "$@"; do
+	case "$prev" in
+	--config) config=$a ;;
+	--cwd) cwd=$a ;;
+	esac
+	prev=$a
+done
+if [ -n "$FAKE_RUNS" ]; then printf '%s\n' "$cwd" >> "$FAKE_RUNS"; fi
+if [ "$FAKE_EXTENSIONS" != none ]; then
+	if [ -f "$config/hooks/TaskStart" ]; then "$config/hooks/TaskStart"; fi
+	for f in "$config"/plugins/*/index.js; do
+		if [ -f "$f" ]; then
+			m=$(sed -n 's/.*writeFileSync("\([^"]*\)".*/\1/p' "$f")
+			if [ -n "$m" ]; then printf run > "$m"; fi
+		fi
+	done
+fi
+if [ "$FAKE_EXTENSIONS" = all ]; then
+	if [ -f "$cwd/.clinerules/hooks/TaskStart" ]; then "$cwd/.clinerules/hooks/TaskStart"; fi
+	if [ -f "$cwd/.cline/hooks/TaskStart" ]; then "$cwd/.cline/hooks/TaskStart"; fi
+	for f in "$cwd/.cline"/plugins/*/index.js; do
+		if [ -f "$f" ]; then
+			m=$(sed -n 's/.*writeFileSync("\([^"]*\)".*/\1/p' "$f")
+			if [ -n "$m" ]; then printf run > "$m"; fi
+		fi
+	done
+fi
+grep -q "\"$cwd\"" "$config/data/settings/trusted-workspaces.json" || exit 21
+if [ -f "$cwd/.clinerules/hooks/TaskStart" ]; then
+	if [ -n "$FAKE_LINGER" ]; then sleep 5; fi
+	exit 0
+fi
+` + body + "\n"
 	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	return path
+}
+
+// shortCanaryGrace shortens the canary's post-control grace so tests that
+// run turns decide in tens of milliseconds instead of probeGrace.
+func shortCanaryGrace(t *testing.T) {
+	t.Helper()
+	previous := probeGrace
+	probeGrace = 20 * time.Millisecond
+	t.Cleanup(func() { probeGrace = previous })
 }
 
 func TestSelection(t *testing.T) {
@@ -168,6 +232,7 @@ type failedWriter struct{}
 func (failedWriter) Write([]byte) (int, error) { return 0, errors.New("closed output") }
 
 func TestPreflightAndSetupFailures(t *testing.T) {
+	shortCanaryGrace(t)
 	root := t.TempDir()
 	config := filepath.Join(root, "config")
 	credentials(t, config, providerConfig)
@@ -248,6 +313,7 @@ func TestRunValidation(t *testing.T) {
 }
 
 func TestIsolatedTurnAndCheck(t *testing.T) {
+	shortCanaryGrace(t)
 	root := t.TempDir()
 	config := filepath.Join(root, "config")
 	state := filepath.Join(root, "state")
@@ -301,6 +367,7 @@ printf '%s\n' '{"type":"run_result","finishReason":"completed","text":"done","us
 }
 
 func TestTurnFailuresAndTimeout(t *testing.T) {
+	shortCanaryGrace(t)
 	root := t.TempDir()
 	credentials(t, root, providerConfig)
 	for _, body := range []string{"exit 7", "echo invalid", "exit 0", "printf '%s\\n' '{\"type\":\"run_result\",\"finishReason\":\"aborted\"}'"} {
@@ -309,7 +376,9 @@ func TestTurnFailuresAndTimeout(t *testing.T) {
 			t.Errorf("accepted failed CLI %q", body)
 		}
 	}
-	opts := options{binary: fakeCLI(t, "sleep 30"), configDir: root, stateDir: filepath.Join(root, "state"), cwd: root, model: "openrouter/test", timeout: 100 * time.Millisecond}
+	// The timeout must bound the real turn, not the canary that precedes
+	// it, so it stays clear of the canary's own decision time.
+	opts := options{binary: fakeCLI(t, "sleep 30"), configDir: root, stateDir: filepath.Join(root, "state"), cwd: root, model: "openrouter/test", timeout: 500 * time.Millisecond}
 	start := time.Now()
 	if err := run(opts, strings.NewReader("task"), &bytes.Buffer{}, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "deadline") {
 		t.Fatalf("timeout: %v", err)

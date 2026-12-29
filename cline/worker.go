@@ -232,6 +232,16 @@ func run(opts options, stdin io.Reader, stdout, stderr io.Writer) error {
 	if err := os.WriteFile(mcp, []byte(`{"mcpServers":{}}`), 0o600); err != nil {
 		return err
 	}
+	// #504 (option B): trust this turn's workspace only after a canary turn
+	// verified this Cline CLI keeps workspace hooks and plugins off in a
+	// trusted run, then grant trust for the turn's cwd alone — the grant
+	// dies with the per-turn state directory.
+	if err := verifyWorkspaceExtensions(ctx, opts, stderr); err != nil {
+		return err
+	}
+	if err := writeWorkspaceTrust(settings, opts.cwd); err != nil {
+		return err
+	}
 	if opts.promptFile != "" && opts.promptFile != "-" {
 		file, err := os.Open(opts.promptFile)
 		if err != nil {
