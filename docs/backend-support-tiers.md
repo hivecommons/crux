@@ -104,12 +104,16 @@ so support is per backend: the routes live in `agent/repeat_failure_*.go`
 per-backend readers beside it). The BASH_ENV routes record only under bash 4
 or newer: on older bash (such as macOS `/bin/bash` 3.2) the script skips
 its EXIT trap, because there any EXIT trap turns a `set -e` expansion-error
-exit from 1 into 0 (hivecommons/crux#349). Those hosts produce no records, and
-nothing reports it: the not-receiving-data safeguard needs a backend's
-shell-activity signal, and no BASH_ENV-route backend has one. So on such a
-host the rows of `claude` and the inference backends read as on while nothing
-is recorded, and the rows of the other BASH_ENV-route backends say the check
-is not available for that backend.
+exit from 1 into 0 (hivecommons/crux#349). The same limit applies to
+`aider`, which sources that script from `~/.bashrc`. On these hosts the
+rows of `claude`, the inference backends and `aider` read as on while
+nothing is recorded. The not-receiving-data safeguard needs a shell-activity
+signal, which these backends lack.
+
+`aider` records commands when it has a terminal and a Hive-managed home
+with the guarded `~/.bashrc` installed. With no terminal, `aider` runs
+`/bin/sh -c` and skips the recorder. Shared homes and contributor local
+mode also lack this route. The agent row still reads as on in these cases.
 
 Two limits of the `claude` route, which the inference backends share. Claude
 Code's own start-up shells are recorded beside the agent's commands; they exit
@@ -148,7 +152,7 @@ row here differs from the code.
 | `codex` | BASH_ENV (neutral), one record across `exec /bin/bash -c` | Not covered: BASH_ENV route installed while the check is on, but no committed real-run harness evidence yet (C4) | None | n/a | [#474](https://github.com/hivecommons/crux/issues/474) |
 | `pi` | BASH_ENV (neutral) | Not covered: BASH_ENV route installed while the check is on, but no committed real-run harness evidence yet (C4) | None | n/a | [#474](https://github.com/hivecommons/crux/issues/474) |
 | `bob` | BASH_ENV (neutral) with `SHELL=/bin/bash` (documented shell change: dash → bash) | Not covered: BASH_ENV route installed while the check is on, but no committed real-run harness evidence yet (C4) | None | n/a | [#474](https://github.com/hivecommons/crux/issues/474) |
-| `aider` | guarded `~/.bashrc` line (`aider_bashrc`) sourcing the BASH_ENV script, Hive-managed homes only, with `SHELL=/bin/bash`; the no-tty `/bin/sh -c` path reads no rc file and is not covered | Not covered: interactive `$SHELL -i -c` ignores BASH_ENV; `aider_bashrc` route installed while the check is on, but no committed real-run harness evidence yet (C4) | None | n/a | [#474](https://github.com/hivecommons/crux/issues/474) |
+| `aider` | guarded `~/.bashrc` line (`aider_bashrc`) sourcing the BASH_ENV script, Hive-managed homes only, with `SHELL=/bin/bash`; the no-tty `/bin/sh -c` path reads no rc file and is not covered | Covered | interactive `/run` harness `run.py`, `aider --version`: aider 0.86.2 | safeguard unavailable | — |
 | `gemini` | BASH_ENV (neutral), unwraps the `{ …; }; __code=$?` wrapper | Not covered: BASH_ENV route installed while the check is on, but no committed real-run harness evidence yet (C4) | None | n/a | [#474](https://github.com/hivecommons/crux/issues/474) |
 | `agy` | `agy-turn` `run_command` steps (headless launch only; the TUI launch has none) | Not covered: route built, but no committed real-run harness evidence yet (C4): agy 1.4.0 needs a Google login no harness can provide (tried 2026-10-27: `authentication required`) and takes no stub model provider | None | n/a | [#474](https://github.com/hivecommons/crux/issues/474) |
 | `cline` | none yet; planned: `cline-turn` command-result records | Not covered: `cline-turn` is not wired to the repeat-failure recorder and has no committed real-run harness evidence (C4) | None | n/a | [#474](https://github.com/hivecommons/crux/issues/474) |

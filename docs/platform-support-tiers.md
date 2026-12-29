@@ -128,12 +128,11 @@ design" above.
   `/proc`; on darwin it logs a warning and kills nothing.
 - **The repeated-failure check records nothing under `/bin/bash` 3.2**
   ([#501](https://github.com/hivecommons/crux/issues/501);
-  [why](backend-support-tiers.md#repeated-failure-check)). `claude` and the
-  four inference backends are covered on that route, so on such a host their
-  rows read as on while nothing is recorded and nothing reports it: the
-  not-receiving-data safeguard needs a shell-activity signal, which no
-  BASH_ENV-route backend has. The route's other backends still read "not
-  available" for the check.
+  [why](backend-support-tiers.md#repeated-failure-check)). The rows for
+  `claude`, the four inference backends and `aider` read as on while nothing
+  is recorded. The not-receiving-data safeguard needs a shell-activity
+  signal, which these backends lack. `aider` sources the same recorder from
+  `~/.bashrc` and runs it under `/bin/bash` too.
 - **Coverage and skip gates do not see darwin**
   ([#453](https://github.com/hivecommons/crux/issues/453)).
 
