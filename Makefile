@@ -10,7 +10,9 @@
 #                   see https://github.com/hivecommons/hive/blob/v5/AGENTS.md)
 #   make vet     -> go vet ./...
 #   make lint-scripts -> shellcheck -S warning over the bash gate scripts
-#                   CI depends on (.github/scripts/*.sh, scripts/smoke.sh);
+#                   CI depends on (.github/scripts/*.sh, scripts/smoke.sh,
+#                   forgejwt/testdata/forgejo-live.sh,
+#                   sandbox/substrateapi/generate.sh);
 #                   same check as CI's shellcheck job (#267)
 #   make smoke   -> build, start `crux serve` on a private unix socket, drive
 #                   it with `crux --server`, stop it (scripts/smoke.sh)
@@ -34,7 +36,7 @@ vet:
 	$(GO) vet ./...
 
 lint-scripts:
-	shellcheck -S warning .github/scripts/*.sh scripts/smoke.sh
+	shellcheck -S warning .github/scripts/*.sh scripts/smoke.sh forgejwt/testdata/forgejo-live.sh sandbox/substrateapi/generate.sh
 
 smoke: build
 	CRUX_BIN=$(abspath $(BIN)) bash scripts/smoke.sh

@@ -37,11 +37,11 @@
 #
 # Usage: .github/scripts/check-test-skips.sh <go-test-log>...
 #   Run from the module root. Each log is the combined stdout+stderr of one
-#   `go test -v -cover ...` lane invocation (the rest lane and the agent
-#   lane each produce one; a skip in either counts). Writes a report to
-#   $GITHUB_STEP_SUMMARY when set. Exit 0 = every skip accounted for,
-#   1 = gate failed or a log cannot be parsed, 2 = usage or malformed
-#   baseline.
+#   `go test -v -cover ...` lane invocation (the rest, agent and
+#   libghostty-tagged lanes each produce one; a skip in any counts).
+#   Writes a report to $GITHUB_STEP_SUMMARY when set. Exit 0 = every skip
+#   accounted for, 1 = gate failed or a log cannot be parsed, 2 = usage or
+#   malformed baseline.
 set -euo pipefail
 
 [ "$#" -ge 1 ] || { echo "usage: $0 <go-test-log>..." >&2; exit 2; }

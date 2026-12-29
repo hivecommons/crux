@@ -324,7 +324,12 @@ second consumer has committed to adopting it, so that preset is
 intentionally not built yet. The decision and its reasoning are recorded in
 [#224](https://github.com/hivecommons/crux/issues/224). If you are building
 a governed agent system on these packages, open an issue and say so: that
-tracked commitment is what turns the preset into a work item.
+tracked commitment is what turns the preset into a work item. A bounded
+survey of the plausible consumers (2026-12-29) found none ready to
+commit — the survey and its record are in the roadmap's
+["The second-consumer criterion is inbound-only"](runbooks/ROADMAP.md)
+section — so until one does, that invitation is the criterion's only
+live path.
 
 ## The config surface keeps Hive's names
 
@@ -386,7 +391,8 @@ checkout, run it contained, hold it at a human gate, read the command log
 and turn signals, run schema-checked steps — and get saved records of
 what happened. The finish line the RFC set for them, a first end-to-end
 driver, is a tracked commitment: the Nous v2 session backend
-([#289](https://github.com/hivecommons/crux/issues/289)). Its crux-side
+([#444](https://github.com/hivecommons/crux/issues/444)), parked with a
+keep/drop-by date of 2027-06-25. Its crux-side
 prerequisites are met: the release decision
 ([#256](https://github.com/hivecommons/crux/issues/256)) is settled and
 v0.6.0 is the tagged release to build it against, and the
@@ -452,8 +458,9 @@ What is not there yet:
   not `crux run` features.
 - No consumer outside Hive drives the work services yet. The first
   end-to-end driver — the Nous v2 session backend — is the tracked
-  commitment in [#289](https://github.com/hivecommons/crux/issues/289);
-  see [Commands](#commands) for its sequencing.
+  commitment in [#444](https://github.com/hivecommons/crux/issues/444),
+  parked with a keep/drop-by date; see [Commands](#commands) for its
+  sequencing.
 
 The staged split was tracked in
 [hivecommons/hive#14138](https://github.com/hivecommons/hive/issues/14138),
@@ -506,7 +513,9 @@ token-refresh loop, plus the telemetry and audit the host reads.
 `Restorer` reloads saved state after a restart. `Background` starts the
 long-running refresh loops; a runtime may also implement the optional
 `BackgroundLoopReporter`, which `GET /v1/health` uses to report each loop's
-last tick and whether it has gone stale. `Authorizer` says yes or no before an agent
+last tick and whether it has gone stale; a stale loop turns the route's
+answer 503, so a prober reading only the status code sees the degradation.
+`Authorizer` says yes or no before an agent
 opens a PR, pushes, opens an issue, merges, or asks for review.
 
 You get one from `agent.AsRuntime(agent.NewManager(...))`. See
@@ -527,7 +536,7 @@ Routes that mirror a CLI verb:
 
 | Route | Verb | What it does |
 |---|---|---|
-| `/v1/health` | GET | Server is up. Agent count, uptime, hive callback state, server build. |
+| `/v1/health` | GET | Server is up. Agent count, uptime, hive callback state, server build. 503 naming the cause when the session program is missing, the lane broker is disconnected or a background loop has gone stale. |
 | `/v1/agents` | GET | List agents (`crux ps`). |
 | `/v1/agents` | POST | Add a definition and start it (`crux run`). |
 | `/v1/agents/{name}` | GET | One agent's status. |

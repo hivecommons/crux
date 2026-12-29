@@ -662,10 +662,92 @@ to a date:
    has held for the whole soak.
 
 The bar is evaluated at every minor release, and the outcome recorded in
-that release's changelog section. The working target for the first
+that release's changelog section. For criterion 1 that outcome names the
+date and result of the last second-consumer survey (the next section),
+so the recorded answer says when adoption was last sought and what it
+found — "sought and none found" — never merely that no consumer has
+committed. That evaluation is a required step of
+the release procedure (CONTRIBUTING.md, "Releases"): a release does not
+ship without its `runbooks/API-CHANGELOG.md` section and the evaluation
+outcome recorded in it, and a release that changed no mechanism surface
+records that explicitly, so criterion 4 is checkable in the file rather
+than remembered (crux#438). The record covers every minor since v0.5.0: v0.6.0
+shipped before the practice landed (#306), so its section was added
+retroactively. The working target for the first
 evaluation is v0.8.0, three minors of runway from v0.5.0, and earlier if a
 second consumer commits first. If a release arrives without the criteria
 met, the v0 promise stays and the evaluation moves to the next minor.
+
+### The second-consumer criterion is inbound-only
+
+Criterion 1 is the only clause in the bar that cannot be satisfied by
+releasing well: criteria 2–4 are the release discipline above doing its
+job, while a second consumer is an external adoption event. Until
+2026-12-29 the criterion's only mechanism was the README's standing
+invitation to open an issue, so every evaluation would record it unmet
+with nothing tracked able to change the answer — and the scope decisions
+parked behind the same admission-test row, the "governed standalone"
+preset ([#224](https://github.com/hivecommons/crux/issues/224)),
+crux-owned config names ([#277](https://github.com/hivecommons/crux/issues/277)),
+the proxy's generic policy seam ([#236](https://github.com/hivecommons/crux/issues/236))
+and promoting the inference layer ("The inference layer stays
+Hive-coupled plumbing", below), waited on an event nobody was working
+toward ([#454](https://github.com/hivecommons/crux/issues/454)).
+
+A bounded survey ran on 2026-12-29 (crux#454, option A): one pass over
+the plausible candidates — the sibling hivecommons projects that already
+run agent work, and known downstream users of crux's supervision. Every
+candidate declined on fit and none committed, so there is no tracked
+commitment to file an issue for; the [#444](https://github.com/hivecommons/crux/issues/444)
+pattern has nothing to track. The declines, recorded here:
+
+- **[spektacular](https://github.com/hivecommons/spektacular)** — the
+  one sibling that both runs agent work in Go and has already evaluated
+  the question: its Hive Commons reuse review
+  ([spektacular#91](https://github.com/hivecommons/spektacular/issues/91),
+  per-pair detail in
+  [spektacular#100](https://github.com/hivecommons/spektacular/issues/100))
+  concluded "no swap worth making today". Every crux package it compared
+  against was a name-only or opposite-direction match, and none of the
+  four mechanisms has a Spek counterpart — Spek drives local coding
+  agents through its own state machine and does not journal or gate the
+  agent's external writes, which is what the mechanisms are. The review
+  predates the split (it found crux un-fetchable, "README only"); that
+  blocker is gone — crux is now a tagged standalone module — but the fit
+  verdicts are about surface shape, not fetchability, and stand.
+  Declined, recorded there.
+- **dibs** — runs no agent work: the agents work in the receiving
+  Hive-managed repositories, and dibs's own writes are user-driven
+  matchmaker actions, not governed agent effects. Not a mechanism
+  consumer.
+- **buzzsaw** — governs CI queue and runner policy, not agent external
+  effects; its untrusted work runs on GitHub Actions and Tekton runners,
+  not under a local sandbox profile. Declined on fit.
+- **hive-demo** — excluded as first-consumer-shaped: it teaches Hive and
+  the ACMM, so its consuming the mechanisms would be the first consumer
+  consuming itself, not a second consumer.
+- The remaining siblings either are not Go (`pluk`, `hotshot`,
+  `promptargs`, `rationguard`, `quorum`, `vexa`, `quorum-companion`,
+  `forager`, `skin-starter`) or run no agent work (`colony`,
+  `benchmarks`, the sites and taps), so they cannot import the mechanism
+  packages at all.
+- **Downstream users of crux's supervision:** a GitHub code search for
+  the module path `github.com/hivecommons/crux` in Go files returns only
+  `hivecommons/hive` — the first consumer, on both its v7 pin and the
+  frozen v6 copy — and this repository. No external downstream exists on
+  publicly indexed GitHub.
+
+What that settles, with the bar itself unchanged — [#251](https://github.com/hivecommons/crux/issues/251)
+set it deliberately, and a survey that finds no candidate is not
+evidence the criterion is unmeetable, only that it is unworked today:
+**criterion 1 is inbound-only.** v1.0's arrival on it is not a project
+work item anyone can pick up; the preset (#224) and the config renames
+(#277) wait on inbound interest until a candidate appears. The survey is
+re-run only when the candidate pool changes — a new sibling project runs
+agent work in Go, or an issue in this repository records an inbound
+commitment (the #444 pattern) — not on a calendar. Until then each
+release's evaluation carries the 2026-12-29 outcome above: sought, and
+none found.
 
 ### What v1.0 changes
 

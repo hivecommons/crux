@@ -28,7 +28,9 @@ found, or `CRUX_SESSION_BACKEND` names a backend the server does not know, the
 endpoint answers 503 with `error` and `code` set, so a failing health check
 can mean agents cannot start. When the server serves the lane
 routes it also carries `lanes` (`connected`), and answers 503 while the lane
-broker's NATS connection is down.
+broker's NATS connection is down. A `background_loops` entry that has gone
+stale (a loop with a known `interval_seconds` that has not ticked in over 3×
+it) also turns the answer 503, with `error` `background loop <name> stale`.
 
 | Observation | Meaning | Action |
 | --- | --- | --- |
@@ -36,7 +38,7 @@ broker's NATS connection is down.
 | `uptime_seconds` keeps resetting | The supervisor is restart-looping the server | Read the server's stderr; fix the config it reports; do not just keep restarting |
 | `agents` lower than expected | The `--config` file defines fewer agents than you think | Check the file and `CRUX_SOCKET`: you may be talking to a different server |
 | `background` missing or empty on a server meant to run it | The credential and session refresh loops (`StartAgentTokenRefresh`, `StartCredentialWatchdog`, `StartCopilotSessionRefresh`, `StartTranscriptActivityRefresh`) are not running, so agent credentials will not be refreshed | The host embedding the server must set `Server.Background`; a 200 alone is not proof they are running; check `background_loops[].stale` |
-| a `background_loops` entry has `stale: true` | That loop has not completed a tick in over 3× its `interval_seconds`: it is wedged or dead, though health still answers 200 | Read the server log for that loop's last lines, then restart `crux serve`; `interval_seconds: 0` is never marked stale |
+| a `background_loops` entry has `stale: true` (health answers 503 with `error` `background loop <name> stale` and `code` `unavailable`) | That loop has not completed a tick in over 3× its `interval_seconds`: it is wedged or dead, and the route no longer answers 200, so an HTTP prober that reads only the status code sees the degradation too | Read the server log for that loop's last lines, then restart `crux serve`; `interval_seconds: 0` is never marked stale and does not turn the answer 503 |
 | `/v1/health` returns 503 with an `error` starting with `tmux not found on PATH:` or `crux-tmux not found on PATH:` and an empty `tmux` field | The program that hosts agent sessions (`tmux`, or `crux-tmux` under `CRUX_SESSION_BACKEND=libghostty`) is missing from the server's PATH, so no agent can start | Install the program the error names, or fix the PATH the server runs with, then restart it; for the libghostty backend see `docs/crux-tmux.md` |
 | `/v1/health` returns 503 with an `error` naming `CRUX_SESSION_BACKEND` | `CRUX_SESSION_BACKEND` is set to a value other than `tmux` or `libghostty`, so the server cannot tell what to run sessions on | Fix or unset `CRUX_SESSION_BACKEND` in the server's environment, then restart it |
 | `/v1/health` returns 503 with `error` `lane broker unavailable` and `lanes.connected` false (only on a server configured for lanes) | The NATS server behind the lane broker is unreachable, so every lane route (publish, claim, ack/nack/renew, replay, recover) answers 503 | Restore the NATS server the broker URL points at; the connection retries forever and health returns to 200 on its own once NATS answers. The server log shows when it dropped (`lanes: broker connection lost; reconnecting`) and when it came back (`lanes: broker connection restored`) |
@@ -248,7 +250,8 @@ attributed to the fleet breaker is released only by releasing the breaker.
 
 ## 5. Verify recovery
 
-- `/v1/health` answers and `uptime_seconds` grows across two checks.
+- `/v1/health` answers 200 (not 503 naming a cause) and `uptime_seconds`
+  grows across two checks.
 - `crux ps` shows the agent running and not paused, and the latest
   `watchdog: liveness transition` log line for it has `to=ready`.
 - With a hive callback, `hive_callback.reachable` is true.

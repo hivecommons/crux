@@ -341,6 +341,80 @@ link the runtime. Errors from the server are `*api.StatusError`;
 `Client.WaitReady` polls `/v1/health` for a caller that just launched
 `crux serve`.
 
+## Service level objective and example alerts
+
+The [OpenTelemetry signals runbook](../runbooks/signals.md) lists the
+instruments and states that its ratios are diagnostic, not SLOs. This section
+states one objective for the serve API and example alert rules over the same
+instruments. Both are starting points: tune the numbers to your deployment.
+
+**Objective.** Over a rolling 30 days, at least 99.5% of requests counted by
+`crux.serve.requests` finish with a `status_class` other than `5xx`, and 95%
+of them finish within 1 second by `crux.serve.request.duration`. Exclude
+streaming routes such as `GET /v1/events` from the latency objective with a
+`route` filter, because their duration is the length of the stream. A `4xx` is
+the caller's error and counts as good, and rejected 401s never reach the
+request counter. Kick delivery has its own indicator:
+`crux.agent.kick.outcomes` with `outcome=error` stays under 1% of kick
+outcomes, with `cancelled` excluded from both sides because it is an operator
+or restart action, not a failure.
+
+Use counters as rates over a window; a zero denominator means no data, not a
+met objective. The rules below are Prometheus syntax and assume the backend
+renders `crux.serve.requests` as `crux_serve_requests_total`; adjust the names
+to your backend's translation.
+
+```yaml
+groups:
+  - name: crux-serve
+    rules:
+      # Sustained 5xx ratio: well above the 0.5% budget for 15 minutes.
+      - alert: CruxServe5xxRatioHigh
+        expr: |
+          sum(rate(crux_serve_requests_total{status_class="5xx"}[15m]))
+            / sum(rate(crux_serve_requests_total[15m])) > 0.05
+        for: 15m
+        annotations:
+          summary: crux serve is answering more than 5% of requests with 5xx
+          runbook: runbooks/agent-not-working.md#1-is-the-server-up
+
+      # Lane unavailable burst: every lane route answers 503 while the
+      # broker is disconnected (NATS down).
+      - alert: CruxLaneUnavailableBurst
+        expr: |
+          sum(rate(crux_lanes_operations_total{outcome="unavailable"}[5m])) > 0
+        for: 5m
+        annotations:
+          summary: lane operations are failing as unavailable; check the broker's NATS connection
+          runbook: runbooks/agent-not-working.md#1-is-the-server-up
+
+      # Background-loop staleness: GET /v1/health answers 503 when a loop
+      # is stale, the lane broker is disconnected or the session program is
+      # missing. Read background_loops in the body to tell which.
+      - alert: CruxHealthDegraded
+        expr: |
+          sum(rate(crux_serve_requests_total{route="GET /v1/health",status_class="5xx"}[5m])) > 0
+        for: 10m
+        annotations:
+          summary: GET /v1/health is answering 503; a background loop may be stale
+          runbook: runbooks/agent-not-working.md#1-is-the-server-up
+
+      # Kick delivery errors, cancelled kicks excluded.
+      - alert: CruxKickErrorRatioHigh
+        expr: |
+          sum(rate(crux_agent_kick_outcomes_total{outcome="error"}[30m]))
+            / sum(rate(crux_agent_kick_outcomes_total{outcome=~"ok|error"}[30m])) > 0.05
+        for: 30m
+        annotations:
+          summary: more than 5% of kicks fail delivery
+          runbook: runbooks/agent-not-working.md#3-why-is-one-agent-not-working
+```
+
+Staleness is carried by the status of `GET /v1/health`, not by its own
+instrument, so that rule watches the request counter for the health route. It
+has no data unless something probes health, so an HTTP prober on `/v1/health`
+is part of the setup. Missing data is not proof of health; see the runbook.
+
 ## What this is not
 
 For agent control it is not tenancy, quotas or hive-as-a-client: those routes

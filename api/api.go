@@ -109,8 +109,8 @@ const (
 
 // BackgroundLoop is one Background loop's liveness on Health: when it last
 // recorded progress and whether that is stale, so a loop whose body has
-// wedged stops reading as a running background service while health stays
-// 200 (#260).
+// wedged stops reading as a running background service (#260); since #440
+// a stale loop also turns the route's answer non-2xx (see Health below).
 type BackgroundLoop struct {
 	// Name is the loop's Background method name, as Background lists it.
 	Name string `json:"name"`
@@ -144,6 +144,9 @@ type Health struct {
 	// recorded progress and whether that is stale — when the runtime
 	// implements crux.BackgroundLoopReporter; absent otherwise. Background
 	// above remains the names of the loops the server runs in-process.
+	// Like tmux and lanes, the route answers 503 (with this body) when any
+	// loop with a known interval is stale (#440), so an HTTP prober that
+	// reads only the status code sees the degradation.
 	BackgroundLoops []BackgroundLoop `json:"background_loops,omitempty"`
 	// HiveCallback is the hive callback endpoint's reachability when the
 	// server was started with one (`crux serve --hive-callback`); absent

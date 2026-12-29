@@ -424,6 +424,24 @@ func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 			}
 		}
 	}
+	// A wedged background loop is the same class of degradation as a
+	// disconnected lane broker (#440): the process is up but a dependency
+	// it needs to serve correctly — agent liveness reads, credential
+	// refreshes — has stopped. The staleness math already fills
+	// BackgroundLoops; without this an HTTP prober that reads only the
+	// status code keeps seeing green while the loops quietly die, so
+	// nothing restarts the instance and nothing pages.
+	for _, loop := range h.BackgroundLoops {
+		if !loop.Stale {
+			continue
+		}
+		status = http.StatusServiceUnavailable
+		if h.Code == "" {
+			h.Error = "background loop " + loop.Name + " stale"
+			h.Code = api.CodeUnavailable
+		}
+		break
+	}
 	s.writeJSON(w, status, h)
 }
 
