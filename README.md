@@ -324,7 +324,12 @@ second consumer has committed to adopting it, so that preset is
 intentionally not built yet. The decision and its reasoning are recorded in
 [#224](https://github.com/hivecommons/crux/issues/224). If you are building
 a governed agent system on these packages, open an issue and say so: that
-tracked commitment is what turns the preset into a work item.
+tracked commitment is what turns the preset into a work item. A bounded
+survey of the plausible consumers (2026-12-29) found none ready to
+commit — the survey and its record are in the roadmap's
+["The second-consumer criterion is inbound-only"](runbooks/ROADMAP.md)
+section — so until one does, that invitation is the criterion's only
+live path.
 
 ## The config surface keeps Hive's names
 
@@ -508,7 +513,9 @@ token-refresh loop, plus the telemetry and audit the host reads.
 `Restorer` reloads saved state after a restart. `Background` starts the
 long-running refresh loops; a runtime may also implement the optional
 `BackgroundLoopReporter`, which `GET /v1/health` uses to report each loop's
-last tick and whether it has gone stale. `Authorizer` says yes or no before an agent
+last tick and whether it has gone stale; a stale loop turns the route's
+answer 503, so a prober reading only the status code sees the degradation.
+`Authorizer` says yes or no before an agent
 opens a PR, pushes, opens an issue, merges, or asks for review.
 
 You get one from `agent.AsRuntime(agent.NewManager(...))`. See
@@ -529,7 +536,7 @@ Routes that mirror a CLI verb:
 
 | Route | Verb | What it does |
 |---|---|---|
-| `/v1/health` | GET | Server is up. Agent count, uptime, hive callback state, server build. |
+| `/v1/health` | GET | Server is up. Agent count, uptime, hive callback state, server build. 503 naming the cause when the session program is missing, the lane broker is disconnected or a background loop has gone stale. |
 | `/v1/agents` | GET | List agents (`crux ps`). |
 | `/v1/agents` | POST | Add a definition and start it (`crux run`). |
 | `/v1/agents/{name}` | GET | One agent's status. |
