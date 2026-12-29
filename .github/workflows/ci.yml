@@ -369,7 +369,9 @@ jobs:
     # nginx key server, exercising the whole acceptance matrix — auth schemes,
     # required claims, audience/subject enforcement, scope-gated git push and
     # the REST endpoints. go comes from setup-go, so the script runs the test
-    # on the host (HOST_GO=1) and pulls no golang image.
+    # on the host (HOST_GO=1) and pulls no golang image. The same Forgejo then
+    # serves the forgejo_proxy_live test (crux#465): git clone, push and fetch
+    # through a running egress proxy.
     name: forgejwt live check (Forgejo 17)
     runs-on: ubuntu-latest
     timeout-minutes: 30

@@ -49,7 +49,9 @@ the proxy, with 7 refused and recorded.
 
 ## Install
 
-Pick one.
+Pick one. Linux and macOS are both tier-1 platforms;
+[platform support tiers](docs/platform-support-tiers.md) says what that
+promises and what macOS does not do yet.
 
 ```sh
 # Homebrew (macOS, Linux)

@@ -84,6 +84,11 @@ The module stays standalone: it must never import
 `github.com/hivecommons/hive`. Host-specific behaviour belongs behind the
 interfaces a host wires (see "What crux exposes" in the README).
 
+Linux and macOS are both tier-1 platforms. Shell that crux runs has to work
+under macOS `/bin/bash` 3.2, and platform-specific code has to say what happens
+on the other platform: see
+[docs/platform-support-tiers.md](docs/platform-support-tiers.md).
+
 ## The mechanism contract
 
 `effectledger`, `audit`, `gate` and the `Profile` types in
@@ -127,6 +132,28 @@ issue. What v1.0 requires of these packages is defined in
 exported interface remain review-enforced: the gate sees such a method as
 an ordinary addition.
 
+## Ports from Hive v6
+
+The Hive v7 sync copies commits that change v6's `src/crux` into this
+repository, each with a `Hive-Commit: <full v6 sha>` line. When some of them
+do not apply, it opens a partial port pull request that names them. The sync
+ports only when v7 fails to build, so once that pull request merges it may
+never name them again.
+
+Before a partial port pull request merges, every commit it names as not
+applied is either:
+
+- ported in that pull request, or
+- tracked by an issue here titled `port: v6 <short sha> <subject>`, with the
+  full v6 SHA and a link to the port pull request. Whoever merges the pull
+  request opens the issue if nobody has.
+
+Close such an issue only with a commit on `main` that carries
+`Hive-Commit: <full v6 sha>`, the line the sync reads to stop retrying. A
+hand port carries it. If nothing in the v6 commit applies here (for example
+it only edits a test this repository dropped), or its change is already here
+without the line, the closing commit still carries the line and says why.
+
 ## Releases
 
 Before tagging, do the two steps the v1.0 stability bar counts on
@@ -146,6 +173,11 @@ without both (crux#438):
    which minor release the evaluation moves to. An evaluation that
    happened but was not recorded is a missed release step, not a
    deferred one.
+
+Also check, before tagging, that the macOS legs are green on the commit being
+tagged (the release workflow tests on Linux only) and that no
+[silent supervision failure](docs/platform-support-tiers.md#silent-supervision-failures)
+is open against a tier-1 platform.
 
 A release is the consumer vehicle for the install paths the README front
 door serves — Homebrew, `go install`, the container image and the release
