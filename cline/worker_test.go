@@ -110,6 +110,11 @@ func TestCommandArgs(t *testing.T) {
 	if strings.Contains(joined, "--key") || strings.Contains(joined, "prompt") {
 		t.Fatal("secrets/prompts belong off argv")
 	}
+	// The only positional argument is the fixed one Cline needs to start
+	// in JSON mode; the task goes over stdin.
+	if args[len(args)-1] != stdinTaskPrompt {
+		t.Fatalf("last argument = %q, want the fixed stdin-task prompt", args[len(args)-1])
+	}
 }
 
 func TestWorkerEnv(t *testing.T) {
