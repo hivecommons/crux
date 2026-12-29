@@ -19,11 +19,34 @@ on an issue, and an entry marked `(breaking)`.
 
 When a release is cut, its "Unreleased" section is renamed to the tag and
 a fresh, empty "Unreleased" section takes its place; the release notes
-embed this file, so the record ships with the release.
+embed this file, so the record ships with the release. Every minor
+release gets a section, including one that changed no mechanism surface
+(record that as "No mechanism surface changed in this release"), and each
+release's section carries that release's v1.0 stability-bar evaluation
+outcome (runbooks/ROADMAP.md, "The v1.0 bar"). Both are required steps of
+the release procedure (CONTRIBUTING.md, "Releases"): a release does not
+ship without its changelog section and the evaluation recorded in it
+(crux#438).
 
 ## Unreleased
 
 - None yet.
+
+## v0.6.0
+
+No mechanism surface changed in this release: the exported surface of
+`effectledger`, `audit`, `gate` and `sandbox/profile.go` at v0.6.0
+(2026-12-23) is identical to v0.5.0.
+
+This section was added retroactively on 2026-12-29 (crux#438): the
+record-keeping practice this file carries landed in #306 about two hours
+after the v0.6.0 tag, so the release shipped with no section of its own.
+
+v1.0 stability-bar evaluation at v0.6.0: not met. No second consumer has
+committed, and the soak window — two consecutive minor releases and 90
+days from v0.5.0 (2026-12-14), whichever is longer — had elapsed one
+minor release and nine days. The v0 promise stays; the evaluation moves
+to v0.7.0 (runbooks/ROADMAP.md, "The v1.0 bar").
 
 ## v0.5.0
 
