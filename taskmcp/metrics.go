@@ -29,8 +29,9 @@ import (
 // this handler answers (every notification collapses to one value, anything
 // it does not answer onto "other"), and the tool name onto the fixed enum
 // this package declares, so a client cannot widen label cardinality. Never a
-// token, a body or a path; the log record's error text is scrubbed through
-// logscrub, as telemetry/slog.go scrubs exported records.
+// token, a body or a path; the log record's error text and the span status
+// description are scrubbed through logscrub, as telemetry/slog.go scrubs
+// exported records, so no sink sees a credential another masks.
 const (
 	instrumentationName = "github.com/hivecommons/crux/taskmcp"
 
@@ -53,9 +54,9 @@ var (
 	attrTool   = attribute.Key("tool")
 )
 
-// handlerMetrics holds the endpoint's request, error and call-duration
+// requestMetrics holds the endpoint's request, error and call-duration
 // instruments.
-type handlerMetrics struct {
+type requestMetrics struct {
 	requests metric.Int64Counter
 	// errors counts requests the client was answered with a failure for:
 	// an rpc error, or a scope refusal returned as refusal data rather than
@@ -64,7 +65,7 @@ type handlerMetrics struct {
 	duration metric.Float64Histogram
 }
 
-func newHandlerMetrics(meter metric.Meter) handlerMetrics {
+func newRequestMetrics(meter metric.Meter) requestMetrics {
 	// Instrument constructors only fail on an invalid name or unit; both are
 	// constants here, and the returned instrument is a usable no-op either way.
 	requests, _ := meter.Int64Counter(requestCountMetric,
@@ -74,11 +75,11 @@ func newHandlerMetrics(meter metric.Meter) handlerMetrics {
 	duration, _ := meter.Float64Histogram(requestDurationMetric,
 		metric.WithUnit("s"),
 		metric.WithDescription("Time the task MCP endpoint took to answer a tools/call."))
-	return handlerMetrics{requests: requests, errors: errors, duration: duration}
+	return requestMetrics{requests: requests, errors: errors, duration: duration}
 }
 
-var globalHandlerMetrics = sync.OnceValue(func() handlerMetrics {
-	return newHandlerMetrics(otel.Meter(instrumentationName))
+var globalRequestMetrics = sync.OnceValue(func() requestMetrics {
+	return newRequestMetrics(otel.Meter(instrumentationName))
 })
 
 // boundedMethod maps a client-supplied JSON-RPC method onto the fixed set
@@ -118,9 +119,11 @@ type observation struct {
 	ctx   context.Context
 	span  trace.Span
 	tool  string
-	// refused marks a scope refusal; refusalCode is its typed code.
-	refused     bool
-	refusalCode string
+	// refused marks a scope refusal; refusalCode is its typed code and
+	// refusalReason the reason text the client was answered with.
+	refused       bool
+	refusalCode   string
+	refusalReason string
 }
 
 // setTool records the tool a tools/call named, for the error and duration
@@ -131,11 +134,13 @@ func (o *observation) setTool(tool string) {
 	}
 }
 
-// setRefusal records that the scope check refused the call.
-func (o *observation) setRefusal(code string) {
+// setRefusal records that the scope check refused the call, with the typed
+// code and the reason text the client was answered with.
+func (o *observation) setRefusal(code, reason string) {
 	if o != nil {
 		o.refused = true
 		o.refusalCode = code
+		o.refusalReason = reason
 	}
 }
 
@@ -171,9 +176,11 @@ func (h *Handler) beginObservation(r *http.Request, method string) (*http.Reques
 // tools/call the duration histogram and the span's end. A request the client
 // was answered with a failure — an rpc error, or a scope refusal returned as
 // refusal data — is counted in the error counter and leaves one WARN record
-// naming the method, the tool and the scrubbed error text, so the failure no
-// longer exists only in the client's copy of the response. A nil obs records
-// nothing.
+// naming the method, the tool and the scrubbed error text — a refusal's
+// reason, an rpc error's message — so the failure no longer exists only in
+// the client's copy of the response. The span's status description carries
+// the same text, scrubbed the same way, so neither sink sees a credential
+// the other masks. A nil obs records nothing.
 func (h *Handler) endObservation(obs *observation, method string, rpcErr *rpcError) {
 	if obs == nil {
 		return
@@ -187,7 +194,7 @@ func (h *Handler) endObservation(obs *observation, method string, rpcErr *rpcErr
 		logAttrs = append(logAttrs, "tool", tool)
 	}
 	opts := metric.WithAttributes(attrs...)
-	m := globalHandlerMetrics()
+	m := globalRequestMetrics()
 	m.requests.Add(obs.ctx, 1, opts)
 	if method == methodToolsCall {
 		m.duration.Record(obs.ctx, time.Since(obs.start).Seconds(), opts)
@@ -195,9 +202,9 @@ func (h *Handler) endObservation(obs *observation, method string, rpcErr *rpcErr
 	if obs.span != nil {
 		switch {
 		case rpcErr != nil:
-			obs.span.SetStatus(codes.Error, rpcErr.Message)
+			obs.span.SetStatus(codes.Error, logscrub.ScrubString(rpcErr.Message))
 		case obs.refused:
-			obs.span.SetStatus(codes.Error, "scope refusal: "+refusalCodeOrDefault(obs.refusalCode))
+			obs.span.SetStatus(codes.Error, "scope refusal: "+logscrub.ScrubString(refusalCodeOrDefault(obs.refusalCode)+" "+obs.refusalReason))
 		}
 		obs.span.SetAttributes(attrs...)
 		obs.span.End()
@@ -211,7 +218,7 @@ func (h *Handler) endObservation(obs *observation, method string, rpcErr *rpcErr
 		h.logger().Warn("taskmcp: rpc error", logAttrs...)
 		return
 	}
-	logAttrs = append(logAttrs, "code", refusalCodeOrDefault(obs.refusalCode))
+	logAttrs = append(logAttrs, "code", refusalCodeOrDefault(obs.refusalCode), "err", logscrub.ScrubString(obs.refusalReason))
 	h.logger().Warn("taskmcp: tool call refused", logAttrs...)
 }
 
@@ -223,8 +230,8 @@ func (h *Handler) observeFailure(r *http.Request, rpcErr *rpcError) {
 	h.endObservation(&observation{start: time.Now(), ctx: r.Context()}, "", rpcErr)
 }
 
-// refusalCode returns a refusal's typed code, or "unspecified" when the
-// provider sent none.
+// refusalCodeOrDefault returns a refusal's typed code, or "unspecified" when
+// the provider sent none.
 func refusalCodeOrDefault(code string) string {
 	if code == "" {
 		return refusalCodeUnspecified

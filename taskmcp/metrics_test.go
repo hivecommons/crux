@@ -41,11 +41,11 @@ func useTestMetrics(t *testing.T) *sdkmetric.ManualReader {
 	t.Helper()
 	reader := sdkmetric.NewManualReader()
 	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
-	m := newHandlerMetrics(mp.Meter(instrumentationName))
-	prev := globalHandlerMetrics
-	globalHandlerMetrics = func() handlerMetrics { return m }
+	m := newRequestMetrics(mp.Meter(instrumentationName))
+	prev := globalRequestMetrics
+	globalRequestMetrics = func() requestMetrics { return m }
 	t.Cleanup(func() {
-		globalHandlerMetrics = prev
+		globalRequestMetrics = prev
 		_ = mp.Shutdown(context.Background())
 	})
 	return reader
@@ -230,8 +230,13 @@ func TestScopeRefusalCountedAsFailure(t *testing.T) {
 	if refused != 1 {
 		t.Errorf("refused tools/call error points = %d, want 1", refused)
 	}
-	if out := buf.String(); !strings.Contains(out, "taskmcp: tool call refused") || !strings.Contains(out, "outside_lease_scope") {
+	out := buf.String()
+	if !strings.Contains(out, "taskmcp: tool call refused") || !strings.Contains(out, "outside_lease_scope") {
 		t.Errorf("refusal log = %q, want the refusal code named", out)
+	}
+	// The runbook promises the scrubbed reason, not only the typed code.
+	if !strings.Contains(out, "outside lease") {
+		t.Errorf("refusal log = %q, want the refusal reason named", out)
 	}
 }
 
@@ -289,8 +294,14 @@ func TestToolCallSpanContinuesCallerTrace(t *testing.T) {
 	}
 
 	// A failing and a refused call both mark the span as an error; a refusal
-	// without a typed code falls back to "unspecified".
-	hFail := NewHandler(fakeProvider{contextErr: errors.New("boom")})
+	// without a typed code falls back to "unspecified". The status
+	// description is scrubbed like the WARN record: provider error text can
+	// be credential-shaped (TestHandlerLogsFailuresNotSuccesses) and must
+	// not reach a tracing backend in clear text either. Assembled at runtime
+	// so the literal never resembles a real credential to repository
+	// scanners.
+	token := "gh" + "p_" + strings.Repeat("a", 30)
+	hFail := NewHandler(fakeProvider{contextErr: errors.New("scope failed for " + token)})
 	hFail.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, EndpointPath, strings.NewReader(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"task_context","arguments":{}}}`)))
 	h2 := NewHandler(fakeProvider{scopeErr: RefusalError{Err: ErrForbidden}})
 	h2.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, EndpointPath, strings.NewReader(`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"task_context","arguments":{}}}`)))
@@ -302,6 +313,15 @@ func TestToolCallSpanContinuesCallerTrace(t *testing.T) {
 		if sp.Status.Code != codes.Error {
 			t.Errorf("span %q status = %v, want error", sp.Name, sp.Status.Code)
 		}
+		if strings.Contains(sp.Status.Description, token) {
+			t.Errorf("span %q status description = %q, credential-shaped text leaked", sp.Name, sp.Status.Description)
+		}
+	}
+	if desc := spans[2].Status.Description; !strings.Contains(desc, "scope failed for") {
+		t.Errorf("failing span status description = %q, want the scrubbed message kept", desc)
+	}
+	if desc := spans[3].Status.Description; !strings.Contains(desc, "scope refusal:") {
+		t.Errorf("refused span status description = %q, want the refusal named", desc)
 	}
 }
 

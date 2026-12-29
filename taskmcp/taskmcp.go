@@ -412,7 +412,7 @@ func (h *Handler) callTool(r *http.Request, raw json.RawMessage, obs *observatio
 			if data.Reason == "" {
 				data.Reason = err.Error()
 			}
-			obs.setRefusal(data.Code)
+			obs.setRefusal(data.Code, data.Reason)
 			b, marshalErr := json.Marshal(DataEnvelope{Data: data})
 			if marshalErr != nil {
 				return nil, toolErr(marshalErr)
