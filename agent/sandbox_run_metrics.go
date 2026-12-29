@@ -9,6 +9,8 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+
+	"github.com/hivecommons/crux/sandbox"
 )
 
 // Sandbox run instruments (hivecommons/crux#259). The kick counters measure
@@ -24,8 +26,10 @@ import (
 // costs nothing by default and starts exporting once one is set.
 //
 // Attributes are bounded enums only: the outcome, the timeout phase (on
-// timed-out runs) and the publish disposition (when the run produced one).
-// Never agent names, repo names, issue/PR numbers, run ids or free text.
+// timed-out runs), the launcher's failure reason (on failed and timed-out
+// runs that carry one, #488) and the publish disposition (when the run
+// produced one). Never agent names, repo names, node names, issue/PR numbers,
+// run ids or free text.
 const (
 	sandboxRunOutcomeMetric = "crux.sandbox.runs"
 
@@ -45,10 +49,14 @@ const (
 	// below does not know, so the timeout_phase attribute stays a bounded enum
 	// even if a new phase wording ships before this list grows.
 	sandboxTimeoutPhaseOther = "other"
+	// sandboxFailReasonOther does the same for a FailReason the fail_reason
+	// projection does not know.
+	sandboxFailReasonOther = "other"
 )
 
 var (
 	attrSandboxTimeoutPhase = attribute.Key("timeout_phase")
+	attrSandboxFailReason   = attribute.Key("fail_reason")
 	attrSandboxPublish      = attribute.Key("publish")
 )
 
@@ -61,7 +69,7 @@ func newSandboxRunMetrics(meter metric.Meter) sandboxRunMetrics {
 	// Instrument constructors only fail on an invalid name; the name is a
 	// constant here, and the returned instrument is a usable no-op either way.
 	outcomes, _ := meter.Int64Counter(sandboxRunOutcomeMetric,
-		metric.WithDescription("Completed sandbox runs by outcome, timeout phase and publish disposition."))
+		metric.WithDescription("Completed sandbox runs by outcome, timeout phase, failure reason and publish disposition."))
 	return sandboxRunMetrics{outcomes: outcomes}
 }
 
@@ -116,6 +124,23 @@ func sandboxRunTimeoutPhaseLabel(phase string) string {
 	}
 }
 
+// sandboxRunFailReasonLabel projects a launcher's FailReason onto the fixed
+// sandbox.FailReason enum. "" when the launcher reported none: the agent ran,
+// or the failure is not one the launcher classifies.
+func sandboxRunFailReasonLabel(reason string) string {
+	switch reason {
+	case "",
+		sandbox.FailReasonNodeUnhealthy,
+		sandbox.FailReasonWaitingForNode,
+		sandbox.FailReasonJobNeverStarted,
+		sandbox.FailReasonJobStartStalled,
+		sandbox.FailReasonSetupFailed:
+		return reason
+	default:
+		return sandboxFailReasonOther
+	}
+}
+
 // sandboxRunPublish maps a run's publish disposition onto its fixed enum. ""
 // when the run produced no publish signal: nothing to push, push not enabled,
 // or it ended before the publish step. A review-only kick that made commits
@@ -139,6 +164,11 @@ func (sm sandboxRunMetrics) record(res SandboxKickResult, err error, cancelled b
 	attrs := []attribute.KeyValue{attrKickOutcome.String(outcome)}
 	if outcome == sandboxRunTimedOut {
 		attrs = append(attrs, attrSandboxTimeoutPhase.String(sandboxRunTimeoutPhaseLabel(res.TimeoutPhase)))
+	}
+	if outcome == sandboxRunFailed || outcome == sandboxRunTimedOut {
+		if reason := sandboxRunFailReasonLabel(res.Sandbox.FailReason); reason != "" {
+			attrs = append(attrs, attrSandboxFailReason.String(reason))
+		}
 	}
 	if publish := sandboxRunPublish(res, err); publish != "" {
 		attrs = append(attrs, attrSandboxPublish.String(publish))

@@ -237,6 +237,9 @@ type Options struct {
 	// OnEvent, when set, is told about scheduling and preflight-retry events
 	// so the manager can surface them (see Event). It must not block.
 	OnEvent func(Event)
+	// Logger receives the launcher's operational records. Nil uses
+	// slog.Default(), which skips a host's level and OTel logs bridge.
+	Logger *slog.Logger
 }
 
 // ActiveDeadlineSeconds returns the activeDeadlineSeconds for a Job running
@@ -391,6 +394,7 @@ func (l *Launcher) Run(ctx context.Context, spec sandbox.LaunchSpec) (sandbox.Re
 	copyMode := l.Options.copiesWorkspace()
 	if copyMode {
 		if err := refuseCopyWhenHardened(os.Getenv); err != nil {
+			l.log().Error("kubejob: refusing the copy workspace transport on a hardened hive", "env", posture.RequireHardenedEnv, "err", err)
 			return res, err
 		}
 	}
@@ -412,7 +416,7 @@ func (l *Launcher) Run(ctx context.Context, spec sandbox.LaunchSpec) (sandbox.Re
 		if !l.Options.AdmissionWarnOnly {
 			return res, fmt.Errorf("kubejob: sandbox.runtime: job is refused (job.admission_policy: require): %w", err)
 		}
-		slog.Warn("kubejob: running the kick although the Job admission policy is not enforced (job.admission_policy: warn)", "namespace", ns, "policy", JobAdmissionPolicyName, "err", err)
+		l.log().Warn("kubejob: running the kick although the Job admission policy is not enforced (job.admission_policy: warn)", "namespace", ns, "policy", JobAdmissionPolicyName, "err", err)
 	}
 	if copyMode {
 		// Fail closed before any object exists when nothing constrains the

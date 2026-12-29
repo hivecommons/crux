@@ -16,10 +16,15 @@ func clineLaunchCmd() string {
 	return fmt.Sprintf("export PS1=%s; echo %s", shellQuote(cline.ReadyMarker+"> "), shellQuote(cline.ReadyMarker))
 }
 
-func clineTurnCommand(binary, model, effort, promptFile string) string {
+// clineTurnCommand is the line a Cline kick types into the pane. recordFile,
+// when set, is the repeat-failure record file (repeat_failure_cline.go).
+func clineTurnCommand(binary, model, effort, promptFile, recordFile string) string {
 	args := []string{shellQuote(binary), cline.Subcommand, "--model", shellQuote(model), "--prompt-file", shellQuote(promptFile)}
 	if effort != "" {
 		args = append(args, "--thinking", shellQuote(effort))
+	}
+	if recordFile != "" {
+		args = append(args, "--"+cline.RecordFlag, shellQuote(recordFile))
 	}
 	return fmt.Sprintf("printf '\\n%s\\n'; %s; echo %s", cline.RunningMarker, strings.Join(args, " "), cline.ReadyMarker)
 }
@@ -81,7 +86,7 @@ func (m *Manager) deliverClineKickLocked(agent *AgentProcess, message, trigger s
 	if err := writeAgentStateFile(promptFile, []byte(message)); err != nil {
 		return m.kickDeliveryFailedLocked(agent, "write Cline prompt", err)
 	}
-	cmd := clineTurnCommand(agyTurnRunnerBinary(), agent.effectiveModel(), agent.Config.ReasoningEffort, promptFile)
+	cmd := clineTurnCommand(agyTurnRunnerBinary(), agent.effectiveModel(), agent.Config.ReasoningEffort, promptFile, m.repeatFailureClineRecordFile(agent))
 	if err := m.tmuxSendKeysForAgent(agent, "C-u"); err != nil {
 		return m.kickDeliveryFailedLocked(agent, "clear input", err)
 	}

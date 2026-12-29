@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/hivecommons/crux"
 	"github.com/hivecommons/crux/agent"
@@ -170,6 +171,14 @@ func TestServeHiveCallbackFeedsTheManagerSeams(t *testing.T) {
 	}
 	if hc := health().HiveCallback; hc == nil || hc.Reachable || hc.LastError == "" || hc.FailedCalls < 2 || hc.Since == nil {
 		t.Fatalf("health after failed calls: %+v", hc)
+	}
+	// The route worker's failed push is on health too.
+	deadline := time.Now().Add(5 * time.Second)
+	for hc := health().HiveCallback; hc.FailingRoutes != 1 || hc.RouteError == ""; hc = health().HiveCallback {
+		if time.Now().After(deadline) {
+			t.Fatalf("undelivered route not on health: %+v", hc)
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 	cancel()
 	<-done

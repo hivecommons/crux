@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -71,7 +70,7 @@ func (l *Launcher) serviceAccountPullSecrets(ctx context.Context, ns string) []s
 	}
 	raw, err := l.do(ctx, http.MethodGet, fmt.Sprintf("/api/v1/namespaces/%s/serviceaccounts/%s", ns, url.PathEscape(sa)), nil)
 	if err != nil {
-		slog.Warn("kubejob: cannot read the Job service account's imagePullSecrets; set sandbox.job.image_pull_secrets if the sandbox image is in a private registry",
+		l.log().Warn("kubejob: cannot read the Job service account's imagePullSecrets; set sandbox.job.image_pull_secrets if the sandbox image is in a private registry",
 			"serviceAccount", sa, "error", err.Error())
 		return nil
 	}
@@ -81,7 +80,7 @@ func (l *Launcher) serviceAccountPullSecrets(ctx context.Context, ns string) []s
 		} `json:"imagePullSecrets"`
 	}
 	if err := json.Unmarshal(raw, &body); err != nil {
-		slog.Warn("kubejob: the Job service account did not decode; its imagePullSecrets are skipped", "serviceAccount", sa)
+		l.log().Warn("kubejob: the Job service account did not decode; its imagePullSecrets are skipped", "serviceAccount", sa)
 		return nil
 	}
 	names := make([]string, 0, len(body.ImagePullSecrets))

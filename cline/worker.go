@@ -69,8 +69,11 @@ func CheckConfig(configDir, model string) error {
 
 type options struct {
 	binary, model, effort, promptFile, cwd, configDir, stateDir, stageConfig, providerFile string
-	timeout                                                                                time.Duration
-	check, exportConfig, providerSecret                                                    bool
+	// recordFile receives one repeat-failure record per run_commands command
+	// that ends; empty records nothing.
+	recordFile                          string
+	timeout                             time.Duration
+	check, exportConfig, providerSecret bool
 }
 
 // Run is shared by hive/cline-turn and standalone crux/cline-turn. Prompts go
@@ -92,6 +95,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs.BoolVar(&opts.exportConfig, "export-provider-config", false, "write selected provider credential JSON to stdout for Secret generation (sensitive)")
 	fs.BoolVar(&opts.providerSecret, "provider-secret", false, "consume HIVE_CLINE_PROVIDERS_B64 from an operator-selected sandbox Job Secret, without a credential source file")
 	fs.StringVar(&opts.providerFile, "provider-file", "", "read-only selected-provider file supplied by the scoped Podman capability")
+	fs.StringVar(&opts.recordFile, RecordFlag, "", "repeat-failure record file to append one record per run_commands command to; empty records nothing")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -269,7 +273,8 @@ func run(opts options, stdin io.Reader, stdout, stderr io.Writer) error {
 		return errors.New("could not start Cline CLI")
 	}
 	defer syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-	resultErr := renderUsage(stream, stdout, usageFile(opts.stateDir, filepath.Base(state), opts.model, os.Getenv("HIVE_AGENT")))
+	resultErr := renderTurn(stream, stdout, usageFile(opts.stateDir, filepath.Base(state), opts.model, os.Getenv("HIVE_AGENT")),
+		commandRecordFunc(opts.recordFile, commandRecorder, stderr))
 	if resultErr != nil {
 		_ = cmd.Process.Kill()
 	}
@@ -309,8 +314,16 @@ func commandArgs(provider, model string, opts options, state string) []string {
 	if opts.effort != "" {
 		args = append(args, "--thinking", opts.effort)
 	}
-	return args
+	// Cline's JSON mode refuses to start without a prompt argument (cline
+	// 3.0.77: "JSON output mode requires a prompt argument or piped stdin",
+	// checked before stdin is read), then appends stdin to it. The fixed text
+	// keeps the task itself off argv.
+	return append(args, stdinTaskPrompt)
 }
+
+// stdinTaskPrompt is the prompt argument Cline gets; the task follows it on
+// stdin.
+const stdinTaskPrompt = "Do the task below."
 
 func selectedCredentials(configDir, provider string) ([]byte, error) {
 	raw, err := os.ReadFile(filepath.Join(configDir, "data", "settings", "providers.json"))
@@ -351,6 +364,34 @@ func render(stream io.Reader, out io.Writer) error {
 }
 
 func renderUsage(stream io.Reader, out io.Writer, record func(json.RawMessage) error) error {
+	return renderTurn(stream, out, record, nil)
+}
+
+// commandRecordFunc returns the per-command callback for renderTurn, or nil
+// when no record file was named. Fails open: a record that cannot be written
+// does not stop the turn, but stderr (the pane) says so once, because a
+// monitor with no records looks the same as an agent with no failing
+// commands.
+func commandRecordFunc(path string, record func(string, CommandResult) error, stderr io.Writer) func(CommandResult) {
+	if path == "" {
+		return nil
+	}
+	warned := false
+	return func(result CommandResult) {
+		err := errors.New("this build installs no repeat-failure recorder")
+		if record != nil {
+			err = record(path, result)
+		}
+		if err != nil && !warned {
+			warned = true
+			fmt.Fprintf(stderr, "cline-turn: warning: repeat-failure record not written: %v\n", err)
+		}
+	}
+}
+
+// renderTurn renders the stream like renderUsage and hands every
+// run_commands result to commands when it is set.
+func renderTurn(stream io.Reader, out io.Writer, record func(json.RawMessage) error, commands func(CommandResult)) error {
 	scanner := bufio.NewScanner(stream)
 	scanner.Buffer(make([]byte, 4096), maxEventBytes)
 	completed := false
@@ -392,6 +433,11 @@ func renderUsage(stream io.Reader, out io.Writer, record func(json.RawMessage) e
 			if agentEvent.Type == "usage" && record != nil {
 				if err := record(event.Event); err != nil {
 					return fmt.Errorf("recording Cline usage: %w", err)
+				}
+			}
+			if agentEvent.Type == "content_end" && commands != nil {
+				for _, result := range commandResults(event.Event) {
+					commands(result)
 				}
 			}
 			if agentEvent.Type == "error" {

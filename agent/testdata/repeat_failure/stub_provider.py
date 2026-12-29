@@ -7,7 +7,12 @@ carries a tool result answers with plain text, so the CLI ends its turn.
 Usage: stub_provider.py <port-file>   (binds 127.0.0.1 on a free port and
 writes the port to <port-file>). Tool name: RF_TOOL (default `bash`).
 RF_EXTRA_ARGS, a JSON object, adds arguments to the tool call next to
-`command` (a CLI whose shell tool requires more fields).
+`command` (a CLI whose shell tool requires more fields); RF_ARGS, a JSON
+object, replaces the arguments outright (a shell tool whose schema has no
+`command`, such as Cline's `run_commands`). RF_FINISH_TOOL, with its
+arguments in RF_FINISH_ARGS, is called after the first tool result instead
+of answering with text (a CLI whose turn ends only through a completion tool,
+such as Cline's `submit_and_exit`); chat completions only.
 
 A POST to a path ending in /responses is answered in the OpenAI Responses
 streaming format instead (Muse Code), and one ending in /messages in the
@@ -18,11 +23,18 @@ Anthropic Messages format (Claude Code, which also gets a token count from
 import json
 import os
 import sys
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 COMMAND = os.environ.get("RF_COMMAND", "ls /nonexistent")
 TOOL = os.environ.get("RF_TOOL", "bash")
 EXTRA_ARGS = json.loads(os.environ.get("RF_EXTRA_ARGS") or "{}")
+ARGS = json.loads(os.environ.get("RF_ARGS") or "null")
+FINISH_TOOL = os.environ.get("RF_FINISH_TOOL", "")
+FINISH_ARGS = json.loads(os.environ.get("RF_FINISH_ARGS") or "{}")
+
+
+def tool_args():
+    return ARGS if ARGS is not None else dict(EXTRA_ARGS, command=COMMAND)
 MODEL = "rf-stub"
 
 
@@ -60,12 +72,18 @@ class Handler(BaseHTTPRequestHandler):
         if path.endswith("/messages"):
             self.messages_api(req)
             return
-        answered = any(m.get("role") == "tool" for m in req.get("messages", []))
+        results = sum(1 for m in req.get("messages", []) if m.get("role") == "tool")
+        if FINISH_TOOL and results == 1:
+            call = {"index": 0, "id": "call_rf_2", "type": "function",
+                    "function": {"name": FINISH_TOOL, "arguments": json.dumps(FINISH_ARGS)}}
+            results = 0
+        else:
+            call = {"index": 0, "id": "call_rf_1", "type": "function",
+                    "function": {"name": TOOL, "arguments": json.dumps(tool_args())}}
+        answered = results > 0
         if answered:
             events = [chunk({"role": "assistant", "content": "DONE"}), chunk({}, "stop")]
         else:
-            args = json.dumps(dict(EXTRA_ARGS, command=COMMAND))
-            call = {"index": 0, "id": "call_rf_1", "type": "function", "function": {"name": TOOL, "arguments": args}}
             events = [chunk({"role": "assistant", "tool_calls": [call]}), chunk({}, "tool_calls")]
         if not req.get("stream"):
             msg = {"role": "assistant", "content": "DONE"} if answered else {
@@ -101,7 +119,7 @@ class Handler(BaseHTTPRequestHandler):
                     "content": [{"type": "output_text", "text": "DONE", "annotations": []}]}
         else:
             item = {"type": "function_call", "id": "fc_rf_1", "call_id": "call_rf_1", "name": TOOL,
-                    "arguments": json.dumps(dict(EXTRA_ARGS, command=COMMAND)), "status": "completed"}
+                    "arguments": json.dumps(tool_args()), "status": "completed"}
         resp = {"id": "resp_rf", "object": "response", "created_at": 0, "model": MODEL, "status": "completed",
                 "output": [item], "usage": {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}}
         events = [
@@ -136,7 +154,7 @@ class Handler(BaseHTTPRequestHandler):
             block = {"type": "text", "text": "DONE"}
         else:
             block = {"type": "tool_use", "id": "toolu_rf_1", "name": TOOL,
-                     "input": dict(EXTRA_ARGS, command=COMMAND)}
+                     "input": tool_args()}
         stop = "end_turn" if answered else "tool_use"
         msg = {"id": "msg_rf_1", "type": "message", "role": "assistant", "model": MODEL,
                "content": [block], "stop_reason": stop, "stop_sequence": None,
@@ -167,7 +185,9 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    server = HTTPServer(("127.0.0.1", 0), Handler)
+    # Threaded: a client that holds one connection open idle (Cline does)
+    # must not stall its next request.
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     with open(sys.argv[1], "w") as f:
         f.write(str(server.server_address[1]))
     server.serve_forever()

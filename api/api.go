@@ -221,6 +221,12 @@ type HiveCallback struct {
 	FailedCalls int `json:"failed_calls,omitempty"`
 	// LastSuccess is when a call last reached hive; absent if never.
 	LastSuccess *time.Time `json:"last_success,omitempty"`
+	// FailingRoutes counts agents whose inference route the last push could
+	// not deliver to hive, and RouteError is the oldest such failure's latest
+	// error; both absent when none. It can be set while Reachable is true: a
+	// refusal is hive answering.
+	FailingRoutes int    `json:"failing_routes,omitempty"`
+	RouteError    string `json:"route_error,omitempty"`
 }
 
 // ErrVersionMismatch is what CheckVersion returns when a client build and

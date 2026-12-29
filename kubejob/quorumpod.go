@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -229,7 +228,7 @@ func (l *Launcher) StartQuorumPod(ctx context.Context, opts QuorumPodOptions) (*
 		dctx, cancel := context.WithTimeout(context.Background(), plan.opts.podGoneTimeout()+requestTimeout)
 		defer cancel()
 		if derr := l.delete(dctx, quorumJobPath(ns, plan.name)); derr != nil && !isNotFound(derr) {
-			slog.Warn("kubejob: could not delete the quorum job whose pod never got an IP; the next start replaces it", "job", plan.name, "err", derr)
+			l.log().Warn("kubejob: could not delete the quorum job whose pod never got an IP; the next start replaces it", "job", plan.name, "err", derr)
 		}
 		return nil, err
 	}
@@ -286,10 +285,10 @@ func (p *QuorumPod) Stop() {
 		ctx, cancel := context.WithTimeout(context.Background(), p.podGoneTimeout+requestTimeout)
 		defer cancel()
 		if err := p.l.delete(ctx, quorumJobPath(p.ns, p.job)); err != nil && !isNotFound(err) {
-			slog.Warn("kubejob: could not delete the quorum job; the next start replaces it", "job", p.job, "err", err)
+			p.l.log().Warn("kubejob: could not delete the quorum job; the next start replaces it", "job", p.job, "err", err)
 		}
 		if err := p.l.waitQuorumPodsGone(ctx, p.ns, p.job, p.interval); err != nil {
-			slog.Warn("kubejob: the quorum pod may still be running after its job was deleted; the next start waits for it before creating a replacement", "job", p.job, "err", err)
+			p.l.log().Warn("kubejob: the quorum pod may still be running after its job was deleted; the next start waits for it before creating a replacement", "job", p.job, "err", err)
 		}
 	})
 }
@@ -535,7 +534,7 @@ func (l *Launcher) createQuorumPod(ctx context.Context, ns string, plan *quorumP
 			return err
 		}
 		if derr := l.delete(dctx, quorumJobPath(ns, plan.name)); derr != nil && !isNotFound(derr) {
-			slog.Warn("kubejob: could not delete the suspended quorum job after a failed create; the next start replaces it", "job", plan.name, "err", derr)
+			l.log().Warn("kubejob: could not delete the suspended quorum job after a failed create; the next start replaces it", "job", plan.name, "err", derr)
 		}
 		return err
 	}

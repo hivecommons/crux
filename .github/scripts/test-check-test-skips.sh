@@ -294,11 +294,28 @@ run_gate nomod -- "$TMP/green.log"
 assert_exit 2 "$RC" "a missing go.mod is a usage error"
 assert_contains "$OUT" "cannot read the module path" "names the cause"
 
+echo "case: a platform baseline excuses skips on that platform only"
+scratch_module 'TestLinuxOnly example.com/scratch/foo # scratch: skips on linux only
+'
+printf 'TestSkips example.com/scratch/foo # scratch: skips on darwin only\n' \
+  >"$MODULE/.github/test-skip-baseline-darwin.txt"
+GOOS=darwin run_gate platform -- "$TMP/green.log"
+assert_exit 0 "$RC" "the darwin run reads the darwin baseline"
+assert_not_contains "$OUT" "TestLinuxOnly" "a shared entry that does not skip on darwin is not hinted as stale"
+run_gate platform-linux -- "$TMP/green.log"
+assert_exit 1 "$RC" "a darwin entry does not excuse the same skip on Linux"
+green_log | grep -v 'SKIP' >"$TMP/noskip.log"
+GOOS=darwin run_gate platform-stale -- "$TMP/noskip.log"
+assert_contains "$OUT" "remove its line from .github/test-skip-baseline-darwin.txt" "a stale darwin entry is hinted against its own file"
+rm "$MODULE/.github/test-skip-baseline-darwin.txt"
+GOOS=darwin run_gate platform-nobaseline -- "$TMP/green.log"
+assert_exit 2 "$RC" "a missing darwin baseline is a usage error"
+
 echo "case: scratch files are removed on exit"
 scratch_module 'TestSkips example.com/scratch/foo # scratch: fixture skip
 '
 run_gate cleanup -- "$TMP/green.log"
-if [ ! -e "$MODULE/test-skip-run.txt" ] && [ ! -e "$MODULE/test-skip-base.txt" ]; then pass "scratch files removed on exit"; else bad "scratch files left behind: $(ls -A "$MODULE")"; fi
+if [ ! -e "$MODULE/test-skip-run.txt" ] && [ ! -e "$MODULE/test-skip-base.txt" ] && [ ! -e "$MODULE/test-skip-hint.txt" ]; then pass "scratch files removed on exit"; else bad "scratch files left behind: $(ls -A "$MODULE")"; fi
 
 echo "case: GITHUB_STEP_SUMMARY receives the report"
 scratch_module ''

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -245,6 +246,7 @@ func (m *Manager) sampleAndRecycleSessions(ctx context.Context, candidates []ses
 		if agent == nil {
 			continue
 		}
+		m.warnRSSBudgetUnavailableOnce(c.name, agent.Config.SessionRecycle.Effective())
 		rssMB := procTreeRSSMB(procRoot, sessionRecyclePanePID(m, agent))
 
 		m.mu.Lock()
@@ -297,6 +299,29 @@ func (m *Manager) sampleAndRecycleSessions(ctx context.Context, candidates []ses
 			)
 		}
 	}
+}
+
+// warnRSSBudgetUnavailableOnce reports, once per process, that the memory
+// half of the session-recycle policy cannot work on this host: the RSS is
+// read from procRoot, and where that is not a readable /proc mount (darwin
+// has none) every sample is 0 and max_rss_mb never fires. Without this the
+// budget would be dead with nothing saying so — a silent supervision failure
+// (docs/platform-support-tiers.md; crux#497). max_age still recycles.
+func (m *Manager) warnRSSBudgetUnavailableOnce(name string, p config.SessionRecycleConfig) {
+	if p.Enabled == nil || !*p.Enabled || p.MaxRSSMB <= 0 {
+		return
+	}
+	if fi, err := os.Stat(procRoot); err == nil && fi.IsDir() {
+		return
+	}
+	m.rssBudgetUnavailableOnce.Do(func() {
+		m.logger.Warn("session recycle: memory budget unavailable on this host; session_recycle.max_rss_mb is not enforced, only max_age recycles",
+			"agent", name,
+			"goos", runtime.GOOS,
+			"proc_root", procRoot,
+			"max_rss_mb", p.MaxRSSMB,
+		)
+	})
 }
 
 // kickInFlightLocked reports whether a kick is anywhere between "decided"

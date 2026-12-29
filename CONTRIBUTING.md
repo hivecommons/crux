@@ -60,8 +60,14 @@ Recorded v6 back-ports:
    coverage floors in `.github/scripts/coverage-floors.sh`, the test-skip
    accounting in `.github/scripts/check-test-skips.sh` (a test that skips
    in a lane needs a justified entry in
-   `.github/test-skip-baseline.txt` — fix the skip rather than baselining
-   it), golangci-lint, govulncheck, gosec, action-pin resolution, the Go
+   `.github/test-skip-baseline.txt`, or in
+   `.github/test-skip-baseline-darwin.txt` if it skips only on macOS — fix the
+   skip rather than baselining it; both gates score the macOS logs apart from
+   the Linux ones), the conditional-build accounting in
+   `.github/scripts/check-conditional-builds.sh` (a non-test `.go` file that
+   no scored build compiles needs a justified entry in
+   `.github/conditional-build-baseline.txt`),
+   golangci-lint, govulncheck, gosec, action-pin resolution, the Go
    file-size ratchet in `.github/go-file-size-ratchet.txt` (split a file
    rather than raising its entry), the mechanism genericity gates in
    `.github/scripts/check-neutral-vocabulary.sh` and

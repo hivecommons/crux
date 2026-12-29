@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -54,7 +53,7 @@ func (l *Launcher) VerifyCopyAdmission(ctx context.Context) error {
 	ns, err := l.namespace()
 	if err != nil {
 		err = fmt.Errorf("kubejob: workspace_transport: copy is refused: the admission policy check cannot run: %w", err)
-		slog.Error("kubejob: refusing the copy workspace transport", "err", err)
+		l.log().Error("kubejob: refusing the copy workspace transport", "err", err)
 		return err
 	}
 	return l.verifyCopyAdmission(ctx, ns)
@@ -69,7 +68,7 @@ func (l *Launcher) verifyCopyAdmission(ctx context.Context, ns string) error {
 		return nil
 	}
 	if err := l.probeCopyAdmission(ctx, ns); err != nil {
-		slog.Error("kubejob: refusing the copy workspace transport: its admission policy is not enforced", "namespace", ns, "policy", CopyAdmissionPolicyName, "err", err)
+		l.log().Error("kubejob: refusing the copy workspace transport: its admission policy is not enforced", "namespace", ns, "policy", CopyAdmissionPolicyName, "err", err)
 		return err
 	}
 	copyAdmissionVerified.Store(key, now)

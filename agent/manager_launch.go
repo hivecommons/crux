@@ -354,6 +354,7 @@ func (m *Manager) launchInTmux(ctx context.Context, agent *AgentProcess) error {
 	// below points at, or remove it when the check is now off.
 	m.provisionRepeatFailureBashEnv(agent, backend)
 	m.provisionRepeatFailureAgyRecordDir(agent, backend)
+	m.provisionRepeatFailureClineRecordDir(agent, backend)
 
 	// NOTE on Copilot's "Confirm folder trust" modal (≥1.0.78): #4563 tried to
 	// pre-seed config.json trusted_folders here so it never appears. That does

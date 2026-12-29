@@ -56,7 +56,7 @@ func evaluateFloor(req Request) Decision {
 }
 
 // brokerChangedFiles mirrors the push broker's changed-files guard in
-// src/crux/pushbroker/protected.go: an empty push is refused first, then a
+// pushbroker/protected.go: an empty push is refused first, then a
 // push that touches a protected path. The matching below is written
 // independently of pushbroker.ProtectedPathViolations on purpose, so that a
 // parity test (and the live shadow) can catch the two drifting apart.

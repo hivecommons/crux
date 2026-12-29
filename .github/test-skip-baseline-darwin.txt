@@ -1,0 +1,26 @@
+# Tests that skip on the macOS lanes and not on Linux (crux#453). Read by
+# `GOOS=darwin .github/scripts/check-test-skips.sh` on top of
+# test-skip-baseline.txt, same format; the Linux run never reads this file.
+# A test that skips on both platforms belongs in the shared baseline only.
+
+TestClaudeSessionOwnerSpec_RefusesRootOwnedFile github.com/hivecommons/crux/agent # probes a root-owned /etc/hostname, which macOS does not ship
+TestFixEntryLeavesAgyCLILogMode github.com/hivecommons/crux/agent # chmod arm runs only as DevUID (1001); the macOS runner user is 501
+TestFixEntryWidensOwnedEntries github.com/hivecommons/crux/agent # chmod arm runs only as DevUID (1001); the macOS runner user is 501
+TestFixPermissionsWidensSharedRepoClone github.com/hivecommons/crux/agent # fixEntry widens only DevUID-owned entries; the macOS runner user is 501
+TestReapAgentCLI_KillsMarkedProcess github.com/hivecommons/crux/agent # the reaper reads /proc; Linux only (docs/platform-support-tiers.md)
+TestRepeatFailureAiderBashrc_RecordsInteractiveDashC github.com/hivecommons/crux/agent # macOS /bin/bash is 3.2, where the route records nothing (#349)
+TestRepeatFailureBashEnv_ChainsExistingBashEnv github.com/hivecommons/crux/agent # macOS /bin/bash is 3.2, where the route records nothing (#349)
+TestRepeatFailureBashEnv_CutsLongCommandToOneLine github.com/hivecommons/crux/agent # macOS /bin/bash is 3.2, where the route records nothing (#349)
+TestRepeatFailureBashEnv_EscapesCommand github.com/hivecommons/crux/agent # macOS /bin/bash is 3.2, where the route records nothing (#349)
+TestRepeatFailureBashEnv_RecordPathPlanted github.com/hivecommons/crux/agent # macOS /bin/bash is 3.2, where the route records nothing (#349)
+TestRepeatFailureBashEnv_RecordsOnlyTheAgentsCommand github.com/hivecommons/crux/agent # macOS /bin/bash is 3.2, where the route records nothing (#349)
+TestSandboxExecutorPodmanIntegrationSkippedWhenUnavailable github.com/hivecommons/crux/agent # needs podman, which the macOS runner does not have
+TestUserSessionClosedWorktreeKeepsTheCloneShared github.com/hivecommons/crux/agent # the workspace scripts target the Linux image (GNU coreutils)
+TestUserSessionWorkflowFiles github.com/hivecommons/crux/agent # the workspace scripts target the Linux image (GNU coreutils)
+TestUserSessionWorkflowsCleanScript github.com/hivecommons/crux/agent # the workspace scripts target the Linux image (GNU coreutils)
+TestUserSessionWorkflowsCleanScriptFollowsTheBranch github.com/hivecommons/crux/agent # the workspace scripts target the Linux image (GNU coreutils)
+TestUserSessionWorkflowsCleanScriptRefusesAKeptBranch github.com/hivecommons/crux/agent # the workspace scripts target the Linux image (GNU coreutils)
+TestUserSessionWorkflowsCleanScriptRefusesAWriteWhileAway github.com/hivecommons/crux/agent # the workspace scripts target the Linux image (GNU coreutils)
+TestUserSessionWorkflowsOwnScript github.com/hivecommons/crux/agent # the workspace scripts target the Linux image (GNU coreutils)
+TestUserSessionWorkspaceLockOnRealGit github.com/hivecommons/crux/agent # the workspace scripts target the Linux image (GNU coreutils)
+TestUserSessionWorktreeScriptsOnRealGit github.com/hivecommons/crux/agent # the workspace scripts target the Linux image (GNU coreutils)

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -35,7 +34,8 @@ func (l *Launcher) runWithRetry(ctx context.Context, spec sandbox.LaunchSpec, ns
 	breaker := l.breaker()
 	avoid := breaker.Avoided(l.now())
 	for _, node := range avoid {
-		slog.Warn("kubejob: avoiding a node whose kick pods keep failing to start (job_never_started); the breaker restores it after its cooldown", "node", node, "job", first, "cooldown", nodeBreakerCooldown)
+		l.log().Warn("kubejob: avoiding a node whose kick pods keep failing to start (job_never_started); the breaker restores it after its cooldown", "node", node, "job", first, "cooldown", nodeBreakerCooldown)
+		globalNodeMetrics().avoided()
 		l.emit(Event{Kind: EventNodeAvoided, Node: node})
 	}
 	var earlier strings.Builder
@@ -46,7 +46,8 @@ func (l *Launcher) runWithRetry(ctx context.Context, spec sandbox.LaunchSpec, ns
 		}
 		res, err := l.runAttempt(ctx, spec, ns, subPath, name, relays, avoid)
 		if res.FailReason == sandbox.FailReasonJobNeverStarted && breaker.RecordNeverStarted(res.Node, l.now()) {
-			slog.Warn("kubejob: node tripped the job_never_started breaker; kicks avoid it until its cooldown ends", "node", res.Node, "failures", nodeBreakerThreshold, "window", nodeBreakerWindow, "cooldown", nodeBreakerCooldown)
+			globalNodeMetrics().tripped()
+			l.log().Warn("kubejob: node tripped the job_never_started breaker; kicks avoid it until its cooldown ends", "node", res.Node, "failures", nodeBreakerThreshold, "window", nodeBreakerWindow, "cooldown", nodeBreakerCooldown)
 		}
 		retryable := res.FailReason == sandbox.FailReasonNodeUnhealthy || res.FailReason == sandbox.FailReasonJobNeverStarted
 		if !retryable || attempt >= maxPreflightRetries || res.Node == "" || ctx.Err() != nil {
@@ -73,6 +74,7 @@ func (l *Launcher) runWithRetry(ctx context.Context, spec sandbox.LaunchSpec, ns
 			fmt.Fprintf(&earlier, "%s\n", res.Stderr)
 		}
 		earlier.WriteString("\n")
+		globalNodeMetrics().retried(res.FailReason)
 		l.emit(Event{Kind: EventNodeRetry, Node: res.Node, Detail: detail})
 		if res.FailReason == sandbox.FailReasonJobNeverStarted {
 			// The retry may succeed and its Result name the healthy node, so
@@ -208,7 +210,7 @@ func (l *Launcher) runAttempt(ctx context.Context, spec sandbox.LaunchSpec, ns, 
 		// and ctx is dead. Stop the command and pull on a fresh context
 		// before the Job is deleted below.
 		if err := l.rescueWorkspace(copying, name, spec.Workspace); err != nil {
-			slog.Warn("kubejob: could not pull the workspace after the kick ended; it is lost with the Job", "job", name, "err", err)
+			l.log().Warn("kubejob: could not pull the workspace after the kick ended; it is lost with the Job", "job", name, "err", err)
 		}
 	}
 	// Collect whatever the pod produced BEFORE deciding anything: a timed-out
@@ -390,7 +392,7 @@ func (l *Launcher) deletePolicyOrWarn(ctx context.Context, policyPath string) {
 		return
 	}
 	if err := l.delete(ctx, policyPath); err != nil && !strings.Contains(err.Error(), "HTTP 404") {
-		slog.Warn("kubejob: could not delete the per-Job NetworkPolicy; it stays until removed by hand (apply the "+claimNetworkNoneRoleName+" Role and RoleBinding so the policy is owned by its Job, or grant delete on networkpolicies)", "policy", policyPath, "err", err)
+		l.log().Warn("kubejob: could not delete the per-Job NetworkPolicy; it stays until removed by hand (apply the "+claimNetworkNoneRoleName+" Role and RoleBinding so the policy is owned by its Job, or grant delete on networkpolicies)", "policy", policyPath, "err", err)
 	}
 }
 
@@ -416,7 +418,7 @@ func (l *Launcher) createPerJobObjects(ctx context.Context, ns, name, jobsPath s
 		dctx, cancel := context.WithTimeout(context.Background(), requestTimeout)
 		defer cancel()
 		if derr := l.delete(dctx, jobPath); derr != nil {
-			slog.Warn("kubejob: could not delete the suspended job after a failed create; the boot sweep removes it", "job", name, "err", derr)
+			l.log().Warn("kubejob: could not delete the suspended job after a failed create; the boot sweep removes it", "job", name, "err", derr)
 		}
 		return err
 	}
