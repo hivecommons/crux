@@ -59,8 +59,9 @@ Recorded back-port exceptions:
    `.github/scripts/check-neutral-vocabulary.sh` and
    `.github/scripts/check-mechanism-deps.sh`, the mechanism API ratchet in
    `.github/scripts/check-mechanism-api.sh` (see "The mechanism contract"
-   below), shellcheck over the bash gate scripts (`.github/scripts/*.sh`
-   and `scripts/smoke.sh`; `make lint-scripts` runs it locally) and a
+   below), shellcheck over the bash gate scripts (`.github/scripts/*.sh`,
+   `scripts/smoke.sh`, `forgejwt/testdata/forgejo-live.sh` and
+   `sandbox/substrateapi/generate.sh`; `make lint-scripts` runs it locally) and a
    `crux serve` smoke. The `go test` run also carries the README
    reference-drift checks (`readme_reference_test.go`): the factual tables
    README.md states — the `crux.Runtime` role table, the Commands table,
