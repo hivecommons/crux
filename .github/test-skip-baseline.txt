@@ -11,7 +11,8 @@
 # The skip classes represented here, and the issues that track fixing them:
 #   - hive-tree files a standalone crux checkout does not ship (#232 class;
 #     the six tests issue #232 named were dropped in #240, these remain)
-#   - -short-gated tests with no unshortened lane to run them (#233)
+#   - -short-gated tests the nightly lane runs unshortened and asserts
+#     passed (#233, #437)
 #   - opt-in or build-tag-gated lanes (A/B measurement, libghostty)
 #   - privileges or live services CI deliberately does not provide
 
@@ -34,7 +35,7 @@ TestManagerOnLibghostty github.com/hivecommons/crux/agent # needs a crux-tmux bu
 TestOpenShellIntegration github.com/hivecommons/crux/sandbox # live-gateway test: needs OPENSHELL_GATEWAY_URL, deliberately unset in CI
 TestPodmanRunIntegration github.com/hivecommons/crux/sandbox # -short by design: needs a configured rootless podman host; run unshortened with -run Integration locally
 TestRelayDockerfileInstallsEveryRelay github.com/hivecommons/crux/kubejob # src/Dockerfile.relays is a hive-tree file, not part of the published crux module (#232 class)
-TestRepeatFailureBashEnv_Overhead github.com/hivecommons/crux/agent # benchmark-style C-AC15 check, skips under -short; no unshortened lane exists yet (#233)
+TestRepeatFailureBashEnv_Overhead github.com/hivecommons/crux/agent # benchmark-style C-AC15 check, skips under -short; the nightly lane runs it unshortened and asserts its PASS line is in the log (#233, #437)
 TestSpawnPluk github.com/hivecommons/crux/agent/sessionbackend # libghostty subtest skips without -tags libghostty; the tmux subtest runs, and the libghostty CI job runs both
 TestUserSessionVendorsMatchKnownBackends github.com/hivecommons/crux/agent # config/backends.conf is a hive-tree file, absent from a standalone crux checkout (#232 class)
 TestABChildTmuxDir github.com/hivecommons/crux/agent/sessionbackend # helper child process for TestABCrashChildKeepsParentTmuxDir; runs only when spawned with its env var

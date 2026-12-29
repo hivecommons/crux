@@ -662,7 +662,14 @@ to a date:
    has held for the whole soak.
 
 The bar is evaluated at every minor release, and the outcome recorded in
-that release's changelog section. The working target for the first
+that release's changelog section. That evaluation is a required step of
+the release procedure (CONTRIBUTING.md, "Releases"): a release does not
+ship without its `runbooks/API-CHANGELOG.md` section and the evaluation
+outcome recorded in it, and a release that changed no mechanism surface
+records that explicitly, so criterion 4 is checkable in the file rather
+than remembered (crux#438). The record covers every minor since v0.5.0: v0.6.0
+shipped before the practice landed (#306), so its section was added
+retroactively. The working target for the first
 evaluation is v0.8.0, three minors of runway from v0.5.0, and earlier if a
 second consumer commits first. If a release arrives without the criteria
 met, the v0 promise stays and the evaluation moves to the next minor.

@@ -83,6 +83,11 @@ func TestDeduplicateBlocksMatchesReference(t *testing.T) {
 	if testing.Short() {
 		fullSize = 128
 	}
+	// The nightly workflow greps its verbose log for this line at the real
+	// capacity (crux#437): the full-size oracle is that lane's reason to
+	// exist, and a skip or a -short regression here would cap the arm at
+	// 128 lines while the lane stays green.
+	t.Logf("differential oracle: full-size arm at %d lines", fullSize)
 	for _, in := range [][]string{nearRepeatPane(64), nearRepeatPane(fullSize)} {
 		got := DeduplicateBlocks(in)
 		want := referenceDeduplicateBlocks(in)
