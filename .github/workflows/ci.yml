@@ -533,6 +533,22 @@ jobs:
       - name: Check non-test Go file sizes against the baseline
         run: bash .github/scripts/check-file-size-ratchet.sh
 
+  v6-drift-report:
+    # crux#459 (option B): the scheduled drift report between this
+    # repository and Hive v6's in-tree src/crux copy (v6-drift.yml). The
+    # report itself runs against the real trees on its schedule; what CI
+    # can check per pull request is the report generator's self-test, so a
+    # broken generator cannot land silently behind a green schedule.
+    name: v6 drift report self-test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Drift report self-test
+        run: bash .github/scripts/test-v6-drift-report.sh
+
   genericity:
     # crux#225: the roadmap's genericity rules, adapted to the as-shipped
     # mechanism layout (root packages, sandbox scoped to profile.go). The

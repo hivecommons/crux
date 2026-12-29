@@ -154,6 +154,19 @@ hand port carries it. If nothing in the v6 commit applies here (for example
 it only edits a test this repository dropped), or its change is already here
 without the line, the closing commit still carries the line and says why.
 
+The drift report (`v6-drift.yml`, daily) is the other half of the
+arrangement's soundness (crux#459): it compares this repository with v6's
+in-tree `src/crux` at the content level, through the same path and module
+rewrites the sync's ports apply, and keeps every divergent path as a row in
+one open issue (`[drift] crux main vs Hive v6 src/crux`) whose body it
+replaces each run. A `v6-ahead` row is an un-ported v6 change — the rule
+above applies to it; a `crux-ahead` row needs nothing, this repository is
+the source of truth. The report's one red condition is a `crux-ahead` row
+that later converges while its v6 commit stood still: the shape of a port
+silently replacing a change made here (the #357 class), so check those
+before closing them. A deliberate hand port that takes v6's side of a file
+can trip it; the row asks for a look, not for a revert.
+
 ## Releases
 
 Before tagging, do the two steps the v1.0 stability bar counts on

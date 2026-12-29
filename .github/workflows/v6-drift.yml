@@ -1,0 +1,112 @@
+name: v6 drift
+
+# crux#459 (option B): since #192 nothing on the crux side compared this
+# repository with Hive v6's in-tree src/crux copy content-wise, and the v7
+# sync reacts only to missing symbols — #357 (a port silently reverting
+# #208's decided tmux history default, its tests removed, CI green) was
+# found by a person reading code. This lane runs the drift report daily:
+# it rewrites v6's src/crux exactly as the sync's ports do (path and
+# module rewrite), rows every divergent path with its direction, and keeps
+# the rows in one tracking issue whose body it replaces each run. The only
+# red condition is a crux-ahead row that converges while its v6 commit
+# stood still — the silent-revert signature. New, resolved and alarmed
+# rows are posted as comments so they survive the body replace.
+
+on:
+  schedule:
+    - cron: '23 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  report:
+    name: v6 src/crux drift report
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DRIFT_TITLE: '[drift] crux main vs Hive v6 src/crux'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history: the report reads each path's last-touch commit.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Fetch Hive v6's src/crux
+        # blob:none keeps the large hive repository cheap while the sparse
+        # checkout still materializes every src/crux file; the commit and
+        # tree objects the last-touch walk needs come with the clone.
+        run: |
+          set -euo pipefail
+          git clone --filter=blob:none --sparse --single-branch --branch v6 https://github.com/hivecommons/hive.git "$RUNNER_TEMP/hive"
+          git -C "$RUNNER_TEMP/hive" sparse-checkout set src/crux
+      - name: Find the drift issue
+        id: issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          number="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --limit 500 \
+            --json number,title --jq '.[] | select(.title == env.DRIFT_TITLE) | .number' | head -1)"
+          if [ -n "${number:-}" ]; then
+            gh issue view "$number" --repo "$GITHUB_REPOSITORY" --json body --jq .body > "$RUNNER_TEMP/prev.md"
+          else
+            : > "$RUNNER_TEMP/prev.md"
+            number=''
+          fi
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+      - name: Report
+        id: report
+        run: |
+          set -euo pipefail
+          rc=0
+          bash .github/scripts/v6-drift-report.sh --since "$RUNNER_TEMP/prev.md" . "$RUNNER_TEMP/hive" HEAD \
+            > "$RUNNER_TEMP/report.md" 2> "$RUNNER_TEMP/report.stderr" || rc=$?
+          cat "$RUNNER_TEMP/report.stderr" >&2 || true
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
+          if [ "$rc" -eq 2 ]; then
+            # A report that could not run must not replace the tracked rows.
+            echo '::error::the drift report could not run (usage or environment error); the tracking issue is left untouched'
+            exit 1
+          fi
+      - name: File or update the drift rows
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ steps.issue.outputs.number }}
+        run: |
+          set -euo pipefail
+          body="$RUNNER_TEMP/report.md"
+          # The parts a body replace would lose: the alarm section and the
+          # new/resolved lists, as one comment naming the run.
+          {
+            printf 'From run %s/%s/actions/runs/%s\n\n' \
+              "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
+            awk '/^## (Possible silent reverts|New since the last report|Resolved since the last report)/ { keep = 1 }
+                 /^## Divergent paths/ { keep = 0 }
+                 keep' "$body"
+          } > "$RUNNER_TEMP/comment.md"
+          # Drop the comment when the awk kept nothing but the header: an
+          # unchanged day needs no comment, only the body replace.
+          if [ "$(wc -l < "$RUNNER_TEMP/comment.md")" -gt 2 ]; then
+            have_comment=yes
+          else
+            have_comment=no
+            : > "$RUNNER_TEMP/comment.md"
+          fi
+          if [ -z "$NUMBER" ]; then
+            url="$(gh issue create --repo "$GITHUB_REPOSITORY" --title "$DRIFT_TITLE" --body-file "$body")"
+            printf 'Drift rows filed: %s\n' "$url"
+          else
+            gh issue edit "$NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$body" >/dev/null
+            if [ "$have_comment" = yes ]; then
+              gh issue comment "$NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/comment.md" >/dev/null
+            fi
+          fi
+      - name: Fail on possible silent reverts
+        if: ${{ steps.report.outputs.rc != '0' }}
+        run: |
+          echo '::error::the drift report found possible silent reverts (crux-ahead rows that converged while v6 stood still); see the tracking issue'
+          cat "$RUNNER_TEMP/report.md"
+          exit 1
