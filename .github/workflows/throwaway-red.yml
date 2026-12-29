@@ -1,0 +1,9 @@
+name: Throwaway red run
+on: pull_request
+permissions: {}
+jobs:
+  red:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: exit 1
