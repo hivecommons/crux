@@ -75,6 +75,7 @@ printf 'ahead old\n' >"$HIVE/src/crux/ahead.go"
 commit "$HIVE" '2026-12-01T10:00:00' 'v6 base'
 
 printf 'shared\n' >"$CRUX/common.go"
+mkdir -p "$CRUX/docs" # the README.md rewrite maps v6's file into docs/
 printf 'module readme\n' >"$CRUX/docs/MODULE.md"
 printf 'import "github.com/hivecommons/crux/agent"\n' >"$CRUX/oldmod.go"
 printf 'new here\n' >"$CRUX/cruxnew.go"
