@@ -1,10 +1,12 @@
 # Contributing to Crux
 
 Crux, the agent runtime inside [Hive](https://github.com/hivecommons/hive),
-is developed in this repository. Code, issues and pull requests all belong
-here. (Until 2026-12-14 this repository was a published copy of Hive's
-`src/crux`; the mirror was retired in
-[hivecommons/hive#23890](https://github.com/hivecommons/hive/pull/23890).)
+is developed in this repository; code, issues and pull requests are
+preferred here. (Until 2026-12-14 this repository was a published copy of
+Hive's `src/crux`; the mirror was retired in
+[hivecommons/hive#23890](https://github.com/hivecommons/hive/pull/23890).
+Hive's `v6` branch still carries an in-tree copy — see "Hive v6's in-tree
+copy" below.)
 
 ## Finding something to work on
 
@@ -12,30 +14,36 @@ here. (Until 2026-12-14 this repository was a published copy of Hive's
 - Ask setup and contributor questions on [Discord](https://hivecommons.dev/discord).
 - Meet the maintainers at the biweekly [Hive Commons community meeting](https://docs.hivecommons.dev/docs/community/meetings).
 
-## Hive v6's in-tree copy is frozen
+## Hive v6's in-tree copy
 
-Hive's `v6` branch still carries a copy of this module at `src/crux`, but
-that copy is **frozen** as of 2026-12-23
-([#255](https://github.com/hivecommons/crux/issues/255), option B): every
-change to Crux — feature, fix or refactor — is made here on `main`, and a
-Hive v6 pull request that touches `src/crux` is redirected to this
-repository rather than merged and ported (Hive's crux port reminder is
-being updated to say so on the PR). Hive `v7` consumes this module directly
-(`github.com/hivecommons/crux` pinned in its `src/go.mod`), so a change
-landed here reaches v7 through the usual pin bump, with no port step.
+Hive's `v6` branch still carries a copy of this module at `src/crux`. An
+option-B freeze of that copy — v6 pull requests that touch `src/crux`
+redirected to this repository rather than merged, back-ports only by
+recorded exception — was decided on 2026-12-23
+([#255](https://github.com/hivecommons/crux/issues/255)), and reversed the
+next day by the owner's update there: the hive pull request that would
+have enacted it
+([hivecommons/hive#26580](https://github.com/hivecommons/hive/pull/26580))
+closed without merging, changes to v6's in-tree copy stay allowed, and
+developing Crux in this repository first is preferred but not enforced —
+nothing redirects a Hive v6 pull request that touches `src/crux` (Hive's
+crux port reminder on v6 is advisory). Hive `v7` consumes this module
+directly (`github.com/hivecommons/crux` pinned in its `src/go.mod`), so a
+change landed here reaches v7 through the usual pin bump, with no port
+step.
 
-Back-porting a change into v6's frozen `src/crux` happens only by recorded
-exception — when v6 itself needs a fix before its release line moves to
-the external module. To record one, add a line to the list below in a
-crux pull request opened alongside (and merged before) the v6
+Back-porting a change into v6's in-tree `src/crux` still happens when v6
+itself needs a fix before its release line moves to the external module.
+The list below records each one — it began as the reversed freeze's
+exception ledger and is kept as the record of v6 back-ports: add a line
+in a crux pull request opened alongside (and merged before) the v6
 back-port, naming the v6 pull request, the crux change it back-ports,
-and why the exception is needed; the v6 back-port pull request names
-its entry.
+and why v6 needs it; the v6 back-port pull request names its entry.
 
-Recorded back-port exceptions:
+Recorded v6 back-ports:
 
-- <!-- each entry: hivecommons/hive#<n> back-ports crux PR #<m> — why the exception is needed, recorded YYYY-MM-DD -->
-- hivecommons/hive#27013 back-ports the sandbox read relay GraphQL fix for #356 (branch `sec/fix-graphql-envelope`) — v6's frozen `src/crux` copy carries the same bypass, where a scoped sandbox Job could read private repositories outside its scope through GraphQL, and v6 needs the fix before its release line moves to the external module; exception granted by the maintainer decision on #356 (option A), recorded 2026-12-25.
+- <!-- each entry: hivecommons/hive#<n> back-ports crux PR #<m> — why v6 needs it, recorded YYYY-MM-DD -->
+- hivecommons/hive#27013 back-ports the sandbox read relay GraphQL fix for #356 (branch `sec/fix-graphql-envelope`) — v6's in-tree `src/crux` copy carries the same bypass, where a scoped sandbox Job could read private repositories outside its scope through GraphQL, and v6 needs the fix before its release line moves to the external module; approved by the maintainer decision on #356 (option A), recorded 2026-12-25 under the #255 freeze this section has since recorded as reversed.
 
 ## Making a change
 
@@ -59,8 +67,12 @@ Recorded back-port exceptions:
    `.github/scripts/check-neutral-vocabulary.sh` and
    `.github/scripts/check-mechanism-deps.sh`, the mechanism API ratchet in
    `.github/scripts/check-mechanism-api.sh` (see "The mechanism contract"
-   below), shellcheck over the bash gate scripts (`.github/scripts/*.sh`
-   and `scripts/smoke.sh`; `make lint-scripts` runs it locally) and a
+   below), shellcheck over the bash gate scripts (`.github/scripts/*.sh`,
+   `scripts/smoke.sh`, `forgejwt/testdata/forgejo-live.sh`,
+   `sandbox/substrateapi/generate.sh` and the four repeat-failure harness
+   scripts under `agent/testdata/repeat_failure/` (`copilot/record.sh`,
+   `muse/run.sh`, `omp/run.sh`, `openhands/run.sh`; `make lint-scripts`
+   runs it locally) and a
    `crux serve` smoke. The `go test` run also carries the README
    reference-drift checks (`readme_reference_test.go`): the factual tables
    README.md states — the `crux.Runtime` role table, the Commands table,
@@ -74,6 +86,11 @@ Recorded back-port exceptions:
 The module stays standalone: it must never import
 `github.com/hivecommons/hive`. Host-specific behaviour belongs behind the
 interfaces a host wires (see "What crux exposes" in the README).
+
+Linux and macOS are both tier-1 platforms. Shell that crux runs has to work
+under macOS `/bin/bash` 3.2, and platform-specific code has to say what happens
+on the other platform: see
+[docs/platform-support-tiers.md](docs/platform-support-tiers.md).
 
 ## The mechanism contract
 
@@ -118,6 +135,28 @@ issue. What v1.0 requires of these packages is defined in
 exported interface remain review-enforced: the gate sees such a method as
 an ordinary addition.
 
+## Ports from Hive v6
+
+The Hive v7 sync copies commits that change v6's `src/crux` into this
+repository, each with a `Hive-Commit: <full v6 sha>` line. When some of them
+do not apply, it opens a partial port pull request that names them. The sync
+ports only when v7 fails to build, so once that pull request merges it may
+never name them again.
+
+Before a partial port pull request merges, every commit it names as not
+applied is either:
+
+- ported in that pull request, or
+- tracked by an issue here titled `port: v6 <short sha> <subject>`, with the
+  full v6 SHA and a link to the port pull request. Whoever merges the pull
+  request opens the issue if nobody has.
+
+Close such an issue only with a commit on `main` that carries
+`Hive-Commit: <full v6 sha>`, the line the sync reads to stop retrying. A
+hand port carries it. If nothing in the v6 commit applies here (for example
+it only edits a test this repository dropped), or its change is already here
+without the line, the closing commit still carries the line and says why.
+
 ## Releases
 
 Before tagging, do the two steps the v1.0 stability bar counts on
@@ -137,6 +176,11 @@ without both (crux#438):
    which minor release the evaluation moves to. An evaluation that
    happened but was not recorded is a missed release step, not a
    deferred one.
+
+Also check, before tagging, that the macOS legs are green on the commit being
+tagged (the release workflow tests on Linux only) and that no
+[silent supervision failure](docs/platform-support-tiers.md#silent-supervision-failures)
+is open against a tier-1 platform.
 
 A release is the consumer vehicle for the install paths the README front
 door serves — Homebrew, `go install`, the container image and the release

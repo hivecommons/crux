@@ -93,6 +93,31 @@ func (st *store) get(id string) (Record, error) {
 	return Record{}, fmt.Errorf("%w: gate %s", ErrNotFound, id)
 }
 
+// pendingIDs names the records in the pending directory. Order is
+// unspecified.
+func (st *store) pendingIDs() ([]string, error) {
+	entries, err := os.ReadDir(st.pendingDir())
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("gates: %w", err)
+	}
+	var ids []string
+	for _, e := range entries {
+		if id, ok := recordID(e); ok {
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
+}
+
+// recordID is the gate id a directory entry holds the record of, if any.
+func recordID(e os.DirEntry) (string, bool) {
+	id, ok := strings.CutSuffix(e.Name(), ".json")
+	return id, ok && !e.IsDir() && ValidID(id)
+}
+
 // list returns every record on disk, a resolved copy shadowing a stale
 // pending one. Order is unspecified; Service sorts.
 func (st *store) list() ([]Record, error) {
@@ -106,8 +131,8 @@ func (st *store) list() ([]Record, error) {
 			return nil, fmt.Errorf("gates: %w", err)
 		}
 		for _, e := range entries {
-			id, ok := strings.CutSuffix(e.Name(), ".json")
-			if !ok || e.IsDir() || !ValidID(id) {
+			id, ok := recordID(e)
+			if !ok {
 				continue
 			}
 			rec, err := readRecord(filepath.Join(dir, e.Name()))

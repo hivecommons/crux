@@ -49,7 +49,9 @@ the proxy, with 7 refused and recorded.
 
 ## Install
 
-Pick one.
+Pick one. Linux and macOS are both tier-1 platforms;
+[platform support tiers](docs/platform-support-tiers.md) says what that
+promises and what macOS does not do yet.
 
 ```sh
 # Homebrew (macOS, Linux)
@@ -718,6 +720,9 @@ a refusal.
   Hive-coupled plumbing, same scope as `inference`.
 - `watsonx`: swaps an IBM Cloud API key for a short-lived IAM token.
   Hive-coupled plumbing, same scope as `inference`.
+- `taskmcp`: the read-only, task-scoped MCP handler and wire types a host
+  serves to its agents. Hive-coupled plumbing, not supported surface: nothing
+  in crux mounts it (see [`docs/task-mcp.md`](docs/task-mcp.md)).
 - `watchdog`: the per-agent liveness and readiness loop that heals stalls.
 - `trajectory`: a second-model check that an agent is still on task.
 - `logscrub`: a log handler that masks tokens and other secrets.
@@ -745,11 +750,15 @@ workflow; that mirror was retired in
 `v0.4.0` was the last release cut from that copy; `v0.5.0` and later are cut
 here.
 
-Hive `v6` still carries a frozen copy of this module at `src/crux`
-(back-ports by recorded exception only since 2026-12-23,
-[#255](https://github.com/hivecommons/crux/issues/255)); changes to Crux
-belong here, and Hive `v7` consumes this repository directly as a Go
-module.
+Hive `v6` still carries an in-tree copy of this module at `src/crux`. The
+option-B freeze of that copy decided on 2026-12-23
+([#255](https://github.com/hivecommons/crux/issues/255)) was reversed by
+the owner's update there the next day — the hive pull request that would
+have enacted it
+([hivecommons/hive#26580](https://github.com/hivecommons/hive/pull/26580))
+closed without merging — so changes to v6's in-tree copy stay allowed and
+developing Crux here first is preferred but not enforced. Hive `v7`
+consumes this repository directly as a Go module.
 
 CI here is the gate for this code: build, vet, `go test -short -race`,
 per-package coverage floors

@@ -189,7 +189,7 @@ you send work yourself with `crux kick`.
 |---|---|---|---|
 | `tools` | block | `mode` governs | The launcher and proxy: `preset` (`advisory`, `issues-only`, `issues-prs`, `full` — each maps to a mode and a default deny set) plus `rules` ([] of `{pattern, action: allow\|deny, reason}`); an explicit `allow` overrides a preset `deny` for the same pattern. A pattern is a plain case-insensitive substring, a `*` wildcard, or a `/regex/`. Also `allow` ([]string): see [the built-in tool allowlist](#the-built-in-tool-allowlist-toolsallow). |
 | `connections` | []block | — | The launcher: external service integrations, MCP servers chief among them. Fields: `name`, `type`, `uri`, `auth` (`{type, env_var, file}`), `env_name`, `options` (map). |
-| `task_mcp` | block | — | Hive's task MCP: `drop_stuffed_context` (bool) renders stuffed work lists as refs only. |
+| `task_mcp` | block | — | Hive's [task MCP](task-mcp.md): `drop_stuffed_context` (bool) renders stuffed work lists as refs only. |
 
 #### The built-in tool allowlist (`tools.allow`)
 

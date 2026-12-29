@@ -66,6 +66,24 @@ func TestManagerOnLibghostty(t *testing.T) {
 	launch(m.Start)
 	kick("first kick")
 
+	// The kill must lose the server the session is on NOW. A server that
+	// dies on its own inside the launch–kick window (crux#296) is already
+	// tolerated below, but the kick hides the death: SendKick's crash
+	// recovery reads the pane through the dead server, finds it bare, and
+	// restarts the agent on a NEW server, so the kick lands there while pid
+	// still names the corpse — run 52538852018. The kill would then "lose"
+	// a server the session had already left, and the assert below would
+	// fail a session for outliving a server it was never on. Re-reading
+	// the pid after the kick keeps the kill on the session's current
+	// server; an empty answer (the session is gone and nothing recreated
+	// it) keeps the launch-time pid and the tolerated-loss path below.
+	if v := version(); v != "" {
+		if p, _, _ := strings.Cut(v, " "); p != "" && p != pid {
+			t.Logf("session moved to server %s (launch server %s exited on its own); killing the current one", p, pid)
+			pid = p
+		}
+	}
+
 	// The kill is setup, not the assertion: it only means to LOSE the
 	// server, and the line below is what the Manager must survive. A server
 	// that exited on its own a moment earlier — one CI run has seen it,

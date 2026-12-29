@@ -19,9 +19,11 @@ import (
 // is rendered from this table; TestRepeatFailureCoverageDocsMatchCode fails
 // when the two differ or a backend is missing (C13).
 
-// repeatFailureBackendRoutesIssue tracks the backend-specific routes and the
-// real-run evidence still missing for every backend below (#14559).
-const repeatFailureBackendRoutesIssue = 14559
+// repeatFailureBackendRoutesIssue is this repository's live tracker for the
+// coverage debt: it sequences which backend earns coverage next and carries
+// the keep/drop dates for the route-less tier (#474, re-filing the debt #471
+// after the hive-tree tracker it pointed at closed as partially addressed).
+const repeatFailureBackendRoutesIssue = 474
 
 // repeatFailureSafeguardUnavailable is the shell-activity signal of a covered
 // backend that has none, so the not-receiving-data safeguard cannot run (C12).
@@ -47,25 +49,30 @@ type RepeatFailureCoverage struct {
 	ShellActivity string
 	// Reason says why the backend is not covered. Empty when covered.
 	Reason string
-	// FollowUp is the issue that tracks covering the backend.
+	// FollowUp is the issue in this repository that tracks covering the
+	// backend.
 	FollowUp int
 }
 
 const (
 	rfNeutralRouteNoEvidence = "BASH_ENV route installed while the check is on, but no committed real-run harness evidence yet (C4)"
 	rfOwnRouteNotBuilt       = "commands never reach the BASH_ENV route and the backend-specific route is not built yet"
+
+	rfClaudeEvidence         = "crux/agent/testdata/repeat_failure/claude/evidence.txt"
+	rfClaudeFollowerRoute    = "follows `claude` (drives Claude Code)"
+	rfClaudeFollowerEvidence = "`claude`'s harness, its `--bare` run, `claude --version`: 2.1.358 (Claude Code)"
 )
 
 // repeatFailureCoverageTable lists every backend in config.CLIBackends order,
 // then config.InferenceBackends.
 var repeatFailureCoverageTable = []RepeatFailureCoverage{
-	{Backend: "claude", Route: "BASH_ENV (neutral), unwraps `eval '…'`", FollowUp: repeatFailureBackendRoutesIssue, Reason: rfNeutralRouteNoEvidence},
+	{Backend: "claude", Covered: true, Route: "BASH_ENV (neutral), unwraps `eval '…'`", Evidence: "stub-provider harness `run.sh`, `claude --version`: 2.1.358 (Claude Code)", EvidencePath: rfClaudeEvidence, ShellActivity: repeatFailureSafeguardUnavailable},
 	{Backend: "copilot", Covered: true, Route: "Hive reads `events.jsonl`: shell `tool.execution_complete` (`shellExecution.exitCode`)", Evidence: "real-run `events.jsonl` (`record.sh`), `copilot --version`: GitHub Copilot CLI 1.0.91", EvidencePath: "crux/agent/testdata/repeat_failure/copilot/events.jsonl", ShellActivity: "shell `tool.execution_start` / `tool.execution_complete`"},
 	{Backend: "goose", Route: "BASH_ENV (neutral)", FollowUp: repeatFailureBackendRoutesIssue, Reason: rfNeutralRouteNoEvidence},
 	{Backend: "codex", Route: "BASH_ENV (neutral), one record across `exec /bin/bash -c`", FollowUp: repeatFailureBackendRoutesIssue, Reason: rfNeutralRouteNoEvidence},
 	{Backend: "pi", Route: "BASH_ENV (neutral)", FollowUp: repeatFailureBackendRoutesIssue, Reason: rfNeutralRouteNoEvidence},
 	{Backend: "bob", Route: "BASH_ENV (neutral) with `SHELL=/bin/bash` (documented shell change: dash → bash)", FollowUp: repeatFailureBackendRoutesIssue, Reason: rfNeutralRouteNoEvidence},
-	{Backend: "aider", Route: "guarded `~/.bashrc` line (`aider_bashrc`) sourcing the BASH_ENV script, Hive-managed homes only, with `SHELL=/bin/bash`; the no-tty `/bin/sh -c` path reads no rc file and is not covered", FollowUp: repeatFailureBackendRoutesIssue, Reason: "interactive `$SHELL -i -c` ignores BASH_ENV; `aider_bashrc` route installed while the check is on, but no committed real-run harness evidence yet (C4)"},
+	{Backend: "aider", Covered: true, Route: "guarded `~/.bashrc` line (`aider_bashrc`) sourcing the BASH_ENV script, Hive-managed homes only, with `SHELL=/bin/bash`; the no-tty `/bin/sh -c` path reads no rc file and is not covered", Evidence: "interactive `/run` harness `run.py`, `aider --version`: aider 0.86.2", EvidencePath: "crux/agent/testdata/repeat_failure/aider/evidence.txt", ShellActivity: repeatFailureSafeguardUnavailable},
 	{Backend: "gemini", Route: "BASH_ENV (neutral), unwraps the `{ …; }; __code=$?` wrapper", FollowUp: repeatFailureBackendRoutesIssue, Reason: rfNeutralRouteNoEvidence},
 	{Backend: "agy", Route: "`agy-turn` `run_command` steps (headless launch only; the TUI launch has none)", FollowUp: repeatFailureBackendRoutesIssue, Reason: "route built, but no committed real-run harness evidence yet (C4): agy 1.4.0 needs a Google login no harness can provide (tried 2026-10-27: `authentication required`) and takes no stub model provider"},
 	{Backend: "cline", Route: "none yet; planned: `cline-turn` command-result records", FollowUp: repeatFailureBackendRoutesIssue, Reason: "`cline-turn` is not wired to the repeat-failure recorder and has no committed real-run harness evidence (C4)"},
@@ -83,10 +90,10 @@ var repeatFailureCoverageTable = []RepeatFailureCoverage{
 	{Backend: "grok", Route: "none yet; planned: headless turn records", FollowUp: repeatFailureBackendRoutesIssue, Reason: "headless-only backend with no committed real-run harness evidence yet (C4)"},
 	{Backend: "hermes", Route: "none yet; planned: headless turn records", FollowUp: repeatFailureBackendRoutesIssue, Reason: "headless-only backend with no committed real-run harness evidence yet (C4)"},
 	{Backend: "openclaw", Route: "none yet; planned: headless turn records", FollowUp: repeatFailureBackendRoutesIssue, Reason: "headless-only backend with no committed real-run harness evidence yet (C4)"},
-	{Backend: "vllm", Route: "follows `claude` (drives Claude Code)", FollowUp: repeatFailureBackendRoutesIssue, Reason: "follows `claude`, which is not covered"},
-	{Backend: "llm-d", Route: "follows `claude` (drives Claude Code)", FollowUp: repeatFailureBackendRoutesIssue, Reason: "follows `claude`, which is not covered"},
-	{Backend: "litellm", Route: "follows `claude` (drives Claude Code)", FollowUp: repeatFailureBackendRoutesIssue, Reason: "follows `claude`, which is not covered"},
-	{Backend: "watsonx", Route: "follows `claude` (drives Claude Code)", FollowUp: repeatFailureBackendRoutesIssue, Reason: "follows `claude`, which is not covered"},
+	{Backend: "vllm", Covered: true, Route: rfClaudeFollowerRoute, Evidence: rfClaudeFollowerEvidence, EvidencePath: rfClaudeEvidence, ShellActivity: repeatFailureSafeguardUnavailable},
+	{Backend: "llm-d", Covered: true, Route: rfClaudeFollowerRoute, Evidence: rfClaudeFollowerEvidence, EvidencePath: rfClaudeEvidence, ShellActivity: repeatFailureSafeguardUnavailable},
+	{Backend: "litellm", Covered: true, Route: rfClaudeFollowerRoute, Evidence: rfClaudeFollowerEvidence, EvidencePath: rfClaudeEvidence, ShellActivity: repeatFailureSafeguardUnavailable},
+	{Backend: "watsonx", Covered: true, Route: rfClaudeFollowerRoute, Evidence: rfClaudeFollowerEvidence, EvidencePath: rfClaudeEvidence, ShellActivity: repeatFailureSafeguardUnavailable},
 }
 
 // RepeatFailureCoverageTable returns a copy of the coverage table.
@@ -122,7 +129,7 @@ func RepeatFailureCoverageMarkdownRows() []string {
 		followUp := "—"
 		if row.FollowUp > 0 {
 			n := strconv.Itoa(row.FollowUp)
-			followUp = "[#" + n + "](https://github.com/hivecommons/hive/issues/" + n + ")"
+			followUp = "[#" + n + "](https://github.com/hivecommons/crux/issues/" + n + ")"
 		}
 		rows = append(rows, "| `"+row.Backend+"` | "+row.Route+" | "+status+" | "+evidence+" | "+signal+" | "+followUp+" |")
 	}

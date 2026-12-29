@@ -1012,15 +1012,6 @@ func (s *Server) installHostObservers() func() {
 	}
 }
 
-type auditTee struct{ s *Server }
-
-func (t auditTee) Record(actor, action, agentName string, fields map[string]any) {
-	t.s.publishData(api.EventAudit, agentName, api.Audit{Actor: actor, Action: action, Fields: fields})
-	if t.s.AuditSink != nil {
-		t.s.AuditSink.Record(actor, action, agentName, fields)
-	}
-}
-
 // startBackground runs the crux.Background loops under ctx when the Server
 // is configured to, and returns the names Health reports.
 func (s *Server) startBackground(ctx context.Context) {

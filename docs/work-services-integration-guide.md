@@ -348,7 +348,9 @@ curl -s -H "Authorization: Bearer $T" -X POST \
 
 - `timeout` (a Go duration, `"0"` = wait forever) expires the gate with
   `status: "expired"` and **no answer** — expiry is neither approval nor
-  denial; your driver decides what it means (usually: stop).
+  denial; your driver decides what it means (usually: stop). `crux serve`
+  sweeps every 30s, so a gate expires even when nothing polls it, and logs a
+  warning naming it.
 - `GET /v1/gates/{id}/wait?timeout=30s` long-polls; the event stream
   carries `gate.opened`, `gate.answered`, `gate.expired`.
 - Records are durable files under `<workdir>/gates/`; a gate opened

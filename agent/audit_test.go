@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"errors"
 	"io"
 	"log/slog"
 	"strings"
@@ -55,6 +56,30 @@ func testManagerWithSink(t *testing.T) (*Manager, *fakeAuditSink) {
 	sink := &fakeAuditSink{}
 	m.SetAuditSink(sink)
 	return m, sink
+}
+
+type failingAuditSink struct {
+	fakeAuditSink
+	reported int
+}
+
+func (f *failingAuditSink) RecordErr(string, string, string, map[string]any) error {
+	f.reported++
+	return errors.New("disk full")
+}
+
+// TestAuditUsesTheSinksFailurePath: a sink that can report a failed write is
+// asked to (crux#481), and the failure never reaches the caller.
+func TestAuditUsesTheSinksFailurePath(t *testing.T) {
+	m, _ := testManagerWithSink(t)
+	sink := &failingAuditSink{}
+	m.SetAuditSink(sink)
+
+	m.audit(AuditAgentStarted, "a1", nil)
+
+	if sink.reported != 1 || sink.count() != 0 {
+		t.Fatalf("RecordErr calls = %d, Record calls = %d; want 1 and 0", sink.reported, sink.count())
+	}
 }
 
 // TestAuditNilSinkIsNoOp is the load-bearing one for every other package: the

@@ -5,7 +5,7 @@
 # nginx over https with a private CA, starts Forgejo trusting only that
 # host, creates a read-only, a write, a claim-free and a REST
 # (sub=hive:rest) authorized integration, and runs the forgejo_jwt_live
-# test.
+# test, then the forgejo_proxy_live test (git through the egress proxy).
 # Run from anywhere: bash forgejwt/testdata/forgejo-live.sh
 #
 #   RUNTIME=podman|docker  container runtime (default podman)
@@ -187,3 +187,9 @@ gorun FORGEJO_URL="$URL" FORGEJO_REPO=bot/probe FORGEJO_JWT_ISSUER="$ISSUER" \
 	FORGEJO_JWT_REST_AUDIENCE="$REST" FORGEJO_JWT_REST_SCOPES="$REST_SCOPES" \
 	FORGEJO_ISSUE="$ISSUE" FORGEJO_COLLABORATOR=writer FORGEJO_OWNER=bot \
 	-- go test -tags forgejo_jwt_live -run '^TestForgejoAcceptsMintedTokens$' -count=1 -v ./forgejwt
+# crux#465: a real git client clones, pushes and fetches through a running
+# GitHubProxy to the same Forgejo.
+gorun FORGEJO_URL="$URL" FORGEJO_REPO=bot/probe FORGEJO_JWT_ISSUER="$ISSUER" \
+	FORGEJO_JWT_KEY="$SD/jwt-signing.pem" FORGEJO_JWT_SUBJECT="$SUBJECT" \
+	FORGEJO_JWT_WRITE_AUDIENCE="$WRITE" \
+	-- go test -tags forgejo_proxy_live -run '^TestGitThroughProxyAgainstForgejo$' -count=1 -v ./proxy

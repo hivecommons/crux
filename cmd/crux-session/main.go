@@ -8,6 +8,10 @@
 // returns once the session is up and leaves the host in the background, which
 // is how pluk attach --backend=libghostty starts it. The libghostty backend
 // needs a build with -tags libghostty.
+//
+// The host's records and the control-socket counters reach an OTLP endpoint
+// when OTEL_EXPORTER_OTLP_* names one — the same env-driven export the crux
+// binary has; without an endpoint they stay on stderr and are no-ops.
 package main
 
 import (
@@ -16,6 +20,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -24,7 +29,15 @@ import (
 	"time"
 
 	"github.com/hivecommons/crux/agent/sessionbackend"
+	"github.com/hivecommons/crux/api"
+	"github.com/hivecommons/crux/telemetry"
 )
+
+// version is what the telemetry resource reports as service.version — the
+// same string `crux --version` prints. Release builds set it with
+// -ldflags "-X main.version=<tag>"; a plain `go build` names no version
+// (api.UnknownBuild).
+var version = api.UnknownBuild
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
@@ -35,6 +48,21 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, stderr io.Writer) int {
+	// OTLP export when OTEL_EXPORTER_OTLP_* names an endpoint, the same
+	// env-driven decision the crux binary makes (cmd/crux/main.go): without
+	// an endpoint the global providers stay no-ops and the host records
+	// only on stderr, exactly as before. This must precede stderrLogger —
+	// the slog bridge attaches to the logs pipeline only if one is already
+	// registered — and it is what makes the control-socket counters
+	// (agent/sessionbackend/metrics.go) exportable, the runbook's signal
+	// for a refusing control socket. A bad configuration costs telemetry,
+	// never the session.
+	flush, err := telemetry.Init(ctx, version)
+	if err != nil {
+		fmt.Fprintln(stderr, "crux-session: telemetry disabled:", err)
+	}
+	defer flush()
+	logger := stderrLogger(stderr)
 	fs := flag.NewFlagSet("crux-session", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	name := fs.String("name", "", "session name (letters, digits, _ and -)")
@@ -49,7 +77,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	}
 	if *detach {
 		if err := startDetached(args); err != nil {
-			fmt.Fprintln(stderr, "crux-session:", err)
+			logger.Error("crux-session: starting the detached host failed", "err", err)
 			return 1
 		}
 		return 0
@@ -61,10 +89,10 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		syscall.CloseOnExec(readyFD)
 		ready = reportReady
 	}
-	if err := host(ctx, ready, *name, *runDir, *backend, sessionbackend.SpawnOptions{
+	if err := host(ctx, logger, ready, *name, *runDir, *backend, sessionbackend.SpawnOptions{
 		ID: *name, Dir: *dir, Cols: *cols, Rows: *rows, Argv: fs.Args(), Env: userEnv(os.Environ()),
 	}); err != nil {
-		fmt.Fprintln(stderr, "crux-session:", err)
+		logger.Error("crux-session: hosting the session failed", "err", err)
 		return 1
 	}
 	return 0
@@ -136,22 +164,28 @@ func reportReady(err error) {
 	fmt.Fprint(f, readyOK)
 }
 
-func host(ctx context.Context, ready func(error), name, runDir, backend string, opts sessionbackend.SpawnOptions) error {
-	s, err := start(name, runDir, backend, opts)
+func host(ctx context.Context, logger *slog.Logger, ready func(error), name, runDir, backend string, opts sessionbackend.SpawnOptions) error {
+	s, err := start(name, runDir, backend, opts, sessionbackend.WithControlLogger(logger))
 	ready(err)
 	if err != nil {
 		return err
 	}
+	logger.Info("session started", "name", name, "backend", backend)
 	for !s.Exited() && ctx.Err() == nil {
 		select {
 		case <-ctx.Done():
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
+	if ctx.Err() != nil {
+		logger.Info("session host stopping", "reason", ctx.Err())
+	} else {
+		logger.Info("session exited", "name", name)
+	}
 	return s.Kill()
 }
 
-func start(name, runDir, backend string, opts sessionbackend.SpawnOptions) (sessionbackend.Session, error) {
+func start(name, runDir, backend string, opts sessionbackend.SpawnOptions, controlOpts ...sessionbackend.ControlOption) (sessionbackend.Session, error) {
 	if name == "" {
 		return nil, errors.New("--name is required")
 	}
@@ -169,7 +203,51 @@ func start(name, runDir, backend string, opts sessionbackend.SpawnOptions) (sess
 		}
 		opts.Argv = []string{shell}
 	}
-	return sessionbackend.SpawnControlled(b, opts, runDir)
+	return sessionbackend.SpawnControlled(b, opts, runDir, controlOpts...)
+}
+
+// logLevelEnvVar is the level the host's stderr logger filters at — the same
+// knob, and the same warn default, the crux binary reads (cli/loglevel.go):
+// without it the host records only warnings and errors, so its Info-level
+// lifecycle records stay off until an operator raises the level.
+const logLevelEnvVar = "CRUX_LOG_LEVEL"
+
+// parseLogLevel mirrors the crux binary's cli.parseLogLevel
+// (cli/loglevel.go): case-insensitive, surrounding space ignored, empty is
+// warn, so the two binaries read one knob the same way.
+func parseLogLevel(s string) (slog.Level, error) {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "", "warn":
+		return slog.LevelWarn, nil
+	case "debug":
+		return slog.LevelDebug, nil
+	case "info":
+		return slog.LevelInfo, nil
+	case "error":
+		return slog.LevelError, nil
+	default:
+		return 0, fmt.Errorf("unknown log level %q (want debug, info, warn or error)", s)
+	}
+}
+
+// stderrLogger builds the host's operational logger the way the main binary
+// builds its own (cli/loglevel.go): a leveled slog text handler on stderr,
+// filtered by CRUX_LOG_LEVEL, bridged onto the OTel logs pipeline by
+// telemetry.SlogHandler when one is registered. Without a pipeline the
+// bridge returns the text handler unchanged, so stderr is what it was. An
+// unusable level must not take the host down: it is reported and the default
+// kept.
+func stderrLogger(w io.Writer) *slog.Logger {
+	level := slog.LevelWarn
+	if s := os.Getenv(logLevelEnvVar); s != "" {
+		if l, err := parseLogLevel(s); err != nil {
+			fmt.Fprintln(w, "crux-session:", err)
+		} else {
+			level = l
+		}
+	}
+	return slog.New(telemetry.SlogHandler("crux-session",
+		slog.NewTextHandler(w, &slog.HandlerOptions{Level: level})))
 }
 
 // userEnv is the environment the session starts with. Unlike a supervisor's

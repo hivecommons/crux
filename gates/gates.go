@@ -15,7 +15,8 @@
 //
 // Answers are constrained to the offered choices; free text rides beside
 // the choice as a note. Expiry is its own status, neither approval nor
-// denial: the driver decides what it means. Subject, note and the string
+// denial: the driver decides what it means. A due gate is expired when it
+// is read (Get, List, Wait) or by Sweep. Subject, note and the string
 // leaves of the context payload pass through logscrub before they are
 // stored, and the journal carries none of them.
 package gates

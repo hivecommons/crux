@@ -20,7 +20,9 @@ curl --unix-socket "$CRUX_SOCKET" http://localhost/v1/health
 `crux --version` prints in the serving process; the wire API is
 same-version only), `agents`, `started_at` and `uptime_seconds`,
 plus `background` (the in-process loops the server runs), `background_loops`
-(per loop: `name`, `last_tick`, `age_seconds`, `interval_seconds`, `stale`) and
+(per loop: `name`, `last_tick`, `age_seconds`, `interval_seconds`, `stale`; this
+includes `GateExpirySweep`, the server's own human-gate expiry sweep, which is
+not listed in `background`) and
 `hive_callback` when configured, and `tmux` (where the program that hosts agent sessions
 resolves on PATH: `tmux`, or `crux-tmux` when `CRUX_SESSION_BACKEND` selects
 the libghostty backend, see `docs/crux-tmux.md`). When that program cannot be

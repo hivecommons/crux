@@ -9,6 +9,47 @@ import (
 	"github.com/hivecommons/crux/config"
 )
 
+// The CLI harness substitutes only the paths in these two rendered files.
+func TestRepeatFailureAiderHarnessScripts(t *testing.T) {
+	for name, rendered := range map[string][]byte{
+		"bashrc":      renderRepeatFailureAiderBashrc("__RF_SHARED_RC__", "__RF_SCRIPT__"),
+		"bash_env.sh": renderRepeatFailureBashEnv("rf-harness", "aider", RepeatFailureRouteAiderBashrc, "__RF_RECORD_PATH__", ""),
+	} {
+		path := filepath.Join("testdata/repeat_failure/aider", name)
+		script, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(script) != string(rendered) {
+			t.Errorf("regenerate %s and rerun run.py; rendered script:\n%s", path, rendered)
+		}
+	}
+}
+
+// C-AC1: Aider's /run in a terminal must produce exactly one failed command
+// that the collector can read, with the CLI version recorded in the table.
+func TestRepeatFailureAiderHarnessEvidence(t *testing.T) {
+	data, err := os.ReadFile("testdata/repeat_failure/aider/evidence.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	header, records, ok := strings.Cut(string(data), "\n# /run ls /nonexistent with a tty\n")
+	version, hasVersion := strings.CutPrefix(header, "# aider --version\naider ")
+	if !ok || !hasVersion || version == "" || !strings.Contains(rfCoverageRow(t, "aider").Evidence, "aider "+version) {
+		t.Fatalf("expected the harness version in the coverage table and evidence, got %q", header)
+	}
+	recs, invalid, err := readRepeatFailureRecords(strings.NewReader(records))
+	if err != nil || invalid != 0 || len(recs) != 1 {
+		t.Fatalf("expected one valid record, got %+v, invalid=%d, err=%v", recs, invalid, err)
+	}
+	rec := recs[0]
+	if rec.Agent != "rf-harness" || rec.Backend != "aider" || rec.Route != RepeatFailureRouteAiderBashrc ||
+		rec.Time.IsZero() || rec.Truncated || rec.RawCommand != "ls /nonexistent" ||
+		!rec.Failed || rec.ExitCode == nil || *rec.ExitCode != 2 {
+		t.Fatalf("expected an aider_bashrc record for ls /nonexistent failing with exit 2, got %+v", rec)
+	}
+}
+
 // TestRepeatFailureAiderBashrc_RecordsInteractiveDashC is C1/C3 for aider:
 // the per-agent ~/.bashrc keeps the shared rc file and makes the
 // `$SHELL -i -c <cmd>` shell aider runs write one aider_bashrc record, while a

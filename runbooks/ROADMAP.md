@@ -18,8 +18,11 @@ root packages): CI's `genericity` job runs
 `.github/scripts/check-mechanism-deps.sh`, and the additive-only versioning
 rule is written policy in CONTRIBUTING.md ("The mechanism contract") — and,
 since crux#251, CI-enforced as well (see "The stability bar" below). The
-enforcement paragraphs below name the as-shipped scope. The rules, admission
-test and sequencing below are otherwise the proposal as written.
+enforcement paragraphs below name the as-shipped scope. The rules and
+admission test below are otherwise the proposal as written. The sequencing
+gate the proposal opened with ("do not widen the surface yet" until a
+post-split soak completed) is retired here, taking option A of crux#450 —
+see "Sequencing".
 
 This is a planning document, not a runbook. It lives under `runbooks/`
 alongside the operational guides. Since the module sync was retired (#192,
@@ -883,16 +886,90 @@ rely on for routing, logging in and token exchange — and folds into
 whatever stability bar #251 has by then set for the four mechanisms.
 Until then it stays plumbing.
 
+## The task MCP stays Hive-coupled
+
+The `taskmcp` package — the streamable-HTTP handler and wire types for the
+`task_context`, `related_work`, `ci_health`, `context_bundle`,
+`repo_conventions`, `dependencies`, `history` and `knowledge` tools — and the
+agent wiring that gives the server to a launch are runtime-level wiring, like
+the two layers above, not a mechanism and not supported surface. This section
+is the record of that decision
+([#491](https://github.com/hivecommons/crux/issues/491), option A of that
+issue).
+
+It is the transport for Hive's contributor-agent context. Hive mounts the
+handler, implements `taskmcp.Provider`, authenticates callers and owns the data
+served; nothing in crux mounts it, and a plain `crux run` does not turn it on.
+Its wire types name assignments, claims, leases, hold and level-gate policy and
+standby lanes, which "Non-goals" keeps out of crux. They are Hive's policy
+crossing the wire: crux assigns, claims and leases nothing, and carrying these
+shapes does not make them crux concepts.
+
+The package is therefore outside every stability promise in this document: the
+additive-only versioning rule, the vocabulary and dependency gates and the
+stability bar all cover the four mechanisms only. The exported types, the
+`Provider` interface and the wire shapes may change between releases. That does
+not remove the capability Hive requires of a platform
+([`platform-primitives.md`](../docs/platform-primitives.md), R35), and it does
+not relax the launch token handling: scrubbing the token from pane text is a
+safety behaviour, not an API promise.
+
+Splitting a neutral MCP transport from Hive's data types (option B) and
+promoting the package to supported surface (option C) were not taken: no second
+consumer exists for either. The bar for revisiting this is the admission test's
+"Second consumer" row: a named consumer that is not Hive, with a tracked
+commitment to adopt the task MCP. The contract record is
+[`docs/task-mcp.md`](../docs/task-mcp.md).
+
 ## Sequencing
 
-Do not widen the surface yet. Hive v7 is the crux-based line, and it has to
-run its v6-to-v7 sync for a couple of weeks before Crux takes on new public
-contract. Until that soak completes, this roadmap lands as a document and as
-the `examples/plainstore/` consumer only. No behavior change, no adapter that
-pulls an ecosystem SDK into the core, and no new exported surface beyond what
-the example needs.
+This section originally opened with a gate: "Do not widen the surface yet."
+Hive v7, the crux-based line, had to run its v6-to-v7 sync for a couple of
+weeks before Crux took on new public contract; until that soak completed,
+this roadmap would land as a document and as the example consumer only — no
+behavior change, no adapter that pulls an ecosystem SDK into the core, and
+no new exported surface beyond what the example needs.
 
-After the soak, the suggested order is:
+That gate is retired per crux#450 (option A of that issue: declare the
+post-split window over and retire the gate). The issue records a
+recommendation, not a decision — it asks the maintainers to take one —
+so the retirement stands on this change itself, merged; crux#450 is
+where a maintainer who rules otherwise says so. The
+staged split closed 2026-10-26
+([hivecommons/hive#14138](https://github.com/hivecommons/hive/issues/14138))
+and the module sync was retired 2026-12-14 (#192), but no record in this
+roadmap, the README or any issue says the soak completed. None is coming
+either: #255 asked how the v6-side sync stops, and the owner's update
+there chose a standing preference over an end state — the option-B
+freeze decided hours earlier enacted nothing (the hive pull request
+that would have enforced it,
+[hivecommons/hive#26580](https://github.com/hivecommons/hive/pull/26580),
+closed without merging), v6 keeps its in-tree `src/crux` copy, and
+developing crux in this repository first is preferred but not enforced.
+A preference is not a soak signal.
+
+Meanwhile the surface the gate held back widened anyway, with the
+project's endorsement recorded in this same document: all four
+mechanisms shipped as root packages, the genericity checks were adopted
+(crux#225), and the v0 stability bar and its CI ratchet landed (crux#251).
+Outside the roadmap, the work services (RFC #114) shipped as CLI commands
+and serve routes, and five tagged releases have gone out since the split
+(v0.2.0 on 2026-10-29 through v0.6.0 on 2026-12-23; v0.7.0's changelog
+section is recorded ahead of its tag, per the release procedure's
+ordering). A gate whose trigger condition — an unrecorded soak — has no
+definition of done anyone can check binds nothing real.
+
+New public contract is now gated by what replaced the soak: the admission
+test above ("Admission test for future extractions") for anything that
+would add mechanism surface, and the v1.0 stability bar ("The stability
+bar") for what the mechanism packages may promise. An adapter that pulls
+an ecosystem SDK into the core, or any other widening beyond that, meets
+those two gates or does not ship.
+
+The order the section suggested for after the soak is now part of the
+historical record — all four mechanisms have shipped, as the "Shipped as"
+column of the table above names, so the list below records the proposal's
+reasoning rather than a queue:
 
 1. Effect ledger. It has the clearest failure mode to test and the smallest
    contract to stabilize.
@@ -902,8 +979,9 @@ After the soak, the suggested order is:
 4. Sandbox profiles. It has the largest adapter surface and benefits from
    the versioning and vocabulary checks already being green.
 
-Each step is additive and reversible. If a step does not meet the admission
-test, it stops at the previous step.
+Each step was additive and reversible; the admission test's strictest row,
+a second consumer, is the one still outstanding, and the v1.0 bar above
+tracks it.
 
 ## Credit and the reference implementation
 
