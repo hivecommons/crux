@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
@@ -26,6 +27,12 @@ type Server struct {
 	ctx     context.Context
 	cancel  context.CancelFunc
 	clients sync.WaitGroup
+	// logger receives the server's operational records (crux#469): session
+	// lifecycle, retried accept failures, requests that could not be read,
+	// parsed or answered. Nil discards, so a server run without one is
+	// silent exactly as it was before; set only through WithLogger, before
+	// Serve starts serving, and so read without a lock.
+	logger *slog.Logger
 
 	// mu guards everything below. It is released while a pane is written
 	// to or captured, which can take long (see call.unlocked).
@@ -62,14 +69,30 @@ type session struct {
 	latest   *client // the client that decides the size
 }
 
+// ServeOption configures a server that Serve runs.
+type ServeOption func(*Server)
+
+// WithLogger directs the server's operational records to logger (crux#469):
+// session create and exit, the server's exit, retried accept failures,
+// requests that could not be read, parsed or answered, and control sockets
+// that never came up. The records carry command and session names only,
+// never a request payload. Nil discards, the behaviour before the knob
+// existed.
+func WithLogger(logger *slog.Logger) ServeOption {
+	return func(s *Server) { s.logger = logger }
+}
+
 // Serve runs a server on ln until its last session ends. path is ln's
 // socket path, for messages.
-func Serve(ctx context.Context, ln net.Listener, path string, backend sessionbackend.Backend) error {
+func Serve(ctx context.Context, ln net.Listener, path string, backend sessionbackend.Backend, opts ...ServeOption) error {
 	s := &Server{
 		backend: backend, path: path, ln: ln, now: time.Now,
 		sessions: map[string]*session{}, options: map[string]string{},
 		env: map[string]string{}, buffers: map[string]string{},
 		bindings: map[string]string{},
+	}
+	for _, opt := range opts {
+		opt(s)
 	}
 	for _, kv := range os.Environ() {
 		if k, v, ok := strings.Cut(kv, "="); ok {
@@ -80,12 +103,20 @@ func Serve(ctx context.Context, ln net.Listener, path string, backend sessionbac
 	defer s.cancel()
 	stop := context.AfterFunc(ctx, s.shutdown)
 	defer stop()
+	var limiter acceptLogLimiter
 	for {
 		conn, err := ln.Accept()
 		if errors.Is(err, net.ErrClosed) {
 			break
 		}
 		if err != nil {
+			// Retried, not fatal (e.g. out of descriptors): the socket stays
+			// bound and looks alive while refusing every connection, so the
+			// failure needs both a counter and a bounded record (crux#469).
+			recordTmuxAcceptError(s.ctx)
+			if limiter.allow(err, s.now()) {
+				s.logWarn("session server: accepting failed; retrying", "path", s.path, "err", err)
+			}
 			time.Sleep(50 * time.Millisecond) // e.g. out of descriptors
 			continue
 		}
@@ -97,7 +128,47 @@ func Serve(ctx context.Context, ln net.Listener, path string, backend sessionbac
 		}()
 	}
 	s.clients.Wait()
+	s.logInfo("session server: exiting", "path", s.path)
 	return nil
+}
+
+// acceptErrLogInterval bounds how often an identical persistent Accept
+// failure is recorded, so a socket that is dead for hours leaves a trail,
+// not a flood: the first failure records, a different one does, and an
+// identical one does again only once per interval. The same bound the
+// control socket carries (agent/sessionbackend/control.go, crux#441).
+const acceptErrLogInterval = 10 * time.Second
+
+// acceptLogLimiter is that bound for one serving loop.
+type acceptLogLimiter struct {
+	msg  string
+	last time.Time
+}
+
+// allow reports whether err should be recorded at now, remembering it as
+// the last recorded failure when it says yes.
+func (l *acceptLogLimiter) allow(err error, now time.Time) bool {
+	msg := err.Error()
+	if msg == l.msg && now.Sub(l.last) < acceptErrLogInterval {
+		return false
+	}
+	l.msg, l.last = msg, now
+	return true
+}
+
+// logInfo and logWarn leave a record when WithLogger supplied one; a nil
+// logger discards, so a server served without one is silent exactly as it
+// was before crux#469.
+func (s *Server) logInfo(msg string, args ...any) {
+	if s.logger != nil {
+		s.logger.Info(msg, args...)
+	}
+}
+
+func (s *Server) logWarn(msg string, args ...any) {
+	if s.logger != nil {
+		s.logger.Warn(msg, args...)
+	}
 }
 
 // shutdown ends every session and stops accepting clients.
@@ -122,16 +193,33 @@ func (s *Server) serve(conn net.Conn) {
 	in := bufio.NewReaderSize(conn, 64<<10)
 	_ = conn.SetReadDeadline(time.Now().Add(ioTimeout))
 	// Turn away a real tmux client at once instead of waiting for a line.
-	if b, err := in.Peek(1); err != nil || b[0] != '{' {
+	b, err := in.Peek(1)
+	if err != nil {
+		// Until crux#469 a connection that died before its first byte was
+		// dropped with no server-side trace.
+		s.logWarn("session server: reading request failed", "path", s.path, "err", err)
+		return
+	}
+	if b[0] != '{' {
+		// Refused by design, but the refusal is the server's only record
+		// that something speaking another protocol is on its socket.
+		s.logWarn("session server: refusing a non-JSON client", "path", s.path)
 		return
 	}
 	lines := bufio.NewScanner(in)
 	lines.Buffer(make([]byte, 0, 64<<10), maxMessage)
 	if !lines.Scan() {
+		// A line past maxMessage fails to scan and leaves a record; a
+		// client that opens a JSON line and closes without finishing it
+		// scans to EOF and stays silent, like the control socket's probe.
+		if err := lines.Err(); err != nil {
+			s.logWarn("session server: reading request failed", "path", s.path, "err", err)
+		}
 		return
 	}
 	var req request
-	if json.Unmarshal(lines.Bytes(), &req) != nil {
+	if err := json.Unmarshal(lines.Bytes(), &req); err != nil {
+		s.logWarn("session server: parsing request failed", "path", s.path, "err", err)
 		return
 	}
 	_ = conn.SetReadDeadline(time.Time{})
@@ -142,7 +230,7 @@ func (s *Server) serve(conn net.Conn) {
 		return // no reply: the client may start another server
 	}
 	c := &call{srv: s, req: req}
-	err := c.run(splitArgv(req.Argv))
+	err = c.run(splitArgv(req.Argv))
 	r := reply{Stdout: c.out.String()}
 	if err != nil {
 		r.Stderr, r.Code = err.Error()+"\n", 1
@@ -156,10 +244,14 @@ func (s *Server) serve(conn net.Conn) {
 	s.closeIfEmpty()
 	s.mu.Unlock()
 
-	if writeJSON(conn, r) != nil {
+	if err := writeJSON(conn, r); err != nil {
 		if cl != nil {
 			s.detach(cl, "")
 		}
+		// The reply not reaching the client is the request's only outcome;
+		// until crux#469 it left no server-side trace. The command name
+		// only, never the payload.
+		s.logWarn("session server: writing reply failed", "path", s.path, "command", c.name, "err", err)
 		return
 	}
 	if cl != nil {
@@ -198,16 +290,23 @@ func (c *call) run(cmds [][]string) error {
 		cmds = [][]string{{"new-session"}}
 	}
 	for _, args := range cmds {
+		// Every attempted command counts, and so does every failure, with
+		// the same bounded label (crux#469): the two counters share a
+		// denominator.
+		recordTmuxRequest(c.srv.ctx, args[0])
 		cmd, err := findCommand(args[0])
 		if err != nil {
+			recordTmuxRequestFailure(c.srv.ctx, args[0])
 			return err
 		}
 		c.name = cmd.name
 		f, err := parseFlags(cmd.name, cmd.flags, args[1:])
 		if err != nil {
+			recordTmuxRequestFailure(c.srv.ctx, cmd.name)
 			return err
 		}
 		if err := cmd.run(c, f); err != nil {
+			recordTmuxRequestFailure(c.srv.ctx, cmd.name)
 			return err
 		}
 	}
@@ -349,8 +448,13 @@ func (s *Server) spawn(sess *session, cols, rows int) error {
 	sess.cols, sess.rows = cols, rows
 	// Best effort: this is how pluk's own commands find the session. The
 	// run directory may belong to another uid, or the name may be taken.
-	if control, err := sessionbackend.ServeControl(pane, s.backend.Kind(), sessionbackend.PlukRunDir()); err == nil {
+	if control, err := sessionbackend.ServeControl(pane, s.backend.Kind(), sessionbackend.PlukRunDir(), sessionbackend.WithControlLogger(s.logger)); err == nil {
 		sess.control = control
+	} else {
+		// Still best effort, but no longer indistinguishable from a working
+		// control surface (crux#469): a session whose socket never came up
+		// leaves a record.
+		s.logWarn("session server: control socket failed to start", "session", sess.name, "err", err)
 	}
 	go s.waitExit(sess, pane)
 	sess.wakeClients()
@@ -385,6 +489,11 @@ func (sess *session) drop() {
 // destroy removes sess and ends its clients. mu is held.
 func (s *Server) destroy(sess *session, message string) {
 	delete(s.sessions, sess.name)
+	// A session that dies or is killed, or the whole server shutting down,
+	// left no server-side record until crux#469; message is the same fixed
+	// text the detached clients see.
+	s.logInfo("session server: session ended", "session", sess.name, "reason", message)
+	recordTmuxSessionExited(s.ctx, s.backend.Kind())
 	for _, cl := range slices.Clone(sess.clients) {
 		s.remove(cl, message)
 	}
