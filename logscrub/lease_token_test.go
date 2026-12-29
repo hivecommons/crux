@@ -1,7 +1,6 @@
 package logscrub
 
 import (
-	"strings"
 	"testing"
 )
 
