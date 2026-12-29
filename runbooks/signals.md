@@ -6,9 +6,9 @@ over OTLP/HTTP when an OTLP endpoint is configured and the signal is enabled.
 Without an SDK provider, instruments are no-ops. Hive running Crux in-process installs its own telemetry provider; the
 callback instruments are recorded by the process serving the callback API,
 and the contained-run instruments by the process serving `/v1/runs`.
-Server spans (serve, callback, inference translator) continue an inbound W3C
-trace context: when a caller sends `traceparent`, the span joins the caller's
-trace; without it each span is its own root trace.
+Server spans (serve, callback, inference translator, task MCP `tools/call`)
+continue an inbound W3C trace context: when a caller sends `traceparent`, the
+span joins the caller's trace; without it each span is its own root trace.
 Missing data is not proof of health: check the exporter, collection and whether
 that component receives traffic. No metrics backend or alert thresholds are
 assumed here.
@@ -59,6 +59,9 @@ in a row have the same attributes.
 | `crux.lanes.pending` | Gauge | `lane.id` |
 | `crux.checkout.outcomes` | Counter | `outcome` |
 | `crux.checkout.duration` | Histogram | `outcome` |
+| `crux.taskmcp.requests` | Counter | `method`; `tool` on `tools/call` points |
+| `crux.taskmcp.errors` | Counter | `method`; `tool` on `tools/call` points |
+| `crux.taskmcp.call.duration` | Histogram | `method`, `tool` |
 
 Attribute domains:
 
@@ -219,6 +222,20 @@ Attribute domains:
   `unsupported` one (size could not be measured) was cloned and then
   deleted; each is also a `Warn` line `checkout: evicted checkout during
   size-cap enforcement`. No repo URL, owner or commit id is recorded.
+- Task MCP (the contributor-facing `tools/call` endpoint) `method` is the
+  fixed JSON-RPC set it answers (`initialize`, `ping`, `tools/list`,
+  `tools/call`), `notification` (every `notifications/` message), or
+  `other` (anything else, including a body that never parsed). `tool` is
+  one of the endpoint's eight declared tools (`task_context`,
+  `related_work`, `ci_health`, `context_bundle`, `repo_conventions`,
+  `dependencies`, `history`, `knowledge`), or `other` — never a
+  caller-supplied name outside that set, and absent on points for methods
+  that run no tool. `errors` counts rpc errors and scope refusals: a
+  refusal answers the client with refusal data rather than an rpc error,
+  but the call still failed. Each failure also writes a Warn line naming
+  the method, the tool and the scrubbed reason, so it stays visible
+  without an OTLP endpoint. These instruments are recorded by the process
+  serving the endpoint (the hive dashboard), not the `crux` binary.
 
 ## User-impact signals
 

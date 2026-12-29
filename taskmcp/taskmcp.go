@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"sort"
 	"strconv"
@@ -295,6 +296,10 @@ type Provider interface {
 
 type Handler struct {
 	Provider Provider
+	// Logger receives one WARN record per failed request — an rpc error or
+	// a scope refusal — with the method, the tool and the scrubbed error
+	// text (hivecommons/crux#462). Nil discards.
+	Logger *slog.Logger
 }
 
 func NewHandler(provider Provider) *Handler { return &Handler{Provider: provider} }
@@ -327,24 +332,33 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 	var req rpcRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, MaxTextBytes)).Decode(&req); err != nil {
-		writeRPC(w, rpcResponse{JSONRPC: "2.0", Error: &rpcError{Code: -32700, Message: "parse error"}})
+		rpcErr := &rpcError{Code: -32700, Message: "parse error"}
+		writeRPC(w, rpcResponse{JSONRPC: "2.0", Error: rpcErr})
+		h.observeFailure(r, rpcErr)
 		return
 	}
 	if req.JSONRPC != "2.0" {
-		writeRPC(w, rpcResponse{JSONRPC: "2.0", ID: req.ID, Error: &rpcError{Code: -32600, Message: "invalid request"}})
+		rpcErr := &rpcError{Code: -32600, Message: "invalid request"}
+		writeRPC(w, rpcResponse{JSONRPC: "2.0", ID: req.ID, Error: rpcErr})
+		h.observeFailure(r, rpcErr)
 		return
 	}
-	result, rpcErr := h.dispatch(r, req)
+	// Observability rides the global OTel providers and a discard-default
+	// logger, so a host that registers none pays nothing (crux#462).
+	r, obs := h.beginObservation(r, req.Method)
+	result, rpcErr := h.dispatch(r, req, obs)
 	// MCP Streamable HTTP: a notification-only POST is answered with 202
 	// Accepted and no body.
-	if req.ID == nil && rpcErr == nil && strings.HasPrefix(req.Method, "notifications/") {
+	if rpcErr == nil && req.ID == nil && strings.HasPrefix(req.Method, "notifications/") {
 		w.WriteHeader(http.StatusAccepted)
+		h.endObservation(obs, req.Method, nil)
 		return
 	}
 	writeRPC(w, rpcResponse{JSONRPC: "2.0", ID: req.ID, Result: result, Error: rpcErr})
+	h.endObservation(obs, req.Method, rpcErr)
 }
 
-func (h *Handler) dispatch(r *http.Request, req rpcRequest) (any, *rpcError) {
+func (h *Handler) dispatch(r *http.Request, req rpcRequest, obs *observation) (any, *rpcError) {
 	switch req.Method {
 	case "initialize":
 		return map[string]any{"protocolVersion": ProtocolVersion, "serverInfo": map[string]string{"name": ServerName, "version": ServerVersion}, "capabilities": map[string]any{"tools": map[string]any{}}}, nil
@@ -354,7 +368,7 @@ func (h *Handler) dispatch(r *http.Request, req rpcRequest) (any, *rpcError) {
 	case "tools/list":
 		return map[string]any{"tools": tools()}, nil
 	case "tools/call":
-		return h.callTool(r, req.Params)
+		return h.callTool(r, req.Params, obs)
 	default:
 		// A notification expects no answer, and "method not found" is the
 		// wrong one: an agent's client that sends notifications/cancelled
@@ -368,7 +382,7 @@ func (h *Handler) dispatch(r *http.Request, req rpcRequest) (any, *rpcError) {
 	}
 }
 
-func (h *Handler) callTool(r *http.Request, raw json.RawMessage) (any, *rpcError) {
+func (h *Handler) callTool(r *http.Request, raw json.RawMessage, obs *observation) (any, *rpcError) {
 	if h.Provider == nil {
 		return nil, &rpcError{Code: -32000, Message: "provider unavailable"}
 	}
@@ -382,6 +396,7 @@ func (h *Handler) callTool(r *http.Request, raw json.RawMessage) (any, *rpcError
 	if err := json.Unmarshal(raw, &p); err != nil || p.Name == "" {
 		return nil, &rpcError{Code: -32602, Message: "invalid tool params"}
 	}
+	obs.setTool(p.Name)
 	if p.Arguments == nil {
 		p.Arguments = map[string]any{}
 	}
@@ -397,6 +412,7 @@ func (h *Handler) callTool(r *http.Request, raw json.RawMessage) (any, *rpcError
 			if data.Reason == "" {
 				data.Reason = err.Error()
 			}
+			obs.setRefusal(data.Code)
 			b, marshalErr := json.Marshal(DataEnvelope{Data: data})
 			if marshalErr != nil {
 				return nil, toolErr(marshalErr)
