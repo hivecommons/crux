@@ -96,7 +96,7 @@ fi
 CRUX_SHA="$(git -C "$CRUX" rev-parse HEAD)"
 HIVE_SHA="$(git -C "$HIVE" rev-parse "$REF")"
 
-WORK="$(mktemp -d)"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/v6-drift-report.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 
 # --- materialize both trees from git, not the working tree ----------------

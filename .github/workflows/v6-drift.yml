@@ -48,8 +48,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          # Only the issue this workflow itself filed (as the Actions bot)
+          # counts: its body is parsed as the previous report, so an
+          # issue of the same title opened by anyone else must not be
+          # able to hide or forge the silent-revert alarm.
           number="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --limit 500 \
-            --json number,title --jq '.[] | select(.title == env.DRIFT_TITLE) | .number' | head -1)"
+            --json number,title,author --jq '.[] | select(.title == env.DRIFT_TITLE and ((.author.login | sub("^app/"; "") | sub("\\[bot\\]$"; "")) == "github-actions")) | .number' | head -1)"
           if [ -n "${number:-}" ]; then
             gh issue view "$number" --repo "$GITHUB_REPOSITORY" --json body --jq .body > "$RUNNER_TEMP/prev.md"
           else
