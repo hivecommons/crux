@@ -210,14 +210,20 @@ func TestControlMetricsRecordBoundedAttributes(t *testing.T) {
 	if err := reader.Collect(context.Background(), &rm); err != nil {
 		t.Fatalf("Collect: %v", err)
 	}
+	// Equivalent has a pointer receiver, so each Set needs an addressable
+	// local to derive its Distinct key from.
+	infoSet := attribute.NewSet(attrOp.String("info"))
+	captureSet := attribute.NewSet(attrOp.String("capture"))
+	otherSet := attribute.NewSet(attrOp.String(controlOpOther))
+	emptySet := attribute.NewSet()
 	want := map[string]map[attribute.Distinct]int64{
 		controlRequestsMetric: {
-			attribute.NewSet(attrOp.String("info")).Equivalent():         1,
-			attribute.NewSet(attrOp.String("capture")).Equivalent():      2,
-			attribute.NewSet(attrOp.String(controlOpOther)).Equivalent(): 1,
+			infoSet.Equivalent():    1,
+			captureSet.Equivalent(): 2,
+			otherSet.Equivalent():   1,
 		},
 		controlAcceptErrorsMetric: {
-			attribute.NewSet().Equivalent(): 1,
+			emptySet.Equivalent(): 1,
 		},
 	}
 	seen := map[string]bool{}
@@ -229,7 +235,7 @@ func TestControlMetricsRecordBoundedAttributes(t *testing.T) {
 				t.Errorf("%s is %T, want a sum", metric.Name, metric.Data)
 				continue
 			}
-			if !sum.IsMonotonic() {
+			if !sum.IsMonotonic {
 				t.Errorf("%s is not monotonic", metric.Name)
 			}
 			for _, dp := range sum.DataPoints {
