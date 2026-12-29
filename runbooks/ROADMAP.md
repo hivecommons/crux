@@ -21,8 +21,8 @@ since crux#251, CI-enforced as well (see "The stability bar" below). The
 enforcement paragraphs below name the as-shipped scope. The rules and
 admission test below are otherwise the proposal as written. The sequencing
 gate the proposal opened with ("do not widen the surface yet" until a
-post-split soak completed) is retired: crux#450, decision taken by hive:
-option A of that issue — see "Sequencing".
+post-split soak completed) is retired per crux#450 (option A of that
+issue — retire the gate) — see "Sequencing".
 
 This is a planning document, not a runbook. It lives under `runbooks/`
 alongside the operational guides. Since the module sync was retired (#192,
@@ -820,14 +820,24 @@ this roadmap would land as a document and as the example consumer only — no
 behavior change, no adapter that pulls an ecosystem SDK into the core, and
 no new exported surface beyond what the example needs.
 
-That gate is retired (crux#450, decision taken by hive: option A). The
+That gate is retired per crux#450 (option A of that issue: declare the
+post-split window over and retire the gate). The issue records a
+recommendation, not a decision — it asks the maintainers to take one —
+so the retirement stands on this change itself, merged; crux#450 is
+where a maintainer who rules otherwise says so. The
 staged split closed 2026-10-26
 ([hivecommons/hive#14138](https://github.com/hivecommons/hive/issues/14138))
 and the module sync was retired 2026-12-14 (#192), but no record in this
 roadmap, the README or any issue says the soak completed. None is coming
-either: the v6-side sync the soak was watching got its own end-state
-ruling in #255 (v6's in-tree `src/crux` copy frozen as of 2026-12-23,
-back-ports only by recorded exception) — a decision, not a soak signal.
+either: #255 asked how the v6-side sync stops, and the owner's update
+there chose a standing preference over an end state — the option-B
+freeze decided hours earlier enacted nothing (the hive pull request
+that would have enforced it,
+[hivecommons/hive#26580](https://github.com/hivecommons/hive/pull/26580),
+closed without merging), v6 keeps its in-tree `src/crux` copy, and
+developing crux in this repository first is preferred but not enforced.
+A preference is not a soak signal.
+
 Meanwhile the surface the gate held back widened anyway, with the
 project's endorsement recorded in this same document: all four
 mechanisms shipped as root packages, the genericity checks were adopted
