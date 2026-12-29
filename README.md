@@ -324,7 +324,12 @@ second consumer has committed to adopting it, so that preset is
 intentionally not built yet. The decision and its reasoning are recorded in
 [#224](https://github.com/hivecommons/crux/issues/224). If you are building
 a governed agent system on these packages, open an issue and say so: that
-tracked commitment is what turns the preset into a work item.
+tracked commitment is what turns the preset into a work item. A bounded
+survey of the plausible consumers (2026-12-29) found none ready to
+commit — the survey and its record are in the roadmap's
+["The second-consumer criterion is inbound-only"](runbooks/ROADMAP.md)
+section — so until one does, that invitation is the criterion's only
+live path.
 
 ## The config surface keeps Hive's names
 
