@@ -1,5 +1,5 @@
-// Package telemetry installs the OpenTelemetry SDK for the crux binary
-// (hivecommons/crux#19). The runtime records spans and kick metrics through
+// Package telemetry installs the OpenTelemetry SDK for the crux and
+// crux-session binaries (hivecommons/crux#19). The runtime records spans and kick metrics through
 // the OTel API alone; without a registered provider those are no-ops. Init
 // registers an OTLP/HTTP TracerProvider, MeterProvider and — since
 // hivecommons/crux#254 — LoggerProvider, but only when the standard

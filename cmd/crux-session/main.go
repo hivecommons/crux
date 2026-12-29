@@ -8,6 +8,10 @@
 // returns once the session is up and leaves the host in the background, which
 // is how pluk attach --backend=libghostty starts it. The libghostty backend
 // needs a build with -tags libghostty.
+//
+// The host's records and the control-socket counters reach an OTLP endpoint
+// when OTEL_EXPORTER_OTLP_* names one — the same env-driven export the crux
+// binary has; without an endpoint they stay on stderr and are no-ops.
 package main
 
 import (
@@ -25,8 +29,15 @@ import (
 	"time"
 
 	"github.com/hivecommons/crux/agent/sessionbackend"
+	"github.com/hivecommons/crux/api"
 	"github.com/hivecommons/crux/telemetry"
 )
+
+// version is what the telemetry resource reports as service.version — the
+// same string `crux --version` prints. Release builds set it with
+// -ldflags "-X main.version=<tag>"; a plain `go build` names no version
+// (api.UnknownBuild).
+var version = api.UnknownBuild
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
@@ -37,6 +48,20 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, stderr io.Writer) int {
+	// OTLP export when OTEL_EXPORTER_OTLP_* names an endpoint, the same
+	// env-driven decision the crux binary makes (cmd/crux/main.go): without
+	// an endpoint the global providers stay no-ops and the host records
+	// only on stderr, exactly as before. This must precede stderrLogger —
+	// the slog bridge attaches to the logs pipeline only if one is already
+	// registered — and it is what makes the control-socket counters
+	// (agent/sessionbackend/metrics.go) exportable, the runbook's signal
+	// for a refusing control socket. A bad configuration costs telemetry,
+	// never the session.
+	flush, err := telemetry.Init(ctx, version)
+	if err != nil {
+		fmt.Fprintln(stderr, "crux-session: telemetry disabled:", err)
+	}
+	defer flush()
 	logger := stderrLogger(stderr)
 	fs := flag.NewFlagSet("crux-session", flag.ContinueOnError)
 	fs.SetOutput(stderr)

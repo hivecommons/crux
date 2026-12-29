@@ -12,8 +12,8 @@ import (
 // Control-socket instruments (hivecommons/crux#441), following
 // serve/metrics.go and checkout/metrics.go: they are created on the global
 // MeterProvider, which is OTel's delegating no-op until a host registers an
-// SDK provider (crux/telemetry for the crux binary), so recording costs
-// nothing by default and starts exporting once one is set.
+// SDK provider (crux/telemetry for the crux and crux-session binaries), so
+// recording costs nothing by default and starts exporting once one is set.
 //
 // Attributes are bounded enums only: the request's op, mapped onto the
 // protocol's fixed set with everything else folded onto "other". Never a

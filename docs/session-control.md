@@ -94,5 +94,8 @@ client whose operation failed — always show). From Go,
 socket served without one records nothing, as before.
 
 Requests and accept failures are also counted on the OpenTelemetry meter
-(`crux.session.control.requests` by op, `crux.session.control.accept.errors`),
-a zero-cost no-op until a host registers a meter provider.
+(`crux.session.control.requests` by op, `crux.session.control.accept.errors`).
+The host registers the OTel SDK's meter provider — and bridges these records
+onto the logs pipeline — when `OTEL_EXPORTER_OTLP_*` names an endpoint, the
+same env-driven decision the `crux` binary makes; without one the counters
+are zero-cost no-ops and the records stay on stderr.

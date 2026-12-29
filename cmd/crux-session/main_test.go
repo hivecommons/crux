@@ -147,6 +147,33 @@ func TestHostErrors(t *testing.T) {
 	}
 }
 
+// TestRunReportsUnusableTelemetry: a telemetry configuration Init refuses
+// (crux exports OTLP over http/protobuf only) is reported on stderr and
+// costs the telemetry alone — the session still runs and exits 0, the same
+// contract the crux binary's run() keeps (cmd/crux/main.go).
+func TestRunReportsUnusableTelemetry(t *testing.T) {
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://collector.local:4318")
+	t.Setenv("OTEL_EXPORTER_OTLP_PROTOCOL", "grpc")
+	dir := shortDir(t)
+	var buf bytes.Buffer
+	code := make(chan int, 1)
+	go func() {
+		code <- run(context.Background(),
+			[]string{"--name=tel", "--run-dir=" + dir, "--backend=" + backend(), "--", "true"}, &buf)
+	}()
+	select {
+	case got := <-code:
+		if got != 0 {
+			t.Fatalf("exit code %d, stderr %q", got, buf.String())
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the host did not return with its session")
+	}
+	if !strings.Contains(buf.String(), "crux-session: telemetry disabled:") {
+		t.Errorf("the unusable telemetry went unreported: %q", buf.String())
+	}
+}
+
 func TestUserEnv(t *testing.T) {
 	got := userEnv([]string{"A=1", "TERM=dumb", "TMUX=x", "TMUX_PANE=%1", "COLUMNS=9", "API_KEY=k"})
 	if !slices.Equal(got, []string{"A=1", "API_KEY=k"}) {
