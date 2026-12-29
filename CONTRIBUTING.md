@@ -43,7 +43,7 @@ and why v6 needs it; the v6 back-port pull request names its entry.
 Recorded v6 back-ports:
 
 - <!-- each entry: hivecommons/hive#<n> back-ports crux PR #<m> — why v6 needs it, recorded YYYY-MM-DD -->
-- hivecommons/hive#27013 back-ports the sandbox read relay GraphQL fix for #356 (branch `sec/fix-graphql-envelope`) — v6's frozen `src/crux` copy carries the same bypass, where a scoped sandbox Job could read private repositories outside its scope through GraphQL, and v6 needs the fix before its release line moves to the external module; exception granted by the maintainer decision on #356 (option A), recorded 2026-12-25.
+- hivecommons/hive#27013 back-ports the sandbox read relay GraphQL fix for #356 (branch `sec/fix-graphql-envelope`) — v6's in-tree `src/crux` copy carries the same bypass, where a scoped sandbox Job could read private repositories outside its scope through GraphQL, and v6 needs the fix before its release line moves to the external module; approved by the maintainer decision on #356 (option A), recorded 2026-12-25 under the #255 freeze this section has since recorded as reversed.
 
 ## Making a change
 
