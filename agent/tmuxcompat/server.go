@@ -2,6 +2,7 @@ package tmuxcompat
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -189,6 +190,30 @@ func (s *Server) closeIfEmpty() {
 	}
 }
 
+// splitRequestLine is bufio.ScanLines with one difference: a final token
+// that EOF, not a newline, terminated is dropped instead of returned. Every
+// message a real client sends is newline-terminated (writeJSON encodes with
+// json.Encoder, which appends one), so the dropped token is a client that
+// opened a JSON line and closed without finishing it — pluk's existence
+// probe on the server socket — which then reads as a clean EOF, the way the
+// control socket's scanner does, and leaves no record.
+func splitRequestLine(data []byte, atEOF bool) (advance int, token []byte, err error) {
+	if atEOF && len(data) == 0 {
+		return 0, nil, nil
+	}
+	if i := bytes.IndexByte(data, '\n'); i >= 0 {
+		line := data[:i]
+		if len(line) > 0 && line[len(line)-1] == '\r' { // a CRLF client
+			line = line[:len(line)-1]
+		}
+		return i + 1, line, nil
+	}
+	if atEOF {
+		return len(data), nil, nil // an abandoned line is not a request
+	}
+	return 0, nil, nil // read more
+}
+
 func (s *Server) serve(conn net.Conn) {
 	in := bufio.NewReaderSize(conn, 64<<10)
 	_ = conn.SetReadDeadline(time.Now().Add(ioTimeout))
@@ -208,6 +233,7 @@ func (s *Server) serve(conn net.Conn) {
 	}
 	lines := bufio.NewScanner(in)
 	lines.Buffer(make([]byte, 0, 64<<10), maxMessage)
+	lines.Split(splitRequestLine)
 	if !lines.Scan() {
 		// A line past maxMessage fails to scan and leaves a record; a
 		// client that opens a JSON line and closes without finishing it
@@ -493,7 +519,7 @@ func (s *Server) destroy(sess *session, message string) {
 	// left no server-side record until crux#469; message is the same fixed
 	// text the detached clients see.
 	s.logInfo("session server: session ended", "session", sess.name, "reason", message)
-	recordTmuxSessionExited(s.ctx, s.backend.Kind())
+	recordTmuxSessionExited(s.ctx, string(s.backend.Kind()))
 	for _, cl := range slices.Clone(sess.clients) {
 		s.remove(cl, message)
 	}
