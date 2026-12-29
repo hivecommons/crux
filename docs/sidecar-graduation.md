@@ -8,7 +8,7 @@ serve`) or stay in-process with the API for other consumers?* Until that
 decision is taken, in-process stays the default of `runtime.New`
 (`config.DefaultMode`) and of Hive.
 
-**Status: criteria defined; G1 to G3 met, G4 to G7 open.** "Proven" meant
+**Status: criteria defined; G1 to G3 met, G4 to G7 deferred.** "Proven" meant
 nothing while this table did not exist. From here, the sidecar mode
 graduates when every box below is checked, and only then is the flip
 decided — and the decision may still come out "don't flip": option B
@@ -22,6 +22,26 @@ ratchets it, the conformance table, or the window report. Nothing is
 checked on expectation. Graduation does not remove the in-process mode,
 and `crux serve` stays a supported surface for external integrators either
 way.
+
+## Deferral of G4 to G7
+
+Decided by the maintainers on 2026-12-29
+([#467](https://github.com/hivecommons/crux/issues/467)): Hive stays
+in-process for the v6→v7 cutover, and G4 to G7 are deferred. No work item
+is filed for G4 or G5 and no G6 window or canary is started. The rows below
+stay open, unchanged, as the criteria the flip is judged by.
+
+The deferral ends at whichever comes first:
+
+- **2027-06-25**, when the maintainers take the G7 decision — flip, or
+  option B (record in-process as Hive's permanent default and close this
+  checklist) — and record it here with the date; or
+- **a host needing Crux in a separate process** — Hive or another host
+  that has to run Crux out of its own process — which reopens G4 to G6 as
+  work ahead of that date.
+
+Deferring has a cost the decision accepted: while Hive stays in-process,
+the last 12 `cmd/hive` re-export rows named in G7 stay.
 
 ## The checklist
 

@@ -274,9 +274,12 @@ repositories, with a governor that decides what runs, a dashboard, review
 and evidence. Crux is the part of Hive that touches the agent processes.
 Hive is its first user and can run Crux as a sidecar: a second process
 that sits next to Hive and is reached over the unix socket from
-`crux serve`. In-process is still Hive's default; what would graduate the
-sidecar mode is defined and tracked in the
-[graduation checklist](docs/sidecar-graduation.md). Nothing in Crux
+`crux serve`. In-process is still Hive's default, and stays so through
+Hive's v7 cutover; what would graduate the sidecar mode is defined in the
+[graduation checklist](docs/sidecar-graduation.md), whose open rows (G4 to
+G7) are deferred until 2027-06-25 or until a host needs Crux in a separate
+process, whichever comes first
+([#467](https://github.com/hivecommons/crux/issues/467)). Nothing in Crux
 depends on Hive. Hive's
 [security model](https://github.com/hivecommons/hive/blob/v6/src/docs/security-model.md)
 lists the controls, which ones belong to Crux, and what is still missing.
@@ -438,7 +441,9 @@ What is not there yet:
 
 - Hive does not use the sidecar by default. In-process stays the default
   until the [graduation checklist](docs/sidecar-graduation.md) is met and
-  the flip decision is taken.
+  the flip decision is taken. Its rows G4 to G7 are deferred: the decision
+  is due by 2027-06-25, or sooner if a host needs Crux in a separate
+  process, and no sidecar canary runs meanwhile.
 - The per-task sandbox is opt-in. Four runtimes ship, all opt-in: a
   rootless Podman container (the default), a Kubernetes Job, and the
   stronger OpenShell and Agent Substrate runtimes from
