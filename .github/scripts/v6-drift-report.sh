@@ -16,8 +16,13 @@
 # path rewrite src/crux/<path> -> <path> (src/crux/README.md ->
 # docs/MODULE.md) and module-path rewrite
 # github.com/hivecommons/hive/crux -> github.com/hivecommons/crux.
-# Convergence is judged after those rewrites, so a file that differs only
-# by import path is not drift.
+# The module-path rewrite normalizes BOTH trees, not just v6's copy: this
+# repository itself still embeds the old path in places (the
+# sandbox/substrateapi .proto go_package options and generated .pb.go
+# descriptors are byte-identical to v6's), so a one-sided rewrite would
+# manufacture drift the trees do not have. Convergence is judged after
+# those rewrites, so a file that differs only by import path is not
+# drift — in either direction.
 #
 # Each divergent path is a row with a direction, from the last commit that
 # touched the path on each side:
@@ -128,13 +133,23 @@ while IFS= read -r f; do
 done <"$WORK/v6-files.txt"
 rm -rf "$WORK/v6"
 
-# Module-path rewrite, the second half of rewrite_patch. grep -l with the
-# fixed string keeps the rewrite to files that mention the old path: a v6
-# file importing a sibling package would otherwise read as drift in every
-# line.
-while IFS= read -r f; do
-  sed -i "s#${OLD_MODULE}#${NEW_MODULE}#g" "$f"
-done < <(grep -rl -F "$OLD_MODULE" "$WORK/v6root" || true)
+# Module-path rewrite, the second half of rewrite_patch — applied to BOTH
+# trees. This repository is the rewrite's destination so its files usually
+# carry the new path already, but not everywhere: sandbox/substrateapi
+# still embeds the old one and is byte-identical to v6's copy, so
+# rewriting only the v6 side would row those files forever and seed a
+# false silent-revert alarm the day one of them is cleaned up to the new
+# path. Normalizing both sides keeps a module-path difference from reading
+# as drift in either direction. grep -l with the fixed string keeps the
+# rewrite to files that mention the old path: a file importing a sibling
+# package would otherwise read as drift in every line.
+rewrite_module_paths() { # rewrite_module_paths <tree-root>
+  while IFS= read -r f; do
+    sed -i "s#${OLD_MODULE}#${NEW_MODULE}#g" "$f"
+  done < <(grep -rl -F "$OLD_MODULE" "$1" || true)
+}
+rewrite_module_paths "$WORK/v6root"
+rewrite_module_paths "$WORK/crux"
 
 # --- last-touch maps ---------------------------------------------------------
 #
@@ -143,6 +158,12 @@ done < <(grep -rl -F "$OLD_MODULE" "$WORK/v6root" || true)
 # %ct (committer date, unix) compares; %cd (short) displays. awk reads the
 # 40-hex sha by length and character class: interval expressions ({40})
 # are not portable across awk implementations.
+#
+# --name-only lists no paths for a merge commit, so a v6 change that lands
+# through a merge would leave the path's last-touch where it was and could
+# read as "v6 stood still" in the --since verdicts. Not reachable today —
+# both histories are squash-merged, so no merge commits exist — noted for
+# the day that changes: the walk would then need --diff-merges=first-parent.
 
 touch_map() { # touch_map <repo> <ref> [<pathspec>...] > map.tsv
   local repo="$1" ref="$2"
