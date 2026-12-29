@@ -109,7 +109,14 @@ exit from 1 into 0 (hivecommons/crux#349). The same limit applies to
 of `/bin/bash`, the shell it sets as `SHELL` for these routes, and on such a
 host the rows of `claude`, the inference backends and `aider` report
 "repeat-failure check not available on this shell" instead of on, with one
-warning in the log.
+warning in the log. Bash 4 or newer is a requirement of the check on darwin
+(the keep/drop decision of
+[#501](https://github.com/hivecommons/crux/issues/501), taken 2026-12-29):
+building a bash-3.2-safe recording path was dropped as unsafe (#349), and
+because the route pins `/bin/bash` rather than resolving a newer bash on
+`PATH`, a stock darwin host cannot record; the difference is listed under
+"Linux only by design" in
+[platform-support-tiers.md](platform-support-tiers.md).
 
 `aider` records commands when it has a terminal and a Hive-managed home
 with the guarded `~/.bashrc` installed. With no terminal, `aider` runs

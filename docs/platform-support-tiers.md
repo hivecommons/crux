@@ -98,8 +98,8 @@ so, instead of returning zero or an empty result.
 
 ### Linux only by design
 
-These depend on Linux kernel or container features and are not part of the
-tier-1 promise on darwin:
+These depend on Linux kernel or container features, or on a system component
+newer than what darwin ships, and are not part of the tier-1 promise on darwin:
 
 - Per-agent UID isolation, forced egress and the proxy's attribution of a
   connection to an agent by UID.
@@ -107,6 +107,17 @@ tier-1 promise on darwin:
 - Attributing a crash to the OOM killer (cgroup counters). The crash itself is
   still detected.
 - The libghostty session backend, which only Linux CI builds and tests.
+- **The repeated-failure check's BASH_ENV route records only under bash 4 or
+  newer** ([why](backend-support-tiers.md#repeated-failure-check)). Bash 4 or
+  newer is a requirement of the check: the route shell is `/bin/bash`, which
+  darwin ships as 3.2 and the script cannot arm its EXIT trap on
+  ([#349](https://github.com/hivecommons/crux/issues/349)), so on a stock
+  darwin host the rows for `claude`, the four inference backends and `aider`
+  read "repeat-failure check not available on this shell", and crux logs a
+  warning once. `aider` sources the same recorder from `~/.bashrc` and runs it
+  under `/bin/bash` too. Recording on bash 3.2, or preferring a newer bash on
+  `PATH`, was dropped on 2026-12-29
+  ([#501](https://github.com/hivecommons/crux/issues/501), keep/drop decision).
 
 ### Gaps
 
@@ -119,13 +130,6 @@ design" above.
 - **Leftover CLI processes are not reaped before a relaunch**
   ([#500](https://github.com/hivecommons/crux/issues/500)). The reaper scans
   `/proc`; on darwin it logs a warning and kills nothing.
-- **The repeated-failure check records nothing under `/bin/bash` 3.2**
-  ([why](backend-support-tiers.md#repeated-failure-check)). The rows for
-  `claude`, the four inference backends and `aider` read "repeat-failure check
-  not available on this shell", and crux logs a warning once. `aider` sources
-  the same recorder from `~/.bashrc` and runs it under `/bin/bash` too.
-  Whether to record there or require bash 4 is tracked in
-  [#501](https://github.com/hivecommons/crux/issues/501).
 
 ## Silent supervision failures
 
