@@ -49,10 +49,10 @@ import (
 // provider and spends no tokens.
 
 const (
-	// probeTimeout bounds the whole canary turn. A healthy CLI fires its
+	// canaryTimeout bounds the whole canary turn. A healthy CLI fires its
 	// extensions within seconds of starting; the timeout is a backstop for a
 	// CLI that hangs before them.
-	probeTimeout = 45 * time.Second
+	canaryTimeout = 45 * time.Second
 	// probePoll paces marker checking while the canary turn runs.
 	probePoll = 100 * time.Millisecond
 	// probeClineTimeout is the canary turn's own --timeout, in seconds.
@@ -133,7 +133,7 @@ func seedCanary(dir string) (*canary, error) {
 		{filepath.Join(c.workspace, ".cline", "plugins", "canary-workspace", "index.js"), canaryPlugin(c.marker("workspace-plugin")), 0o600},
 	}
 	for _, file := range files {
-		if err := os.WriteFile(file.path, []byte(file.body()), file.mode); err != nil {
+		if err := os.WriteFile(file.path, []byte(file.body), file.mode); err != nil {
 			return nil, err
 		}
 	}
@@ -217,7 +217,7 @@ func verifyWorkspaceExtensions(ctx context.Context, opts options, stderr io.Writ
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	ctx, cancel := context.WithTimeout(ctx, canaryTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, opts.binary, probe.args()...)
 	cmd.Dir = probe.workspace

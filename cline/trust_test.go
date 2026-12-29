@@ -178,7 +178,7 @@ func TestTail(t *testing.T) {
 		{strings.Repeat("a", 3000), strings.Repeat("a", 1024)},
 		{"line1\n" + strings.Repeat("b", 2000), strings.Repeat("b", 1024)},
 		{strings.Repeat("a", 1500) + "\nline2\n", "line2"},
-		{"line1\nline2\n" + strings.Repeat("c", 1000), "line2\n" + strings.Repeat("c", 1000)},
+		{"line1\nline2\n" + strings.Repeat("c", 1013), "line2\n" + strings.Repeat("c", 1013)},
 	} {
 		if got := tail(tc.input, 1024); got != tc.want {
 			t.Errorf("tail(%q) = %q, want %q", tc.input[:min(len(tc.input), 20)], got, tc.want)
