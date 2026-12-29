@@ -40,6 +40,9 @@ in a row have the same attributes.
 | `crux.sandbox.runs` | Counter | `outcome`, `timeout_phase` (timeouts), `publish` (when applicable) |
 | `crux.callback.requests` | Counter | `capability`, `status_class`, `code` |
 | `crux.callback.request.duration` | Histogram | `capability`, `status_class`, `code` |
+| `crux.taskmcp.requests` | Counter | `method`; `tool` on `tools/call` points |
+| `crux.taskmcp.errors` | Counter | `method`; `tool` on `tools/call` points |
+| `crux.taskmcp.call.duration` | Histogram | `method`, `tool` |
 | `crux.hivecap.policy.refresh` | Counter | `outcome` |
 | `crux.proxy.inference.requests` | Counter | `status_class`, `outcome` |
 | `crux.proxy.inference.duration` | Histogram | `status_class`, `outcome` |
@@ -59,9 +62,6 @@ in a row have the same attributes.
 | `crux.lanes.pending` | Gauge | `lane.id` |
 | `crux.checkout.outcomes` | Counter | `outcome` |
 | `crux.checkout.duration` | Histogram | `outcome` |
-| `crux.taskmcp.requests` | Counter | `method`; `tool` on `tools/call` points |
-| `crux.taskmcp.errors` | Counter | `method`; `tool` on `tools/call` points |
-| `crux.taskmcp.call.duration` | Histogram | `method`, `tool` |
 
 Attribute domains:
 
@@ -154,6 +154,20 @@ Attribute domains:
   `forbidden`, `rate_limited`, or `panic`. `panic` means the handler panicked:
   it is counted as `5xx`, but the caller sees a dropped connection, not a 500
   body.
+- Task MCP (the contributor-facing `tools/call` endpoint) `method` is the
+  fixed JSON-RPC set it answers (`initialize`, `ping`, `tools/list`,
+  `tools/call`), `notification` (every `notifications/` message), or
+  `other` (anything else, including a body that never parsed). `tool` is
+  one of the endpoint's eight declared tools (`task_context`,
+  `related_work`, `ci_health`, `context_bundle`, `repo_conventions`,
+  `dependencies`, `history`, `knowledge`), or `other` — never a
+  caller-supplied name outside that set, and absent on points for methods
+  that run no tool. `errors` counts rpc errors and scope refusals: a
+  refusal answers the client with refusal data rather than an rpc error,
+  but the call still failed. Each failure also writes a Warn line naming
+  the method, the tool and the scrubbed reason, so it stays visible
+  without an OTLP endpoint. These instruments are recorded by the process
+  serving the endpoint (the hive dashboard), not the `crux` binary.
 - Hive policy refresh `outcome` is `ok`, `not_configured` (hive has no policy
   capability and no snapshot was ever fetched; the runtime is on its own
   configuration and no condition is raised), or `error` (any other failure,
@@ -222,20 +236,6 @@ Attribute domains:
   `unsupported` one (size could not be measured) was cloned and then
   deleted; each is also a `Warn` line `checkout: evicted checkout during
   size-cap enforcement`. No repo URL, owner or commit id is recorded.
-- Task MCP (the contributor-facing `tools/call` endpoint) `method` is the
-  fixed JSON-RPC set it answers (`initialize`, `ping`, `tools/list`,
-  `tools/call`), `notification` (every `notifications/` message), or
-  `other` (anything else, including a body that never parsed). `tool` is
-  one of the endpoint's eight declared tools (`task_context`,
-  `related_work`, `ci_health`, `context_bundle`, `repo_conventions`,
-  `dependencies`, `history`, `knowledge`), or `other` — never a
-  caller-supplied name outside that set, and absent on points for methods
-  that run no tool. `errors` counts rpc errors and scope refusals: a
-  refusal answers the client with refusal data rather than an rpc error,
-  but the call still failed. Each failure also writes a Warn line naming
-  the method, the tool and the scrubbed reason, so it stays visible
-  without an OTLP endpoint. These instruments are recorded by the process
-  serving the endpoint (the hive dashboard), not the `crux` binary.
 
 ## User-impact signals
 
