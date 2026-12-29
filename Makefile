@@ -12,7 +12,9 @@
 #   make lint-scripts -> shellcheck -S warning over the bash gate scripts
 #                   CI depends on (.github/scripts/*.sh, scripts/smoke.sh,
 #                   forgejwt/testdata/forgejo-live.sh,
-#                   sandbox/substrateapi/generate.sh);
+#                   sandbox/substrateapi/generate.sh) and the four
+#                   repeat-failure harness scripts under
+#                   agent/testdata/repeat_failure/ (#477);
 #                   same check as CI's shellcheck job (#267)
 #   make smoke   -> build, start `crux serve` on a private unix socket, drive
 #                   it with `crux --server`, stop it (scripts/smoke.sh)
@@ -36,7 +38,10 @@ vet:
 	$(GO) vet ./...
 
 lint-scripts:
-	shellcheck -S warning .github/scripts/*.sh scripts/smoke.sh forgejwt/testdata/forgejo-live.sh sandbox/substrateapi/generate.sh
+	shellcheck -S warning .github/scripts/*.sh scripts/smoke.sh forgejwt/testdata/forgejo-live.sh \
+	  sandbox/substrateapi/generate.sh \
+	  agent/testdata/repeat_failure/copilot/record.sh agent/testdata/repeat_failure/muse/run.sh \
+	  agent/testdata/repeat_failure/omp/run.sh agent/testdata/repeat_failure/openhands/run.sh
 
 smoke: build
 	CRUX_BIN=$(abspath $(BIN)) bash scripts/smoke.sh

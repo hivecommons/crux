@@ -19,8 +19,18 @@ copilot --version | sed -n 1p > "$here/version.txt.new"
 copilot --no-auto-update --allow-all-tools --model "${RF_COPILOT_MODEL:-claude-haiku-4.5}" \
   -p "Run exactly one shell command with your bash tool, then stop: $command" >/dev/null 2>&1 || true
 
-# The session this run created (not a session another copilot is writing).
-session=$(ls "$state" | grep -vxF -e "$before" -e '' | sed -n 1p || true)
+# The session this run created (not a session another copilot is writing):
+# the first entry in the state dir that was not there before the run.
+session=""
+for entry in "$state"/*; do
+  [ -e "$entry" ] || continue
+  name=${entry##*/}
+  if printf '%s\n' "$before" | grep -qxF -- "$name"; then
+    continue
+  fi
+  session=$name
+  break
+done
 log="$state/$session/events.jsonl"
 id=$(jq -r --arg c "$command" 'select(.type == "tool.execution_start" and .data.toolName == "bash" and .data.arguments.command == $c) | .data.toolCallId' "$log" | tail -n1)
 if [ -z "$id" ]; then
