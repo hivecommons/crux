@@ -165,8 +165,12 @@ Attribute domains:
   that run no tool. `errors` counts rpc errors and scope refusals: a
   refusal answers the client with refusal data rather than an rpc error,
   but the call still failed. Each failure also writes a Warn line naming
-  the method, the tool and the scrubbed reason, so it stays visible
-  without an OTLP endpoint. These instruments are recorded by the process
+  the method, the tool and the scrubbed reason, but only when the serving
+  host has wired the handler's optional Logger: a nil Logger discards,
+  and the hive dashboard currently constructs the handler without one,
+  so on that surface the failure is visible only through these
+  instruments and the span status — a silent dashboard log is not
+  evidence of no failures. These instruments are recorded by the process
   serving the endpoint (the hive dashboard), not the `crux` binary.
 - Hive policy refresh `outcome` is `ok`, `not_configured` (hive has no policy
   capability and no snapshot was ever fetched; the runtime is on its own
