@@ -105,16 +105,22 @@ func TestDetachedHostOutlivesItsStarter(t *testing.T) {
 }
 
 func TestHostStopsOnSignal(t *testing.T) {
+	// The level raised so the host's lifecycle records reach stderr (crux#441).
+	t.Setenv("CRUX_LOG_LEVEL", "info")
 	dir := shortDir(t)
+	var buf bytes.Buffer
 	ctx, cancel := context.WithCancel(context.Background())
 	code := make(chan int, 1)
 	go func() {
-		code <- run(ctx, []string{"--name=fg", "--run-dir=" + dir, "--backend=" + backend(), "--", "sleep", "60"}, os.Stderr)
+		code <- run(ctx, []string{"--name=fg", "--run-dir=" + dir, "--backend=" + backend(), "--", "sleep", "60"}, &buf)
 	}()
 	waitFor(t, "the session", func() bool { _, err := ask(dir, "fg", `{"op":"info"}`); return err == nil })
 	cancel()
 	if got := <-code; got != 0 {
-		t.Fatalf("exit code %d", got)
+		t.Fatalf("exit code %d, stderr %q", got, buf.String())
+	}
+	if !strings.Contains(buf.String(), "session host stopping") {
+		t.Errorf("no record of the host stopping on signal: %q", buf.String())
 	}
 }
 

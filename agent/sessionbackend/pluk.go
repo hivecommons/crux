@@ -110,13 +110,14 @@ func plukWatchCommand(p PlukOptions, id, logFile string) string {
 func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
 // SpawnControlled spawns a session with its control socket under runDir.
-// Kill removes the socket.
-func SpawnControlled(b Backend, opts SpawnOptions, runDir string) (Session, error) {
+// Kill removes the socket. controlOpts are the socket's serving options, so
+// WithControlLogger applies here too (crux#441).
+func SpawnControlled(b Backend, opts SpawnOptions, runDir string, controlOpts ...ControlOption) (Session, error) {
 	s, err := b.Spawn(opts)
 	if err != nil {
 		return nil, err
 	}
-	c, err := ServeControl(s, b.Kind(), runDir)
+	c, err := ServeControl(s, b.Kind(), runDir, controlOpts...)
 	if err != nil {
 		_ = s.Kill()
 		return nil, err

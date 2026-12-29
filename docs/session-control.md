@@ -78,3 +78,21 @@ bytes, so a query the program sends is answered once, by the session, however
 many terminals are connected.
 
 The tmux backend refuses `attach`: use `tmux attach`.
+
+## Observability
+
+The host records its lifecycle and the control surface's failures on stderr
+through `log/slog` (crux#441): session start (name, backend), session exit,
+the host stopping on a signal, the control socket stopping, persistent accept
+failures (one record per 10 seconds per cause — the serving loop keeps
+retrying every 50ms), requests that cannot be read and replies that never
+reach the client. The records filter at `CRUX_LOG_LEVEL` exactly like the
+`crux` binary's do (`warn` by default, so the Info-level lifecycle records
+stay off until the level is raised; the warnings — a wedged accept loop, a
+client whose operation failed — always show). From Go,
+`WithControlLogger` directs the same records to the host's own logger; a
+socket served without one records nothing, as before.
+
+Requests and accept failures are also counted on the OpenTelemetry meter
+(`crux.session.control.requests` by op, `crux.session.control.accept.errors`),
+a zero-cost no-op until a host registers a meter provider.

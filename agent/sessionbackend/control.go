@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
@@ -27,6 +28,12 @@ const (
 	controlTimeout = 10 * time.Second
 	// closeGrace bounds writing a reply once the socket is closing.
 	closeGrace = time.Second
+
+	// acceptErrLogInterval bounds how often an identical persistent Accept
+	// failure leaves a log record (crux#441): the first is recorded at once,
+	// and a retry storm — fd exhaustion can keep one coming every 50ms for
+	// hours — must not flood the log.
+	acceptErrLogInterval = 10 * time.Second
 )
 
 // safeName is pluk's session name rule: the name becomes a file name.
@@ -71,11 +78,26 @@ type Control struct {
 	ctx     context.Context
 	cancel  context.CancelFunc
 	wg      sync.WaitGroup
+	// logger receives the control surface's records (crux#441): persistent
+	// accept failures, unreadable requests, undelivered replies and the
+	// socket's stop. Nil — what ServeControl passes — discards them all.
+	logger *slog.Logger
+}
+
+// ControlOption configures how ServeControl serves a socket.
+type ControlOption func(*Control)
+
+// WithControlLogger directs the control socket's records to logger: the
+// serving loop's persistent Accept failures, request reads that fail, reply
+// writes that do not reach the client, and the socket's stop, all previously
+// silent (crux#441). Without it the surface records nothing, as before.
+func WithControlLogger(logger *slog.Logger) ControlOption {
+	return func(c *Control) { c.logger = logger }
 }
 
 // ServeControl publishes s on its control socket under runDir. Only the
 // calling user can connect. It fails if a live session holds the name.
-func ServeControl(s Session, kind Kind, runDir string) (*Control, error) {
+func ServeControl(s Session, kind Kind, runDir string, opts ...ControlOption) (*Control, error) {
 	if !safeName.MatchString(s.ID()) {
 		return nil, fmt.Errorf("unsafe session name %q (want letters, digits, _ and -)", s.ID())
 	}
@@ -107,6 +129,9 @@ func ServeControl(s Session, kind Kind, runDir string) (*Control, error) {
 		return nil, err
 	}
 	c := &Control{session: s, kind: kind, path: path, ln: ln}
+	for _, opt := range opts {
+		opt(c)
+	}
 	c.ctx, c.cancel = context.WithCancel(context.Background())
 	c.wg.Add(1)
 	go c.accept()
@@ -142,16 +167,60 @@ func (c *Control) Close() error {
 func (c *Control) Stop() error {
 	err := c.ln.Close() // also unlinks the socket
 	c.cancel()
+	c.logInfo("control socket stopped", "path", c.path)
 	return err
+}
+
+// logInfo and logWarn leave a record when WithControlLogger supplied one; a
+// nil logger discards, so a socket served without one is silent exactly as
+// it was before crux#441.
+func (c *Control) logInfo(msg string, args ...any) {
+	if c.logger != nil {
+		c.logger.Info(msg, args...)
+	}
+}
+
+func (c *Control) logWarn(msg string, args ...any) {
+	if c.logger != nil {
+		c.logger.Warn(msg, args...)
+	}
+}
+
+// acceptLogLimiter decides whether one more Accept failure deserves a log
+// record (crux#441): the first does, a different error does, and an
+// identical one does again only once per acceptErrLogInterval, so a socket
+// that is dead for hours leaves a trail, not a flood.
+type acceptLogLimiter struct {
+	msg  string
+	last time.Time
+}
+
+// allow reports whether err should be logged at now, recording it as the
+// last logged failure when it says yes.
+func (l *acceptLogLimiter) allow(err error, now time.Time) bool {
+	msg := err.Error()
+	if msg == l.msg && now.Sub(l.last) < acceptErrLogInterval {
+		return false
+	}
+	l.msg, l.last = msg, now
+	return true
 }
 
 func (c *Control) accept() {
 	defer c.wg.Done()
+	var limiter acceptLogLimiter
 	for {
 		conn, err := c.ln.Accept()
 		if err != nil {
 			if errors.Is(err, net.ErrClosed) {
 				return
+			}
+			// Retried, not fatal (e.g. out of descriptors): the socket stays
+			// bound and looks alive while refusing every connection, so the
+			// failure needs both a counter and a bounded log record.
+			recordControlAcceptError(c.ctx)
+			if limiter.allow(err, time.Now()) {
+				c.logWarn("control socket: accepting failed; retrying", "path", c.path, "err", err)
 			}
 			time.Sleep(50 * time.Millisecond) // e.g. out of descriptors
 			continue
@@ -172,6 +241,14 @@ func (c *Control) handle(conn net.Conn) {
 	in.Buffer(make([]byte, 0, 4096), maxRequest)
 	_ = conn.SetDeadline(time.Now().Add(controlTimeout))
 	if !in.Scan() {
+		// A request that does not scan leaves a record when it failed for a
+		// reason (truncated past maxRequest, deadline): the client's failed
+		// control operation was the only trace until crux#441. A client that
+		// connects and closes without sending — pluk's existence probe —
+		// scans to EOF and stays silent.
+		if err := in.Err(); err != nil {
+			c.logWarn("control socket: reading request failed", "path", c.path, "err", err)
+		}
 		return
 	}
 	var req controlRequest
@@ -179,6 +256,7 @@ func (c *Control) handle(conn net.Conn) {
 		c.reply(conn, "", fmt.Errorf("bad request: %w", err))
 		return
 	}
+	recordControlRequest(c.ctx, req.Op)
 	if req.Op == "attach" {
 		c.attach(conn, in, req)
 		return
@@ -204,7 +282,11 @@ func (c *Control) reply(conn net.Conn, text string, err error) {
 	if err != nil {
 		r.Error = err.Error()
 	}
-	_ = json.NewEncoder(conn).Encode(r)
+	if err := json.NewEncoder(conn).Encode(r); err != nil {
+		// The reply not reaching the client is the operation's only outcome;
+		// until crux#441 it left no server-side trace.
+		c.logWarn("control socket: writing reply failed", "path", c.path, "err", err)
+	}
 }
 
 func (c *Control) do(req controlRequest) (string, error) {
