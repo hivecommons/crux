@@ -1,6 +1,10 @@
 package agent
 
 import (
+	"bytes"
+	"errors"
+	"fmt"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -152,6 +156,64 @@ func TestRepeatFailureStatus_ExclusionsAndSuccessClear(t *testing.T) {
 	m.CollectRepeatFailures(now.Add(2 * time.Second))
 	if st := rfStatus(m); st.Note != "" {
 		t.Fatalf("a success must clear the note, got %q", st.Note)
+	}
+}
+
+// TestRepeatFailureStatus_OldShell is crux#501: under a bash older than 4 the
+// rows recorded through the BASH_ENV script say so instead of on, and the
+// reason is logged once.
+func TestRepeatFailureStatus_OldShell(t *testing.T) {
+	cases := []struct {
+		backend string
+		major   int
+		err     error
+		want    RepeatFailureCheckState
+	}{
+		{backend: "claude", major: 3, want: RepeatFailureCheckShellUnavailable},
+		{backend: "vllm", major: 3, want: RepeatFailureCheckShellUnavailable},
+		{backend: "aider", major: 3, want: RepeatFailureCheckShellUnavailable},
+		{backend: "goose", major: 3, want: RepeatFailureCheckNotCovered},
+		{backend: "copilot", major: 3, want: RepeatFailureCheckOn},
+		{backend: "claude", major: 4, want: RepeatFailureCheckOn},
+		{backend: "claude", err: errors.New("no shell"), want: RepeatFailureCheckOn},
+	}
+	for _, tc := range cases {
+		t.Run(fmt.Sprintf("%s bash %d", tc.backend, tc.major), func(t *testing.T) {
+			m := rfStatusManager(t, tc.backend)
+			var logs bytes.Buffer
+			m.logger = slog.New(slog.NewTextHandler(&logs, nil))
+			m.repeatFailure.shell.probe = func() (int, error) { return tc.major, tc.err }
+			m.SetRepeatFailureEnabledResolver(func() bool { return true })
+			now := time.Now()
+			m.CollectRepeatFailures(now)
+			m.CollectRepeatFailures(now.Add(time.Second))
+			if got := rfStatus(m).Check; got != tc.want {
+				t.Errorf("check = %q, want %q", got, tc.want)
+			}
+			wantLogs := 0
+			if tc.want == RepeatFailureCheckShellUnavailable {
+				wantLogs = 1
+			}
+			if got := strings.Count(logs.String(), "check not available on this shell"); got != wantLogs {
+				t.Errorf("logged %d times, want %d:\n%s", got, wantLogs, logs.String())
+			}
+		})
+	}
+}
+
+// TestRepeatFailureStatus_HostShell runs the real version probe, so the macOS
+// lane checks the report against its own /bin/bash.
+func TestRepeatFailureStatus_HostShell(t *testing.T) {
+	requireBash(t)
+	want := RepeatFailureCheckOn
+	if !rfBashArmsTrap(t) {
+		want = RepeatFailureCheckShellUnavailable
+	}
+	m := rfStatusManager(t, "claude")
+	m.SetRepeatFailureEnabledResolver(func() bool { return true })
+	m.CollectRepeatFailures(time.Now())
+	if got := rfStatus(m).Check; got != want {
+		t.Errorf("check = %q, want %q", got, want)
 	}
 }
 

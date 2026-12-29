@@ -3,9 +3,11 @@ package agent
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -251,12 +253,65 @@ func TestSampleAndRecycleSessionsPublishesRSSAndRestarts(t *testing.T) {
 	}
 }
 
-// crux#497: where procRoot is not a /proc mount (darwin), the RSS budget
-// cannot fire, and crux says so once rather than leaving it dead silently.
+// setRSSSource points the sampler at a proc root and a ps fallback for one test.
+func setRSSSource(t *testing.T, root, psPath string) {
+	t.Helper()
+	oldRoot, oldPS := procRoot, sessionRecyclePSPath
+	procRoot, sessionRecyclePSPath = root, psPath
+	t.Cleanup(func() { procRoot, sessionRecyclePSPath = oldRoot, oldPS })
+}
+
+// The host's own source, unstubbed: /proc on Linux, ps on darwin (crux#499).
+func TestSessionTreeRSSMBMeasuresThisHost(t *testing.T) {
+	mb, err := sessionTreeRSSMB(t.Context(), os.Getpid())
+	if err != nil || mb <= 0 {
+		t.Fatalf("sessionTreeRSSMB(self) = %d, %v; want a positive reading", mb, err)
+	}
+}
+
+func TestSessionTreeRSSMBFallsBackToPS(t *testing.T) {
+	noProc := filepath.Join(t.TempDir(), "no-proc")
+	ps, err := exec.LookPath("ps")
+	if err != nil {
+		t.Skip("no ps on this host")
+	}
+
+	setRSSSource(t, noProc, ps)
+	mb, err := sessionTreeRSSMB(t.Context(), os.Getpid())
+	if err != nil || mb <= 0 {
+		t.Fatalf("via ps: sessionTreeRSSMB(self) = %d, %v; want a positive reading", mb, err)
+	}
+
+	setRSSSource(t, noProc, filepath.Join(t.TempDir(), "no-ps"))
+	if _, err := sessionTreeRSSMB(t.Context(), os.Getpid()); err == nil {
+		t.Fatal("a ps that cannot run must be an error, not a zero reading")
+	}
+}
+
+func TestPSTreeRSSMB(t *testing.T) {
+	listing := "    1     0   9000\n" +
+		"  100     1   2048\n" +
+		"  101   100 921600\n" +
+		"  102   101  51200\n" +
+		"  103   100  61440\n" +
+		"  200     1 500000\n" +
+		"garbage\n" +
+		"  104   100      -\n"
+	if got, want := psTreeRSSMB(listing, 100), 2+900+50+60; got != want {
+		t.Fatalf("psTreeRSSMB(100) = %d, want %d", got, want)
+	}
+	if got := psTreeRSSMB(listing, 0); got != 0 {
+		t.Fatalf("psTreeRSSMB(0) = %d, want 0", got)
+	}
+	if got := psTreeRSSMB(listing, 999); got != 0 {
+		t.Fatalf("psTreeRSSMB(unknown pid) = %d, want 0", got)
+	}
+}
+
+// crux#497: where the RSS cannot be measured, the budget cannot fire, and crux
+// says so once rather than leaving it dead silently.
 func TestSessionRecycleWarnsOnceWhenRSSBudgetUnavailable(t *testing.T) {
-	oldRoot := procRoot
-	procRoot = filepath.Join(t.TempDir(), "no-proc")
-	t.Cleanup(func() { procRoot = oldRoot })
+	setRSSSource(t, filepath.Join(t.TempDir(), "no-proc"), "")
 
 	var buf bytes.Buffer
 	m := testManager(0)
@@ -283,19 +338,16 @@ func TestSessionRecycleRSSWarningQuietWhenMeasurableOrOff(t *testing.T) {
 	m := testManager(0)
 	m.logger = slog.New(slog.NewTextHandler(&buf, nil))
 
-	oldRoot := procRoot
-	t.Cleanup(func() { procRoot = oldRoot })
+	// a sample that worked: nothing to say
+	m.warnRSSBudgetUnavailableOnce("scanner", (&config.SessionRecycleConfig{}).Effective(), nil)
 
-	procRoot = t.TempDir() // readable: the budget works, nothing to say
-	m.warnRSSBudgetUnavailableOnce("scanner", (&config.SessionRecycleConfig{}).Effective())
-
-	procRoot = filepath.Join(t.TempDir(), "no-proc")
+	failed := errors.New("unmeasurable")
 	off := false
-	m.warnRSSBudgetUnavailableOnce("scanner", (&config.SessionRecycleConfig{Enabled: &off}).Effective())
+	m.warnRSSBudgetUnavailableOnce("scanner", (&config.SessionRecycleConfig{Enabled: &off}).Effective(), failed)
 	noBudget := &config.SessionRecycleConfig{}
 	eff := noBudget.Effective()
 	eff.MaxRSSMB = 0
-	m.warnRSSBudgetUnavailableOnce("scanner", eff)
+	m.warnRSSBudgetUnavailableOnce("scanner", eff, failed)
 
 	if buf.Len() != 0 {
 		t.Fatalf("unexpected warning: %s", buf.String())

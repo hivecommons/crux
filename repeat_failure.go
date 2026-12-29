@@ -9,13 +9,17 @@ const (
 	RepeatFailureCheckOn         RepeatFailureCheckState = "on"
 	RepeatFailureCheckNotCovered RepeatFailureCheckState = "not_covered"
 	RepeatFailureCheckNoData     RepeatFailureCheckState = "no_data"
+	// RepeatFailureCheckShellUnavailable is a covered backend on a host whose
+	// route shell is too old to record commands (bash < 4).
+	RepeatFailureCheckShellUnavailable RepeatFailureCheckState = "shell_unavailable"
 )
 
 // Row texts for the check states.
 const (
-	RepeatFailureCheckOnMessage         = "repeat-failure check on"
-	RepeatFailureCheckNotCoveredMessage = "repeat-failure check not available for this backend"
-	RepeatFailureCheckNoDataMessage     = "repeat-failure check not receiving data"
+	RepeatFailureCheckOnMessage               = "repeat-failure check on"
+	RepeatFailureCheckNotCoveredMessage       = "repeat-failure check not available for this backend"
+	RepeatFailureCheckNoDataMessage           = "repeat-failure check not receiving data"
+	RepeatFailureCheckShellUnavailableMessage = "repeat-failure check not available on this shell"
 )
 
 // Message returns the row text for the state, "" when the check is off.
@@ -27,6 +31,8 @@ func (s RepeatFailureCheckState) Message() string {
 		return RepeatFailureCheckNotCoveredMessage
 	case RepeatFailureCheckNoData:
 		return RepeatFailureCheckNoDataMessage
+	case RepeatFailureCheckShellUnavailable:
+		return RepeatFailureCheckShellUnavailableMessage
 	}
 	return ""
 }

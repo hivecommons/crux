@@ -26,16 +26,18 @@ import (
 type RepeatFailureCheckState = crux.RepeatFailureCheckState
 
 const (
-	RepeatFailureCheckOn         = crux.RepeatFailureCheckOn
-	RepeatFailureCheckNotCovered = crux.RepeatFailureCheckNotCovered
-	RepeatFailureCheckNoData     = crux.RepeatFailureCheckNoData
+	RepeatFailureCheckOn               = crux.RepeatFailureCheckOn
+	RepeatFailureCheckNotCovered       = crux.RepeatFailureCheckNotCovered
+	RepeatFailureCheckNoData           = crux.RepeatFailureCheckNoData
+	RepeatFailureCheckShellUnavailable = crux.RepeatFailureCheckShellUnavailable
 )
 
 // Row texts for the check states (C5, C11, C12).
 const (
-	RepeatFailureCheckOnMessage         = crux.RepeatFailureCheckOnMessage
-	RepeatFailureCheckNotCoveredMessage = crux.RepeatFailureCheckNotCoveredMessage
-	RepeatFailureCheckNoDataMessage     = crux.RepeatFailureCheckNoDataMessage
+	RepeatFailureCheckOnMessage               = crux.RepeatFailureCheckOnMessage
+	RepeatFailureCheckNotCoveredMessage       = crux.RepeatFailureCheckNotCoveredMessage
+	RepeatFailureCheckNoDataMessage           = crux.RepeatFailureCheckNoDataMessage
+	RepeatFailureCheckShellUnavailableMessage = crux.RepeatFailureCheckShellUnavailableMessage
 )
 
 // repeatFailureNoteCommandMax bounds the command shown in a row note, in runes.
@@ -116,6 +118,9 @@ type repeatFailureMonitor struct {
 	// muse holds each Muse Code agent's session-log reader
 	// (repeat_failure_muse.go).
 	muse map[string]*museRecordReader
+	// shell is what is known about the BASH_ENV route's shell
+	// (repeat_failure_shell.go). It outlives the check being switched off.
+	shell repeatFailureShellCheck
 }
 
 // SetRepeatFailureConfigResolver injects the live repeat_failure block so the
@@ -196,7 +201,10 @@ func (m *Manager) CollectRepeatFailures(now time.Time) {
 		m.recordRepeatFailure(rec, now)
 	}, m.logger)
 	collector.Collect()
-	m.refreshRepeatFailureStatus(cfg.EffectiveNoDataAfter(), now)
+	major, tooOld := m.repeatFailureShellVersion()
+	if affected := m.refreshRepeatFailureStatus(cfg.EffectiveNoDataAfter(), now, tooOld); affected != "" {
+		m.warnRepeatFailureShellOnce(affected, major)
+	}
 }
 
 // configure (re)builds the detector when threshold, window or exclusions
@@ -325,8 +333,9 @@ func (m *Manager) ObserveRepeatFailureTool(agentName string, kind RepeatFailureT
 }
 
 // refreshRepeatFailureStatus recomputes every agent's row status and forgets
-// agents that are gone.
-func (m *Manager) refreshRepeatFailureStatus(noDataAfter time.Duration, now time.Time) {
+// agents that are gone. With shellTooOld, covered agents recorded through the
+// route shell read as unavailable; one of them is returned, "" when none is.
+func (m *Manager) refreshRepeatFailureStatus(noDataAfter time.Duration, now time.Time, shellTooOld bool) (affected string) {
 	mon := &m.repeatFailure
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -345,11 +354,17 @@ func (m *Manager) refreshRepeatFailureStatus(noDataAfter time.Duration, now time
 		if mon.detector != nil {
 			notes = mon.detector.Notes(name, now)
 		}
+		backend := effectiveBackend(a)
+		check := repeatFailureCheckState(RepeatFailureBackendCovered(backend), repeatFailureTurnKick(a), mon.agents[name], noDataAfter, now)
+		if shellTooOld && check != RepeatFailureCheckNotCovered && m.repeatFailureRecordsViaShell(backend) {
+			check, affected = RepeatFailureCheckShellUnavailable, name
+		}
 		a.RepeatFailure = RepeatFailureStatus{
-			Check: repeatFailureCheckState(RepeatFailureBackendCovered(effectiveBackend(a)), repeatFailureTurnKick(a), mon.agents[name], noDataAfter, now),
+			Check: check,
 			Note:  FormatRepeatFailureNote(notes, mon.window),
 		}
 	}
+	return affected
 }
 
 // repeatFailureTurnKick returns the kick of the agent's turn in progress, or

@@ -105,10 +105,11 @@ per-backend readers beside it). The BASH_ENV routes record only under bash 4
 or newer: on older bash (such as macOS `/bin/bash` 3.2) the script skips
 its EXIT trap, because there any EXIT trap turns a `set -e` expansion-error
 exit from 1 into 0 (hivecommons/crux#349). The same limit applies to
-`aider`, which sources that script from `~/.bashrc`. On these hosts the
-rows of `claude`, the inference backends and `aider` read as on while
-nothing is recorded. The not-receiving-data safeguard needs a shell-activity
-signal, which these backends lack.
+`aider`, which sources that script from `~/.bashrc`. Crux reads the version
+of `/bin/bash`, the shell it sets as `SHELL` for these routes, and on such a
+host the rows of `claude`, the inference backends and `aider` report
+"repeat-failure check not available on this shell" instead of on, with one
+warning in the log.
 
 `aider` records commands when it has a terminal and a Hive-managed home
 with the guarded `~/.bashrc` installed. With no terminal, `aider` runs

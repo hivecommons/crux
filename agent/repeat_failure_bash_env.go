@@ -23,7 +23,8 @@ import (
 // The trap is armed only on bash 4 or later (issue #349): bash 3.2, macOS's
 // /bin/bash, exits 0 instead of 1 when a `set -e` expansion error ends a
 // shell that has any EXIT trap, so arming it there would turn failures into
-// successes. Commands run by bash 3.2 are not recorded.
+// successes. Commands run by bash 3.2 are not recorded, and the rows that
+// depend on it say so (repeat_failure_shell.go).
 //
 // Only the agent's own command is recorded (C8): the trap is installed only
 // when BASH_EXECUTION_STRING is non-empty (so scripts are skipped) and the

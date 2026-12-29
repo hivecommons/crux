@@ -4,11 +4,12 @@ import "testing"
 
 func TestRepeatFailureCheckStateMessage(t *testing.T) {
 	cases := map[RepeatFailureCheckState]string{
-		RepeatFailureCheckOn:         RepeatFailureCheckOnMessage,
-		RepeatFailureCheckNotCovered: RepeatFailureCheckNotCoveredMessage,
-		RepeatFailureCheckNoData:     RepeatFailureCheckNoDataMessage,
-		"":                           "",
-		"bogus":                      "",
+		RepeatFailureCheckOn:               RepeatFailureCheckOnMessage,
+		RepeatFailureCheckNotCovered:       RepeatFailureCheckNotCoveredMessage,
+		RepeatFailureCheckNoData:           RepeatFailureCheckNoDataMessage,
+		RepeatFailureCheckShellUnavailable: RepeatFailureCheckShellUnavailableMessage,
+		"":                                 "",
+		"bogus":                            "",
 	}
 	for state, want := range cases {
 		if got := state.Message(); got != want {

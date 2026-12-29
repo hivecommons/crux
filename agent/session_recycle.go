@@ -52,20 +52,9 @@ func procTreeRSSMB(root string, rootPid int) int {
 		}
 		children[ppid] = append(children[ppid], pid)
 	}
-	totalKB := 0
-	seen := map[int]bool{}
-	stack := []int{rootPid}
-	for len(stack) > 0 {
-		pid := stack[len(stack)-1]
-		stack = stack[:len(stack)-1]
-		if seen[pid] {
-			continue
-		}
-		seen[pid] = true
-		totalKB += procVmRSSKB(filepath.Join(root, strconv.Itoa(pid), "status"))
-		stack = append(stack, children[pid]...)
-	}
-	return totalKB / 1024
+	return treeRSSMB(children, rootPid, func(pid int) int {
+		return procVmRSSKB(filepath.Join(root, strconv.Itoa(pid), "status"))
+	})
 }
 
 // procPPID parses the parent pid (field 4) out of /proc/<pid>/stat. The
@@ -220,8 +209,8 @@ var (
 )
 
 // sessionRecycleCandidate is one running agent the health tick saw with a
-// live pane, carried across the RLock release so RSS sampling (a tmux exec
-// and a /proc scan) happens unlocked.
+// live pane, carried across the RLock release so RSS sampling (a tmux exec,
+// then a /proc scan or a ps exec) happens unlocked.
 type sessionRecycleCandidate struct {
 	name string
 	pane string
@@ -246,8 +235,8 @@ func (m *Manager) sampleAndRecycleSessions(ctx context.Context, candidates []ses
 		if agent == nil {
 			continue
 		}
-		m.warnRSSBudgetUnavailableOnce(c.name, agent.Config.SessionRecycle.Effective())
-		rssMB := procTreeRSSMB(procRoot, sessionRecyclePanePID(m, agent))
+		rssMB, sampleErr := sessionTreeRSSMB(ctx, sessionRecyclePanePID(m, agent))
+		m.warnRSSBudgetUnavailableOnce(c.name, agent.Config.SessionRecycle.Effective(), sampleErr)
 
 		m.mu.Lock()
 		agent, ok := m.agents[c.name]
@@ -302,23 +291,19 @@ func (m *Manager) sampleAndRecycleSessions(ctx context.Context, candidates []ses
 }
 
 // warnRSSBudgetUnavailableOnce reports, once per process, that the memory
-// half of the session-recycle policy cannot work on this host: the RSS is
-// read from procRoot, and where that is not a readable /proc mount (darwin
-// has none) every sample is 0 and max_rss_mb never fires. Without this the
-// budget would be dead with nothing saying so — a silent supervision failure
-// (docs/platform-support-tiers.md; crux#497). max_age still recycles.
-func (m *Manager) warnRSSBudgetUnavailableOnce(name string, p config.SessionRecycleConfig) {
-	if p.Enabled == nil || !*p.Enabled || p.MaxRSSMB <= 0 {
-		return
-	}
-	if fi, err := os.Stat(procRoot); err == nil && fi.IsDir() {
+// half of the session-recycle policy cannot work on this host: the sampler
+// (sessionTreeRSSMB) failed to measure it, so max_rss_mb cannot fire. Without
+// this the budget would be dead with nothing saying so — a silent supervision
+// failure (docs/platform-support-tiers.md; crux#497). max_age still recycles.
+func (m *Manager) warnRSSBudgetUnavailableOnce(name string, p config.SessionRecycleConfig, sampleErr error) {
+	if sampleErr == nil || p.Enabled == nil || !*p.Enabled || p.MaxRSSMB <= 0 {
 		return
 	}
 	m.rssBudgetUnavailableOnce.Do(func() {
 		m.logger.Warn("session recycle: memory budget unavailable on this host; session_recycle.max_rss_mb is not enforced, only max_age recycles",
 			"agent", name,
 			"goos", runtime.GOOS,
-			"proc_root", procRoot,
+			"error", sampleErr,
 			"max_rss_mb", p.MaxRSSMB,
 		)
 	})

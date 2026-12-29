@@ -652,7 +652,7 @@ type Manager struct {
 	claudeAuthToken           string
 	claudeOperatorToken       string                   // HIVE_CLAUDE_OAUTH_TOKEN, read once at construction; a dashboard sign-in never replaces it
 	claudeOperatorModeLogOnce sync.Once                // one-time "re-bridge and watchdog suspended" log for operator-token mode (claude_operator_token_mode.go)
-	rssBudgetUnavailableOnce  sync.Once                // one-time "max_rss_mb not enforced" warning where procRoot is unreadable (session_recycle.go, crux#497)
+	rssBudgetUnavailableOnce  sync.Once                // one-time "max_rss_mb not enforced" warning when the RSS sample itself fails: no readable /proc and no ps fallback, or ps cannot run (session_recycle.go, crux#499)
 	plukLogsDirDeniedWarned   atomic.Bool              // errPlukLogsDirDenied already reported at WARN (pluk_dirs.go, #21173)
 	claudeSharedRefresh       claudeSharedRefreshState // hive's own refresh of the shared Claude login (claude_shared_refresh.go)
 	sessionLogins             sessionLoginCache        // user-session login copies already judged (usersession_login.go)

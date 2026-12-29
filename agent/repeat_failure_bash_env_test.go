@@ -30,13 +30,9 @@ func requireBash(t *testing.T) {
 // left unhooked, so it records nothing).
 func rfBashArmsTrap(t *testing.T) bool {
 	t.Helper()
-	out, err := exec.Command(repeatFailureShell, "-c", `echo "${BASH_VERSINFO[0]}"`).Output()
+	major, err := repeatFailureShellMajor()
 	if err != nil {
 		t.Fatalf("reading the bash version: %v", err)
-	}
-	major, err := strconv.Atoi(strings.TrimSpace(string(out)))
-	if err != nil {
-		t.Fatalf("bash major version %q: %v", out, err)
 	}
 	return major >= repeatFailureMinBashMajor
 }
