@@ -19,9 +19,11 @@ import (
 // is rendered from this table; TestRepeatFailureCoverageDocsMatchCode fails
 // when the two differ or a backend is missing (C13).
 
-// repeatFailureBackendRoutesIssue tracks the backend-specific routes and the
-// real-run evidence still missing for every backend below (#14559).
-const repeatFailureBackendRoutesIssue = 14559
+// repeatFailureBackendRoutesIssue is this repository's live tracker for the
+// coverage debt: it sequences which backend earns coverage next and carries
+// the keep/drop dates for the route-less tier (#474, re-filing the debt #471
+// after the hive-tree tracker it pointed at closed as partially addressed).
+const repeatFailureBackendRoutesIssue = 474
 
 // repeatFailureSafeguardUnavailable is the shell-activity signal of a covered
 // backend that has none, so the not-receiving-data safeguard cannot run (C12).
@@ -47,7 +49,8 @@ type RepeatFailureCoverage struct {
 	ShellActivity string
 	// Reason says why the backend is not covered. Empty when covered.
 	Reason string
-	// FollowUp is the issue that tracks covering the backend.
+	// FollowUp is the issue in this repository that tracks covering the
+	// backend.
 	FollowUp int
 }
 
@@ -122,7 +125,7 @@ func RepeatFailureCoverageMarkdownRows() []string {
 		followUp := "—"
 		if row.FollowUp > 0 {
 			n := strconv.Itoa(row.FollowUp)
-			followUp = "[#" + n + "](https://github.com/hivecommons/hive/issues/" + n + ")"
+			followUp = "[#" + n + "](https://github.com/hivecommons/crux/issues/" + n + ")"
 		}
 		rows = append(rows, "| `"+row.Backend+"` | "+row.Route+" | "+status+" | "+evidence+" | "+signal+" | "+followUp+" |")
 	}
