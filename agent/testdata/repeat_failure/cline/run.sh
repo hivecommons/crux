@@ -9,13 +9,16 @@
 # Cline's `submit_and_exit`. Writes `cline --version` and the record file to
 # evidence.txt.
 #
-# Today the run stops before the model call: cline 3.0.77 refuses the
-# workspace (`... is not a trusted folder`), because cline-turn gives every
-# turn a fresh config dir and strips CLINE_* from Cline's environment, and
-# trusting the workspace is a pending security decision (#504). With trust
-# granted (tried locally, not committed) the real CLI wrote the expected record:
-# `ls /nonexistent`, exit 2, route `cline_turn`. Once #504 lands, run this,
-# commit evidence.txt, add its evidence test and move the cline row to Covered.
+# Today the run stops before the model call: cline-turn itself refuses the
+# launch. #504 (option B) decided cline-turn grants per-turn workspace trust
+# only after a pre-launch canary turn verifies the CLI keeps workspace hooks
+# and plugins off in a trusted run, and on cline 3.0.77 that canary sees the
+# workspace's own extensions execute, so every turn is refused until a Cline
+# CLI that suppresses workspace extensions is installed. With trust granted
+# (tried locally, not committed) the real CLI wrote the expected record:
+# `ls /nonexistent`, exit 2, route `cline_turn`. Once such a CLI is installed,
+# run this, commit evidence.txt, add its evidence test and move the cline row
+# to Covered.
 #
 # Needs go, cline and python3. Runs in a throwaway HOME with Cline's
 # telemetry off (DO_NOT_TRACK=1: no harness run phones home, and a host whose
