@@ -21,8 +21,8 @@ since crux#251, CI-enforced as well (see "The stability bar" below). The
 enforcement paragraphs below name the as-shipped scope. The rules and
 admission test below are otherwise the proposal as written. The sequencing
 gate the proposal opened with ("do not widen the surface yet" until a
-post-split soak completed) is retired per crux#450 (option A of that
-issue — retire the gate) — see "Sequencing".
+post-split soak completed) is retired here, taking option A of crux#450 —
+see "Sequencing".
 
 This is a planning document, not a runbook. It lives under `runbooks/`
 alongside the operational guides. Since the module sync was retired (#192,

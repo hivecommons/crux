@@ -1,10 +1,12 @@
 # Contributing to Crux
 
 Crux, the agent runtime inside [Hive](https://github.com/hivecommons/hive),
-is developed in this repository. Code, issues and pull requests all belong
-here. (Until 2026-12-14 this repository was a published copy of Hive's
-`src/crux`; the mirror was retired in
-[hivecommons/hive#23890](https://github.com/hivecommons/hive/pull/23890).)
+is developed in this repository; code, issues and pull requests are
+preferred here. (Until 2026-12-14 this repository was a published copy of
+Hive's `src/crux`; the mirror was retired in
+[hivecommons/hive#23890](https://github.com/hivecommons/hive/pull/23890).
+Hive's `v6` branch still carries an in-tree copy — see "Hive v6's in-tree
+copy" below.)
 
 ## Finding something to work on
 
@@ -12,29 +14,35 @@ here. (Until 2026-12-14 this repository was a published copy of Hive's
 - Ask setup and contributor questions on [Discord](https://hivecommons.dev/discord).
 - Meet the maintainers at the biweekly [Hive Commons community meeting](https://docs.hivecommons.dev/docs/community/meetings).
 
-## Hive v6's in-tree copy is frozen
+## Hive v6's in-tree copy
 
-Hive's `v6` branch still carries a copy of this module at `src/crux`, but
-that copy is **frozen** as of 2026-12-23
-([#255](https://github.com/hivecommons/crux/issues/255), option B): every
-change to Crux — feature, fix or refactor — is made here on `main`, and a
-Hive v6 pull request that touches `src/crux` is redirected to this
-repository rather than merged and ported (Hive's crux port reminder is
-being updated to say so on the PR). Hive `v7` consumes this module directly
-(`github.com/hivecommons/crux` pinned in its `src/go.mod`), so a change
-landed here reaches v7 through the usual pin bump, with no port step.
+Hive's `v6` branch still carries a copy of this module at `src/crux`. An
+option-B freeze of that copy — v6 pull requests that touch `src/crux`
+redirected to this repository rather than merged, back-ports only by
+recorded exception — was decided on 2026-12-23
+([#255](https://github.com/hivecommons/crux/issues/255)), and reversed the
+next day by the owner's update there: the hive pull request that would
+have enacted it
+([hivecommons/hive#26580](https://github.com/hivecommons/hive/pull/26580))
+closed without merging, changes to v6's in-tree copy stay allowed, and
+developing Crux in this repository first is preferred but not enforced —
+nothing redirects a Hive v6 pull request that touches `src/crux` (Hive's
+crux port reminder on v6 is advisory). Hive `v7` consumes this module
+directly (`github.com/hivecommons/crux` pinned in its `src/go.mod`), so a
+change landed here reaches v7 through the usual pin bump, with no port
+step.
 
-Back-porting a change into v6's frozen `src/crux` happens only by recorded
-exception — when v6 itself needs a fix before its release line moves to
-the external module. To record one, add a line to the list below in a
-crux pull request opened alongside (and merged before) the v6
+Back-porting a change into v6's in-tree `src/crux` still happens when v6
+itself needs a fix before its release line moves to the external module.
+The list below records each one — it began as the reversed freeze's
+exception ledger and is kept as the record of v6 back-ports: add a line
+in a crux pull request opened alongside (and merged before) the v6
 back-port, naming the v6 pull request, the crux change it back-ports,
-and why the exception is needed; the v6 back-port pull request names
-its entry.
+and why v6 needs it; the v6 back-port pull request names its entry.
 
-Recorded back-port exceptions:
+Recorded v6 back-ports:
 
-- <!-- each entry: hivecommons/hive#<n> back-ports crux PR #<m> — why the exception is needed, recorded YYYY-MM-DD -->
+- <!-- each entry: hivecommons/hive#<n> back-ports crux PR #<m> — why v6 needs it, recorded YYYY-MM-DD -->
 - hivecommons/hive#27013 back-ports the sandbox read relay GraphQL fix for #356 (branch `sec/fix-graphql-envelope`) — v6's frozen `src/crux` copy carries the same bypass, where a scoped sandbox Job could read private repositories outside its scope through GraphQL, and v6 needs the fix before its release line moves to the external module; exception granted by the maintainer decision on #356 (option A), recorded 2026-12-25.
 
 ## Making a change

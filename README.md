@@ -738,11 +738,15 @@ workflow; that mirror was retired in
 `v0.4.0` was the last release cut from that copy; `v0.5.0` and later are cut
 here.
 
-Hive `v6` still carries a frozen copy of this module at `src/crux`
-(back-ports by recorded exception only since 2026-12-23,
-[#255](https://github.com/hivecommons/crux/issues/255)); changes to Crux
-belong here, and Hive `v7` consumes this repository directly as a Go
-module.
+Hive `v6` still carries an in-tree copy of this module at `src/crux`. The
+option-B freeze of that copy decided on 2026-12-23
+([#255](https://github.com/hivecommons/crux/issues/255)) was reversed by
+the owner's update there the next day — the hive pull request that would
+have enacted it
+([hivecommons/hive#26580](https://github.com/hivecommons/hive/pull/26580))
+closed without merging — so changes to v6's in-tree copy stay allowed and
+developing Crux here first is preferred but not enforced. Hive `v7`
+consumes this repository directly as a Go module.
 
 CI here is the gate for this code: build, vet, `go test -short -race`,
 per-package coverage floors
