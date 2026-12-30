@@ -12,19 +12,22 @@ import (
 	"github.com/hivecommons/crux/api/callback"
 )
 
-// Policy refresh (crux#281) and inference route push (crux#498) instruments. Like the kick instruments in
+// Policy refresh (crux#281), inference route push (crux#498) and knowledge
+// advise (crux#584) instruments. Like the kick instruments in
 // crux/agent they sit on the global providers, which are OTel's delegating
 // no-ops until a host registers an SDK provider (crux/telemetry for the crux
 // binary), so recording costs nothing by default and starts exporting once
 // one is set.
 //
-// Attributes are bounded enums only: the outcome. Never the error text, which
-// would turn the counter into one series per failure mode.
+// Attributes are bounded enums only: the operation and the outcome. Never
+// the error text, which would turn the counter into one series per failure
+// mode.
 const (
 	metricsInstrumentationName = "github.com/hivecommons/crux/hivecap"
 
-	policyRefreshMetric = "crux.hivecap.policy.refresh"
-	routePushMetric     = "crux.hivecap.inference.routes.pushes"
+	policyRefreshMetric   = "crux.hivecap.policy.refresh"
+	routePushMetric       = "crux.hivecap.inference.routes.pushes"
+	knowledgeAdviseMetric = "crux.hivecap.knowledge.advise"
 
 	refreshOK            = "ok"
 	refreshNotConfigured = "not_configured"
@@ -34,9 +37,15 @@ const (
 	pushRefused       = "refused"
 	pushNotConfigured = "not_configured"
 	pushUnavailable   = "unavailable"
+
+	adviseOperationPolicy = "policy"
+	adviseOperationAdvise = "advise"
 )
 
-var attrOutcome = attribute.Key("outcome")
+var (
+	attrOutcome         = attribute.Key("outcome")
+	attrAdviseOperation = attribute.Key("operation")
+)
 
 // policyMetrics holds the policy refresh instrument.
 type policyMetrics struct {
@@ -69,6 +78,60 @@ func policyRefreshOutcome(err error, hadSnapshot bool) string {
 	default:
 		return refreshError
 	}
+}
+
+// knowledgeAdviseMetrics holds the knowledge adviser instrument (crux#584).
+// The adviser fails closed — an agent whose policy cannot be fetched, or
+// whose advise call fails, simply gets no advice — so this counter is the
+// only crux-side record that it is down: the hive-side
+// crux.callback.requests with capability=knowledge_advise never moves when
+// the failing call does not reach the server.
+type knowledgeAdviseMetrics struct {
+	calls metric.Int64Counter
+}
+
+func newKnowledgeAdviseMetrics(meter metric.Meter) knowledgeAdviseMetrics {
+	calls, _ := meter.Int64Counter(knowledgeAdviseMetric,
+		metric.WithDescription("Knowledge adviser calls by the sidecar runtime — background policy fetches and per-kick advise — by operation and outcome."))
+	return knowledgeAdviseMetrics{calls: calls}
+}
+
+var globalKnowledgeAdviseMetrics = sync.OnceValue(func() knowledgeAdviseMetrics {
+	return newKnowledgeAdviseMetrics(otel.Meter(metricsInstrumentationName))
+})
+
+// knowledgeAdviseOutcome maps one policy fetch result onto the fixed outcome
+// enum, with the same nil seam as policyRefreshOutcome: ok on success;
+// not_configured when hive answers that it has no knowledge advise route and
+// no policy was ever learned for the agent; error for every other failure —
+// including the route dropped after a policy was learned, since that
+// adviser was on and is now going stale.
+func knowledgeAdviseOutcome(err error, hadPolicy bool) string {
+	switch {
+	case err == nil:
+		return refreshOK
+	case errors.Is(err, callback.ErrNotConfigured) && !hadPolicy:
+		return refreshNotConfigured
+	default:
+		return refreshError
+	}
+}
+
+// adviseCallOutcome maps one per-kick advise call. The runtime only advises
+// once a fetched policy said enabled, so every failure — including a
+// not_configured answer, which here means the route was dropped while the
+// adviser was on — is error.
+func adviseCallOutcome(err error) string {
+	if err == nil {
+		return refreshOK
+	}
+	return refreshError
+}
+
+func (m knowledgeAdviseMetrics) record(operation, outcome string) {
+	m.calls.Add(context.Background(), 1, metric.WithAttributes(
+		attrAdviseOperation.String(operation),
+		attrOutcome.String(outcome)))
 }
 
 // routeMetrics holds the inference route push instrument.

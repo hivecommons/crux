@@ -289,6 +289,66 @@ func TestKnowledgeAdviserFailsClosedWithOneWarningPerKick(t *testing.T) {
 	}
 }
 
+// Every adviser call counts on crux.hivecap.knowledge.advise: a failed
+// policy fetch or advise call is a visible outcome on the crux side, not
+// only a Warn line, and the not_configured nil seam is a hive without the
+// route before any policy was learned (crux#584).
+func TestKnowledgeAdviserCountsOutcomes(t *testing.T) {
+	h := newAdviserHarness(t)
+	var mu sync.Mutex
+	var counted []string
+	h.k.countAdvise = func(operation, outcome string) {
+		mu.Lock()
+		defer mu.Unlock()
+		counted = append(counted, operation+"="+outcome)
+	}
+
+	// A first fetch that 404s before any policy was learned is the nil seam.
+	h.caps.mu.Lock()
+	h.caps.err = fmt.Errorf("%w: no route", callback.ErrNotConfigured)
+	h.caps.mu.Unlock()
+	h.k.Policy("developer")
+	// The route appears: the fetch succeeds and learns a policy.
+	h.caps.mu.Lock()
+	h.caps.err = nil
+	h.caps.mu.Unlock()
+	*h.now = h.now.Add(DefaultKnowledgePolicyTTL + time.Second)
+	h.k.Policy("developer")
+	// The hive stops answering: the adviser was on, so it is error.
+	h.caps.mu.Lock()
+	h.caps.err = fmt.Errorf("%w: hive away", callback.ErrUnavailable)
+	h.caps.mu.Unlock()
+	*h.now = h.now.Add(DefaultKnowledgePolicyTTL + time.Second)
+	h.k.Policy("developer")
+	// Advise failures and successes count on their own operation.
+	h.k.AdviseForKick("developer", kickA, pathScope())
+	h.caps.mu.Lock()
+	h.caps.err = nil
+	h.caps.mu.Unlock()
+	h.k.AdviseForKick("developer", kickA.Add(time.Minute), pathScope())
+
+	want := []string{
+		"policy=not_configured",
+		"policy=ok",
+		"policy=error",
+		"advise=error",
+		"advise=ok",
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if got := strings.Join(counted, " "); got != strings.Join(want, " ") {
+		t.Fatalf("counted outcomes = %q, want %q", got, strings.Join(want, " "))
+	}
+	// Calls the adviser never makes — the route unadvertised, an empty
+	// agent, no kick identity — count nothing.
+	h.on.Store(false)
+	h.k.AdviseForKick("", kickA, pathScope())
+	h.k.AdviseForKick("developer", time.Time{}, pathScope())
+	if n := len(counted); n != len(want) {
+		t.Fatalf("a call that was never made counted %d extra outcomes", n-len(want))
+	}
+}
+
 func TestKnowledgeAdviserNeedsAgentAndKick(t *testing.T) {
 	h := newAdviserHarness(t)
 	if got := h.k.AdviseForKick("", kickA, pathScope()); got != nil {

@@ -39,7 +39,9 @@ const (
 // /v1/knowledge/advise. It fails closed everywhere: while the hive does not
 // advertise the route, Policy reports the advisor disabled (so the runtime
 // parses no pane and types nothing); any transport error, non-2xx or
-// malformed body is no advice, logged once per kick. The runtime, not this
+// malformed body is no advice, logged once per kick and counted on the
+// crux.hivecap.knowledge.advise counter, so a fail-closed adviser stays
+// visible to a crux-side operator (crux#584). The runtime, not this
 // adapter, types the lines, and it types only the four KnowledgeAdvice fields.
 type KnowledgeAdviser struct {
 	caps    callback.KnowledgeAdvisers
@@ -53,6 +55,10 @@ type KnowledgeAdviser struct {
 	now    func() time.Time
 	// spawn runs a background policy refresh; tests run it inline.
 	spawn func(func())
+	// countAdvise counts one adviser call's outcome; nil counts on the
+	// package's global knowledge advise instrument (tests replace it to
+	// observe outcomes).
+	countAdvise func(operation, outcome string)
 
 	mu       sync.Mutex
 	policies map[string]*knowledgePolicyState
@@ -64,6 +70,10 @@ type knowledgePolicyState struct {
 	fetchedAt  time.Time
 	refreshing bool
 	failing    bool
+	// learned is whether a policy was ever successfully fetched or learned
+	// from an advise response. A not_configured answer before it is the nil
+	// seam of a hive without the route; after it, a dropped route.
+	learned bool
 }
 
 var _ crux.KickBoundKnowledgeAdviser = (*KnowledgeAdviser)(nil)
@@ -107,6 +117,17 @@ func (k *KnowledgeAdviser) logger() *slog.Logger {
 	return slog.Default()
 }
 
+// countAdviseCall counts one adviser call's outcome on the knowledge advise
+// counter, so a fail-closed adviser stays visible to a crux-side operator
+// instead of only warning (crux#584).
+func (k *KnowledgeAdviser) countAdviseCall(operation, outcome string) {
+	if k.countAdvise != nil {
+		k.countAdvise(operation, outcome)
+		return
+	}
+	globalKnowledgeAdviseMetrics().record(operation, outcome)
+}
+
 // Policy answers from the last policy the hive gave for agent and never waits
 // on the hive: the manager reads it on every poll tick. The first call for an
 // agent, and each call after the TTL, starts a background fetch; until the
@@ -146,6 +167,7 @@ func (k *KnowledgeAdviser) refreshPolicy(agent string) {
 		st = &knowledgePolicyState{}
 		k.policies[agent] = st
 	}
+	hadPolicy := st.learned
 	st.refreshing = false
 	st.fetchedAt = k.now()
 	wasFailing := st.failing
@@ -154,8 +176,10 @@ func (k *KnowledgeAdviser) refreshPolicy(agent string) {
 		st.policy = crux.KnowledgeAdvisorPolicy{}
 	} else {
 		st.policy = cruxPolicy(resp.Policy)
+		st.learned = true
 	}
 	k.mu.Unlock()
+	k.countAdviseCall(adviseOperationPolicy, knowledgeAdviseOutcome(err, hadPolicy))
 	if err != nil && !wasFailing {
 		k.logger().Warn("hive knowledge advise policy unavailable; the mid-task advisor stays off for this agent", "agent", agent, "error", err.Error())
 	}
@@ -179,6 +203,7 @@ func (k *KnowledgeAdviser) AdviseForKick(agent string, kickAt time.Time, scope c
 		KickAt: kickAt,
 		Scope:  wireScope(scope),
 	})
+	k.countAdviseCall(adviseOperationAdvise, adviseCallOutcome(err))
 	if err != nil {
 		k.warnOnce(agent, kickAt, err)
 		return nil
@@ -211,6 +236,7 @@ func (k *KnowledgeAdviser) learnPolicy(agent string, p callback.KnowledgeAdvisor
 	st.policy = cruxPolicy(p)
 	st.fetchedAt = k.now()
 	st.failing = false
+	st.learned = true
 }
 
 // warnOnce logs the first failure of a kick and swallows the rest: a hive
