@@ -436,8 +436,10 @@ func TestFilterPaneOutput_AllNoise(t *testing.T) {
 func TestFilterPaneOutput_PromptOnly(t *testing.T) {
 	lines := []string{"❯"}
 	result := filterPaneOutput(lines, 10)
-	// Prompt-only should return empty (prompt at end with nothing after, nothing before)
-	_ = result // just verify no panic
+	// A lone trailing prompt is buffer noise, so nothing survives the filter.
+	if len(result) != 0 {
+		t.Fatalf("prompt-only pane must filter to nothing, got %q", result)
+	}
 }
 
 // ---------------------------------------------------------------------------
