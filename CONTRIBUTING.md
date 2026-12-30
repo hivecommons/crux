@@ -155,8 +155,9 @@ an ordinary addition.
 The Hive v7 sync copies commits that change v6's `src/crux` into this
 repository, each with a `Hive-Commit: <full v6 sha>` line. When some of them
 do not apply, it opens a partial port pull request that names them. The sync
-ports only when v7 fails to build, so once that pull request merges it may
-never name them again.
+looks for missing commits on every run, also when v7 builds
+(hivecommons/hive#28433), and its run fails for as long as one of them needs a
+person.
 
 Before a partial port pull request merges, every commit it names as not
 applied is either:
