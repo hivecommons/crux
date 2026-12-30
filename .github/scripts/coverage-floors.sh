@@ -59,11 +59,12 @@ declare -A PKG_THRESHOLD=(
   [crux/keystore]=92   # crux #526: the secret-file write path's error branches (rename
                        # failure, reseal failure, seal failure) are tested; the residue is
                        # temp-file step failures only reachable through an injection seam.
-  [crux/agent/sessionbackend]=76  # crux #274: scored on the worst of the untagged run (93.6%) and the
+  [crux/agent/sessionbackend]=85  # crux #274: scored on the worst of the untagged run and the
                                   # -tags libghostty run, whose denominator adds libghostty.go and
-                                  # libghostty_pane.go — PTY/terminal error paths the conformance
-                                  # suite cannot trigger. Measured 76.9% tagged (PR #322). Raise as
-                                  # the tagged figure improves; the default floor is not lowered.
+                                  # libghostty_pane.go. Measured 76.9% tagged (PR #322); the tagged
+                                  # run's own Pane-surface and error-path tests (crux #613) lifted
+                                  # it past the org's 85% coverage bar, and the floor follows. Raise
+                                  # as the tagged figure improves; the default floor is not lowered.
 )
 
 # Thin mains exempt from the NO TEST FILES failure. Empty, as in hive.

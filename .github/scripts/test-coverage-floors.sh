@@ -70,13 +70,13 @@ mkdir -p "$MODULE"
 ok_line() { printf 'ok  \t%s\t0.1s\tcoverage: %s%% of statements\n' "$1" "$2"; }
 
 # A log in which every package clears its floor, with crux/agent (floor 89),
-# crux/agent/sessionbackend (floor 76) and crux/pushbroker (floor 99) sitting
+# crux/agent/sessionbackend (floor 85) and crux/pushbroker (floor 99) sitting
 # just above theirs, as they do on main, so one edit below is enough to cross
 # a floor.
 green_log() {
   ok_line github.com/hivecommons/crux 98.6
   ok_line github.com/hivecommons/crux/agent 89.3
-  ok_line github.com/hivecommons/crux/agent/sessionbackend 76.3
+  ok_line github.com/hivecommons/crux/agent/sessionbackend 85.3
   ok_line github.com/hivecommons/crux/agent/tmux 100.0
   ok_line github.com/hivecommons/crux/cmd/crux 80.0
   ok_line github.com/hivecommons/crux/pushbroker 99.2
@@ -105,7 +105,7 @@ run_gate green -- "$TMP/green.log"
 assert_exit 0 "$RC" "green log passes"
 assert_contains "$OUT" "All packages meet their coverage floor" "prints the pass verdict"
 assert_contains "$OUT" "crux/agent: 89.3% (floor 89%)" "crux/agent scored against its 89 override"
-assert_contains "$OUT" "crux/agent/sessionbackend: 76.3% (floor 76%)" "crux/agent/sessionbackend scored against its 76 tagged-run override"
+assert_contains "$OUT" "crux/agent/sessionbackend: 85.3% (floor 85%)" "crux/agent/sessionbackend scored against its 85 tagged-run override"
 assert_contains "$OUT" "crux/pushbroker: 99.2% (floor 99%)" "crux/pushbroker scored against its 99 override"
 assert_contains "$OUT" "cmd/crux: 80.0% (floor 75%)" "cmd/crux keys as cmd/<name>, not crux/cmd/crux"
 assert_contains "$OUT" "crux/agent/tmux: 100.0% (floor 90%)" "nested package uses the 90 default"
@@ -204,13 +204,13 @@ echo "case: the libghostty log's tagged sessionbackend figure is the one scored"
 # CI's shape since crux #274: the untagged agent log and the -tags libghostty
 # log both report sessionbackend, over different denominators (the tagged one
 # compiles libghostty.go and libghostty_pane.go). Worst-of must score the
-# lower, tagged figure against the package's 76 override — without the
+# lower, tagged figure against the package's 85 override — without the
 # override this case fails against the 90 default floor.
 { green_without github.com/hivecommons/crux/agent/sessionbackend; ok_line github.com/hivecommons/crux/agent/sessionbackend 93.6; } >"$TMP/untagged.log"
-{ green_without github.com/hivecommons/crux/agent/sessionbackend; ok_line github.com/hivecommons/crux/agent/sessionbackend 76.9; } >"$TMP/tagged.log"
+{ green_without github.com/hivecommons/crux/agent/sessionbackend; ok_line github.com/hivecommons/crux/agent/sessionbackend 85.9; } >"$TMP/tagged.log"
 run_gate tagged-worst -- "$TMP/untagged.log" "$TMP/tagged.log"
-assert_exit 0 "$RC" "the tagged 76.9% meets the 76 override even beside the untagged 93.6%"
-assert_contains "$OUT" "crux/agent/sessionbackend: 76.9% (floor 76%)" "reports the tagged figure, not the untagged one"
+assert_exit 0 "$RC" "the tagged 85.9% meets the 85 override even beside the untagged 93.6%"
+assert_contains "$OUT" "crux/agent/sessionbackend: 85.9% (floor 85%)" "reports the tagged figure, not the untagged one"
 
 echo "case: a package reported ok in one log and FAIL in another takes FAIL"
 printf 'FAIL\tgithub.com/hivecommons/crux/agent\t5.0s\n' >"$TMP/failonly.log"
