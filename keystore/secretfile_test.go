@@ -38,7 +38,7 @@ func TestSecretFileRenameFailureReportsError(t *testing.T) {
 	useProvider(t, nil) // legacy mode: the temp file holds raw plaintext
 	dir := t.TempDir()
 	target := filepath.Join(dir, "litellm_api_key")
-	if err := os.Mkdir(filepath.Join(target, "occupied"), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Join(target, "occupied"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err := WriteFile(context.Background(), target, []byte("sk-live-1234")); err == nil {
