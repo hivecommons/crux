@@ -257,7 +257,9 @@ const loginPathPrefix = "/login/"
 //
 // Logging: agent name and injected yes/no only — NEVER token bytes, not even
 // a prefix (#1861 requirement; a token prefix is enough to fingerprint and
-// correlate credentials across logs).
+// correlate credentials across logs). The two forwarding-without-credentials
+// WARNs are throttled to one line per agent and cause per window (#553); see
+// logAuthInjectionWarn.
 func (p *GitHubProxy) rewriteGitHubAuth(req *http.Request, agentName string) {
 	// NOTE: callers must gate on injectsGitHubAuthForHost first; this function
 	// does not know which host the request is bound for.
@@ -299,7 +301,8 @@ func (p *GitHubProxy) rewriteGitHubAuth(req *http.Request, agentName string) {
 		return
 	}
 	if p.agentTokenSource == nil {
-		p.logger.Warn("proxy auth injection enabled but no token source wired — forwarding without credentials", "agent", agentName, "injected", false)
+		p.logAuthInjectionWarn(authNoSourceWarnKey, agentName,
+			"proxy auth injection enabled but no token source wired — forwarding without credentials")
 		return
 	}
 	token, ok := p.agentTokenSource(agentName)
@@ -308,9 +311,14 @@ func (p *GitHubProxy) rewriteGitHubAuth(req *http.Request, agentName string) {
 		// has not (yet) delivered for this agent — e.g. the hive restarted and
 		// the in-memory registry is empty until the next launch/refresh mint.
 		// Fail loud (upstream 401) rather than borrow any other credential.
-		p.logger.Warn("proxy auth injection: no hub-held token for identified agent — forwarding without credentials (check the per-agent mint lane)", "agent", agentName, "injected", false)
+		p.logAuthInjectionWarn(authNoTokenWarnKey, agentName,
+			"proxy auth injection: no hub-held token for identified agent — forwarding without credentials (check the per-agent mint lane)")
 		return
 	}
+	// The mint lane delivered for this agent: re-arm its
+	// forwarding-without-credentials WARNs, so a later outage logs at once
+	// instead of waiting out the window (#553).
+	p.rearmAuthInjectionWarn(agentName)
 
 	if isGitPath(req.URL.Path) {
 		// Git smart HTTP authenticates with Basic x-access-token:<token> —
@@ -332,6 +340,48 @@ func (p *GitHubProxy) rewriteGitHubAuth(req *http.Request, agentName string) {
 		req.Header.Set("Authorization", "token "+token)
 	}
 	p.logger.Debug("proxy auth injection: scoped token attached", "agent", agentName, "injected", true)
+}
+
+// Auth-injection WARN throttle keys (#553). Each keys the shared timeoutWarnAt
+// map by cause plus agent name: rewriteGitHubAuth runs once per MITM'd request
+// and the condition each key names holds for every one of an agent's requests
+// until the wiring or the mint lane is fixed, so an unthrottled WARN floods
+// the WARN-and-above feeds (CRUX_LOG_LEVEL defaults to warn). Agent names are
+// bounded to the configured fleet, and the map's cap backstops them.
+const (
+	authNoSourceWarnKey = "auth injection: no token source; agent="
+	authNoTokenWarnKey  = "auth injection: no hub-held token; agent="
+)
+
+// logAuthInjectionWarn emits one of rewriteGitHubAuth's
+// forwarding-without-credentials WARNs at most once per agent per
+// timeoutWarnWindow; repeats inside the window drop to Debug, keeping
+// per-request visibility at debug level like the neighbouring conditions.
+// Without it, the hottest path in the system (every agent GitHub request,
+// reads included) logged an identical WARN per request for as long as the
+// condition held — after every hive restart until the next mint, and
+// indefinitely for an agent whose mint lane is broken (#553) — drowning the
+// denial and credential-outage WARNs beside it. The window is also the floor
+// for a sustained condition: a mint lane broken for hours still re-logs at a
+// bounded cadence. A successful injection re-arms the agent's entries
+// (rearmAuthInjectionWarn), so a failure following recovery logs at once.
+func (p *GitHubProxy) logAuthInjectionWarn(key, agentName, msg string) {
+	if p.allowTimeoutWarn(key + agentName) {
+		p.logger.Warn(msg, "agent", agentName, "injected", false)
+		return
+	}
+	p.logger.Debug(msg, "agent", agentName, "injected", false)
+}
+
+// rearmAuthInjectionWarn forgets the agent's auth-injection WARN throttle
+// entries after a successful injection, so a failure following recovery (a
+// fresh mint-lane outage) logs at WARN immediately instead of waiting out the
+// window (#553).
+func (p *GitHubProxy) rearmAuthInjectionWarn(agentName string) {
+	p.timeoutWarnMu.Lock()
+	defer p.timeoutWarnMu.Unlock()
+	delete(p.timeoutWarnAt, authNoSourceWarnKey+agentName)
+	delete(p.timeoutWarnAt, authNoTokenWarnKey+agentName)
 }
 
 // injectsGitHubAuthForHost reports whether a request relayed for host may have

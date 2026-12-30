@@ -453,9 +453,10 @@ func (p *GitHubProxy) logUpstreamEvent(level slog.Level, msg string, err error, 
 // timeoutWarnWindow bounds how often the same timeout message logs at WARN.
 const timeoutWarnWindow = 5 * time.Minute
 
-// timeoutWarnMaxKeys bounds the throttle map. Every current key is a fixed
-// string; the cap is a backstop so a future caller-derived key cannot grow
-// the map without limit.
+// timeoutWarnMaxKeys bounds the throttle map. Keys are fixed strings, or (for
+// the auth-injection WARNs, #553) a fixed prefix plus an agent name, itself
+// bounded to the configured fleet; the cap is a backstop so a future
+// caller-derived key cannot grow the map without limit.
 const timeoutWarnMaxKeys = 256
 
 // logTimeout warns on the first occurrence of a timeout message per window;
@@ -478,7 +479,8 @@ func (p *GitHubProxy) logTimeout(msg string, err error, attrs ...any) {
 // its timeoutWarnWindow. Inserting a new key first drops entries whose window
 // has elapsed; if fresh entries still fill the map, the oldest is evicted, so
 // the map stays bounded even if a future caller derives keys from request
-// input (every current key is a fixed string; see timeoutWarnMaxKeys).
+// input (current keys are fixed strings or a fixed prefix plus a configured
+// agent name; see timeoutWarnMaxKeys).
 func (p *GitHubProxy) allowTimeoutWarn(key string) bool {
 	now := time.Now()
 	p.timeoutWarnMu.Lock()
