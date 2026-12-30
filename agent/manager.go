@@ -539,7 +539,7 @@ type AgentProcess struct {
 	// stable kind, StartFailureReason the operator-facing sentence, and
 	// StartFailureCount how many CONSECUTIVE failures of that same class have
 	// happened. StartBlocked is set once the count reaches
-	// startFailureBlockThreshold(); StartBackoffUntil paces the automatic
+	// resolveStartFailureBlockThreshold(); StartBackoffUntil paces the automatic
 	// relaunch loop from the first failure onward. See start_failure.go — the
 	// mechanism deliberately mirrors the ProviderError* fields above.
 	StartFailureClass    string
@@ -607,6 +607,10 @@ type Manager struct {
 	sessionChecks         sessionCheckFailures   // agents whose session check cannot run, see session_check.go
 	missingSessions       missingSessionLog      // error-once state, see missing_session_log.go
 	firstRunNoticeLogged  sync.Map               // agents whose first-run notice was logged; never under m.mu (claude_first_run.go)
+	// startFailureTuningWarned dedupes the invalid start-failure tuning env
+	// WARN (see start_failure.go). Own mutex, NEVER m.mu: the resolve helpers
+	// run with m.mu held inside markStartFailureLocked. Zero value ready.
+	startFailureTuningWarned startFailureTuningWarned
 
 	// thrashMu guards thrash — its own mutex, NEVER m.mu: the breaker runs on
 	// the output-capture goroutines, and taking m.mu there risks startup

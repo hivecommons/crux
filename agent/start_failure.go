@@ -5,6 +5,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hivecommons/crux"
@@ -64,40 +65,116 @@ var startFailureBackoffLadderDefault = []time.Duration{
 	30 * time.Minute,
 }
 
-func startFailureBlockThreshold() int {
-	if v := strings.TrimSpace(os.Getenv(StartFailureBlockThresholdEnv)); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n > 0 {
-			return n
-		}
+// parseStartFailureBlockThreshold resolves the block threshold from an
+// explicit HIVE_START_FAILURE_BLOCK_THRESHOLD value. Empty keeps the default;
+// anything else that is not a positive integer is an error naming the
+// variable, the rejected value and the accepted shape (#555) — the contract
+// CRUX_CHECKOUT_MAX_BYTES already holds, so a typo cannot silently arm the
+// default while the operator believes the override took effect.
+func parseStartFailureBlockThreshold(v string) (int, error) {
+	if v = strings.TrimSpace(v); v == "" {
+		return startFailureBlockThresholdDefault, nil
 	}
-	return startFailureBlockThresholdDefault
+	n, err := strconv.Atoi(v)
+	if err != nil || n <= 0 {
+		return 0, fmt.Errorf("%s must be a positive integer, got %q", StartFailureBlockThresholdEnv, v)
+	}
+	return n, nil
 }
 
-func startFailureBackoffLadder() []time.Duration {
-	if v := strings.TrimSpace(os.Getenv(StartFailureBackoffLadderEnv)); v != "" {
-		parts := strings.Split(v, ",")
-		ladder := make([]time.Duration, 0, len(parts))
-		for _, part := range parts {
-			d, err := time.ParseDuration(strings.TrimSpace(part))
-			if err != nil || d <= 0 {
-				return startFailureBackoffLadderDefault
-			}
-			ladder = append(ladder, d)
-		}
-		if len(ladder) > 0 {
-			return ladder
-		}
+// parseStartFailureBackoffLadder resolves the backoff ladder from an explicit
+// HIVE_START_FAILURE_BACKOFF_LADDER value. Empty keeps the default ladder; a
+// value in which any comma-separated entry is not a positive Go duration is
+// an error naming the variable, the rejected value and the accepted shape
+// (#555). The returned ladder is never empty: a non-empty value with at least
+// one valid entry yields at least one rung.
+func parseStartFailureBackoffLadder(v string) ([]time.Duration, error) {
+	if v = strings.TrimSpace(v); v == "" {
+		return startFailureBackoffLadderDefault, nil
 	}
-	return startFailureBackoffLadderDefault
+	parts := strings.Split(v, ",")
+	ladder := make([]time.Duration, 0, len(parts))
+	for _, part := range parts {
+		d, err := time.ParseDuration(strings.TrimSpace(part))
+		if err != nil || d <= 0 {
+			return nil, fmt.Errorf("%s must be comma-separated positive Go durations, for example %q, got %q",
+				StartFailureBackoffLadderEnv, "30s,2m,10m", v)
+		}
+		ladder = append(ladder, d)
+	}
+	return ladder, nil
+}
+
+// resolveStartFailureBlockThreshold reads StartFailureBlockThresholdEnv. An
+// invalid value falls back to the default — loudly: the first sight of a given
+// bad value WARNs through the manager's logger, so the operator who mistyped
+// it finds the rejection in the log instead of a silent default (#555).
+func (m *Manager) resolveStartFailureBlockThreshold() int {
+	n, err := parseStartFailureBlockThreshold(os.Getenv(StartFailureBlockThresholdEnv))
+	if err != nil {
+		m.warnInvalidStartFailureTuning(err)
+		return startFailureBlockThresholdDefault
+	}
+	return n
+}
+
+// resolveStartFailureBackoffLadder reads StartFailureBackoffLadderEnv with the
+// same contract as resolveStartFailureBlockThreshold.
+func (m *Manager) resolveStartFailureBackoffLadder() []time.Duration {
+	ladder, err := parseStartFailureBackoffLadder(os.Getenv(StartFailureBackoffLadderEnv))
+	if err != nil {
+		m.warnInvalidStartFailureTuning(err)
+		return startFailureBackoffLadderDefault
+	}
+	return ladder
+}
+
+// warnInvalidStartFailureTuning emits the WARN for a rejected tuning value,
+// once per distinct message: the resolve helpers run on every recorded
+// failure, and an identical WARN repeating there is exactly what the
+// repeated-error selfreport trips on (see git_identity_warn_dedupe.go for the
+// same reasoning). A nil logger (tests, an embedder that passed none) stays
+// silent rather than panic. Callers pass a non-nil err.
+func (m *Manager) warnInvalidStartFailureTuning(err error) {
+	if m.logger == nil {
+		return
+	}
+	if !m.startFailureTuningWarned.shouldWarn(err.Error()) {
+		return
+	}
+	m.logger.Warn("ignoring invalid start-failure tuning value; using the default", "error", err.Error())
+}
+
+// startFailureTuningWarned remembers which invalid tuning values have already
+// WARNed. Own mutex, NEVER m.mu: the resolve helpers run with m.mu held
+// inside markStartFailureLocked, and the state must stay reachable without
+// taking it. Zero value ready.
+type startFailureTuningWarned struct {
+	mu   sync.Mutex
+	seen map[string]bool
+}
+
+// shouldWarn reports whether msg is new: true on first sight, false after.
+func (s *startFailureTuningWarned) shouldWarn(msg string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.seen[msg] {
+		return false
+	}
+	if s.seen == nil {
+		s.seen = make(map[string]bool)
+	}
+	s.seen[msg] = true
+	return true
 }
 
 // startFailureBackoffDelay returns the ladder delay for the n-th consecutive
-// failure (1-based), saturating at the last rung.
-func startFailureBackoffDelay(attempt int) time.Duration {
+// failure (1-based), saturating at the last rung. ladder must be non-empty
+// (parseStartFailureBackoffLadder and the default both guarantee that).
+func startFailureBackoffDelay(ladder []time.Duration, attempt int) time.Duration {
 	if attempt < 1 {
 		attempt = 1
 	}
-	ladder := startFailureBackoffLadder()
 	if attempt > len(ladder) {
 		attempt = len(ladder)
 	}
@@ -261,8 +338,8 @@ func (m *Manager) markStartFailureLocked(agent *AgentProcess, class StartFailure
 	agent.StartFailureCount++
 	agent.StartFailureLastAt = now
 	agent.LastError = reason
-	agent.StartBlocked = agent.StartFailureCount >= startFailureBlockThreshold()
-	delay := startFailureBackoffDelay(agent.StartFailureCount)
+	agent.StartBlocked = agent.StartFailureCount >= m.resolveStartFailureBlockThreshold()
+	delay := startFailureBackoffDelay(m.resolveStartFailureBackoffLadder(), agent.StartFailureCount)
 	agent.StartBackoffUntil = now.Add(delay)
 	return delay, agent.StartBlocked
 }

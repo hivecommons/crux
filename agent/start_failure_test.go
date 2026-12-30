@@ -1,6 +1,9 @@
 package agent
 
 import (
+	"bytes"
+	"log/slog"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -78,7 +81,7 @@ func TestRepeatedSameReasonBlocksAndBacksOff(t *testing.T) {
 	now := time.Date(2026, 9, 5, 12, 0, 0, 0, time.UTC)
 
 	var lastDelay time.Duration
-	threshold := startFailureBlockThreshold()
+	threshold := m.resolveStartFailureBlockThreshold()
 	for i := 1; i <= threshold; i++ {
 		// Advance past the previous backoff so each call is a genuinely new
 		// observation rather than a repeat inside one window.
@@ -106,7 +109,8 @@ func TestRepeatedSameReasonBlocksAndBacksOff(t *testing.T) {
 	}
 	// The delay must ESCALATE, or a bounded ladder is just a fixed cooldown
 	// under another name — which is what the incident already had.
-	if startFailureBackoffDelay(1) >= startFailureBackoffDelay(threshold) {
+	ladder := m.resolveStartFailureBackoffLadder()
+	if startFailureBackoffDelay(ladder, 1) >= startFailureBackoffDelay(ladder, threshold) {
 		t.Error("backoff does not escalate across the ladder")
 	}
 }
@@ -114,11 +118,11 @@ func TestRepeatedSameReasonBlocksAndBacksOff(t *testing.T) {
 func TestStartFailureThresholdUsesEnv(t *testing.T) {
 	t.Setenv(StartFailureBackoffLadderEnv, "")
 	t.Setenv(StartFailureBlockThresholdEnv, "2")
-	if got := startFailureBlockThreshold(); got != 2 {
-		t.Fatalf("startFailureBlockThreshold() = %d, want env override 2", got)
+	m := &Manager{}
+	if got := m.resolveStartFailureBlockThreshold(); got != 2 {
+		t.Fatalf("resolveStartFailureBlockThreshold() = %d, want env override 2", got)
 	}
 
-	m := &Manager{}
 	a := newStartFailureAgent("supervisor")
 	now := time.Now()
 	m.markStartFailureLocked(a, StartFailureLoginRequired, "copilot: not logged in", now)
@@ -134,11 +138,157 @@ func TestStartFailureThresholdUsesEnv(t *testing.T) {
 func TestStartFailureBackoffLadderUsesEnvAndCaps(t *testing.T) {
 	t.Setenv(StartFailureBlockThresholdEnv, "")
 	t.Setenv(StartFailureBackoffLadderEnv, "2s,7s")
-	if got := startFailureBackoffDelay(1); got != 2*time.Second {
-		t.Fatalf("startFailureBackoffDelay(1) = %v, want 2s", got)
+	m := &Manager{}
+	ladder := m.resolveStartFailureBackoffLadder()
+	if got := startFailureBackoffDelay(ladder, 1); got != 2*time.Second {
+		t.Fatalf("startFailureBackoffDelay(ladder, 1) = %v, want 2s", got)
 	}
-	if got := startFailureBackoffDelay(3); got != 7*time.Second {
-		t.Fatalf("startFailureBackoffDelay(3) = %v, want capped 7s", got)
+	if got := startFailureBackoffDelay(ladder, 3); got != 7*time.Second {
+		t.Fatalf("startFailureBackoffDelay(ladder, 3) = %v, want capped 7s", got)
+	}
+}
+
+// ── invalid tuning values are rejected loudly (#555) ───────────────────────
+
+// The runbook sends operators at these two env vars mid-incident. A typo used
+// to arm the default silently while the operator believed the override took
+// (#555), so an explicit invalid value must be an error naming the variable,
+// the rejected value and the accepted shape — the contract every other
+// operator-facing knob here already holds (CRUX_LOG_LEVEL,
+// CRUX_CHECKOUT_MAX_BYTES).
+func TestParseStartFailureBlockThresholdRejectsInvalid(t *testing.T) {
+	for _, v := range []string{"three", "0", "-1", "2.5"} {
+		n, err := parseStartFailureBlockThreshold(v)
+		if err == nil {
+			t.Errorf("parseStartFailureBlockThreshold(%q) accepted an invalid value", v)
+			continue
+		}
+		if n != 0 {
+			t.Errorf("parseStartFailureBlockThreshold(%q) = %d alongside an error, want 0", v, n)
+		}
+		for _, want := range []string{StartFailureBlockThresholdEnv, v, "positive integer"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("parseStartFailureBlockThreshold(%q) error %q does not name %q", v, err, want)
+			}
+		}
+	}
+}
+
+func TestParseStartFailureBackoffLadderRejectsInvalid(t *testing.T) {
+	// One bad entry poisons the whole ladder: half a ladder would pace the
+	// first retries at the operator's tightened rungs and then fall off a
+	// cliff to defaults, which is worse to reason about than either whole.
+	for _, v := range []string{"1m,bogus", "0s,5m", "-1m", "2s,,7s", "faster"} {
+		ladder, err := parseStartFailureBackoffLadder(v)
+		if err == nil {
+			t.Errorf("parseStartFailureBackoffLadder(%q) accepted an invalid value", v)
+			continue
+		}
+		if ladder != nil {
+			t.Errorf("parseStartFailureBackoffLadder(%q) returned a ladder alongside an error, want nil", v)
+		}
+		for _, want := range []string{StartFailureBackoffLadderEnv, v, "positive Go durations"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("parseStartFailureBackoffLadder(%q) error %q does not name %q", v, err, want)
+			}
+		}
+	}
+}
+
+// Empty stays silent on purpose: an unset knob is the ordinary case and must
+// not warn, so the default path is byte-for-byte what it was.
+func TestParseStartFailureTuningEmptyKeepsDefaultSilently(t *testing.T) {
+	if n, err := parseStartFailureBlockThreshold(""); err != nil || n != startFailureBlockThresholdDefault {
+		t.Errorf("parseStartFailureBlockThreshold(\"\") = (%d, %v), want (default, nil)", n, err)
+	}
+	if ladder, err := parseStartFailureBackoffLadder(""); err != nil || !reflect.DeepEqual(ladder, startFailureBackoffLadderDefault) {
+		t.Errorf("parseStartFailureBackoffLadder(\"\") = (%v, %v), want (default, nil)", ladder, err)
+	}
+}
+
+// The resolve helpers are what the failure path reads: an invalid value falls
+// back to the default AND warns through the manager's logger, once per
+// distinct bad value — not on every recorded failure, which is what the
+// repeated-error selfreport trips on.
+func TestResolveStartFailureTuningWarnsOncePerInvalidValue(t *testing.T) {
+	var buf bytes.Buffer
+	m := &Manager{logger: slog.New(slog.NewTextHandler(&buf, nil))}
+	t.Setenv(StartFailureBlockThresholdEnv, "three")
+	t.Setenv(StartFailureBackoffLadderEnv, "1m,bogus")
+
+	if got := m.resolveStartFailureBlockThreshold(); got != startFailureBlockThresholdDefault {
+		t.Errorf("threshold = %d for invalid env value, want the default", got)
+	}
+	if ladder := m.resolveStartFailureBackoffLadder(); !reflect.DeepEqual(ladder, startFailureBackoffLadderDefault) {
+		t.Errorf("ladder = %v for invalid env value, want the default", ladder)
+	}
+
+	out := buf.String()
+	for _, want := range []string{
+		"level=WARN",
+		StartFailureBlockThresholdEnv, "three",
+		StartFailureBackoffLadderEnv, "1m,bogus",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("WARN output %q does not name %q", out, want)
+		}
+	}
+
+	// Second read of the same bad values: the fallback still holds, the WARN
+	// does not repeat.
+	m.resolveStartFailureBlockThreshold()
+	m.resolveStartFailureBackoffLadder()
+	if got := strings.Count(buf.String(), "level=WARN"); got != 2 {
+		t.Errorf("recorded %d WARNs after re-reading the same invalid values, want 2 (one per variable)", got)
+	}
+
+	// A DIFFERENT bad value is a different finding and warns again.
+	t.Setenv(StartFailureBlockThresholdEnv, "0")
+	if got := m.resolveStartFailureBlockThreshold(); got != startFailureBlockThresholdDefault {
+		t.Errorf("threshold = %d for a second invalid value, want the default", got)
+	}
+	if got := strings.Count(buf.String(), "level=WARN"); got != 3 {
+		t.Errorf("a new bad value did not warn again: %d WARNs total, want 3", got)
+	}
+}
+
+// A manager with no logger (tests, an embedder that passed none) must fall
+// back to the default without panicking on the rejection.
+func TestResolveStartFailureTuningNilLoggerStaysSilent(t *testing.T) {
+	m := &Manager{}
+	t.Setenv(StartFailureBlockThresholdEnv, "three")
+	t.Setenv(StartFailureBackoffLadderEnv, "1m,bogus")
+	if got := m.resolveStartFailureBlockThreshold(); got != startFailureBlockThresholdDefault {
+		t.Errorf("threshold = %d for invalid env value, want the default", got)
+	}
+	if ladder := m.resolveStartFailureBackoffLadder(); !reflect.DeepEqual(ladder, startFailureBackoffLadderDefault) {
+		t.Errorf("ladder = %v for invalid env value, want the default", ladder)
+	}
+}
+
+// markStartFailureLocked is the production reader: with a bad threshold set,
+// the default threshold still governs blocking — the rejection changes the
+// noise, never the behaviour.
+func TestMarkStartFailureKeepsDefaultBehaviourOnInvalidEnv(t *testing.T) {
+	var buf bytes.Buffer
+	m := &Manager{logger: slog.New(slog.NewTextHandler(&buf, nil))}
+	t.Setenv(StartFailureBlockThresholdEnv, "bogus")
+	t.Setenv(StartFailureBackoffLadderEnv, "")
+	a := newStartFailureAgent("supervisor")
+	now := time.Now()
+
+	for i := 1; i < startFailureBlockThresholdDefault; i++ {
+		_, blocked := m.markStartFailureLocked(a, StartFailureLoginRequired, "copilot: not logged in", now.Add(time.Duration(i)*time.Hour))
+		if blocked {
+			t.Fatalf("blocked after %d failures with the default threshold in force", i)
+		}
+	}
+	m.markStartFailureLocked(a, StartFailureLoginRequired, "copilot: not logged in", now.Add(time.Duration(startFailureBlockThresholdDefault)*time.Hour))
+	if !a.StartBlocked {
+		t.Fatal("invalid env value weakened the default block threshold")
+	}
+	if !strings.Contains(buf.String(), "level=WARN") {
+		t.Error("markStartFailureLocked recorded failures without warning about the invalid tuning value")
 	}
 }
 
@@ -214,7 +364,7 @@ func TestClearStartFailureRetiresTheWholeRecord(t *testing.T) {
 	m := &Manager{}
 	a := newStartFailureAgent("architect")
 	now := time.Now()
-	for i := 0; i < startFailureBlockThreshold(); i++ {
+	for i := 0; i < m.resolveStartFailureBlockThreshold(); i++ {
 		m.markStartFailureLocked(a, StartFailureLoginRequired, "copilot: not logged in", now.Add(time.Duration(i)*time.Hour))
 	}
 	if !a.StartBlocked || a.LastError == "" {
@@ -302,7 +452,7 @@ func TestNotRunningReasonNamesRepeatedFailure(t *testing.T) {
 	a := newStartFailureAgent("supervisor")
 	a.State = StateFailed
 	now := time.Now()
-	for i := 0; i < startFailureBlockThreshold(); i++ {
+	for i := 0; i < m.resolveStartFailureBlockThreshold(); i++ {
 		m.markStartFailureLocked(a, StartFailureLoginRequired, "copilot: not logged in", now.Add(time.Duration(i)*time.Hour))
 	}
 
@@ -338,7 +488,7 @@ func TestSnapshotCarriesStartFailureRecord(t *testing.T) {
 	m := &Manager{}
 	a := newStartFailureAgent("supervisor")
 	now := time.Now()
-	for i := 0; i < startFailureBlockThreshold(); i++ {
+	for i := 0; i < m.resolveStartFailureBlockThreshold(); i++ {
 		m.markStartFailureLocked(a, StartFailureCredentialRejected, "bob: API key rejected (401)", now.Add(time.Duration(i)*time.Hour))
 	}
 
@@ -350,8 +500,8 @@ func TestSnapshotCarriesStartFailureRecord(t *testing.T) {
 	if !snap.StartBlocked {
 		t.Error("snapshot lost StartBlocked")
 	}
-	if snap.StartFailureCount != startFailureBlockThreshold() {
-		t.Errorf("snapshot StartFailureCount = %d, want %d", snap.StartFailureCount, startFailureBlockThreshold())
+	if snap.StartFailureCount != m.resolveStartFailureBlockThreshold() {
+		t.Errorf("snapshot StartFailureCount = %d, want %d", snap.StartFailureCount, m.resolveStartFailureBlockThreshold())
 	}
 	if snap.StartBackoffUntil.IsZero() {
 		t.Error("snapshot lost StartBackoffUntil")
