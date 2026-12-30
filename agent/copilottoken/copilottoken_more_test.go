@@ -370,3 +370,17 @@ func TestWriteDurableToken_Error(t *testing.T) {
 		t.Error("missing parent dir should error")
 	}
 }
+
+func TestReadDurableTokenRoundTripAndMissing(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "durable")
+	if _, err := ReadDurableToken(path); err == nil {
+		t.Fatal("missing durable file: want an error")
+	}
+	if err := os.WriteFile(path, []byte("gho_plain"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ReadDurableToken(path)
+	if err != nil || got != "gho_plain" {
+		t.Fatalf("ReadDurableToken = %q, %v; want gho_plain", got, err)
+	}
+}

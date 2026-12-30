@@ -389,3 +389,16 @@ func TestBlockingPromptKey_ClaudeAutoModeNoticeNotLiveAfterEnter(t *testing.T) {
 		t.Fatal("notice matched for a backend that does not render it")
 	}
 }
+
+func TestShowsBlockingPromptPerBackend(t *testing.T) {
+	pane := "Confirm folder trust\n1. Yes\n2. No\n"
+	if !ShowsBlockingPrompt("copilot", pane) {
+		t.Error("copilot trust prompt not recognised for copilot")
+	}
+	if ShowsBlockingPrompt("claude", pane) {
+		t.Error("copilot trust prompt must not match the claude backend")
+	}
+	if ShowsBlockingPrompt("copilot", "$ ls\n") {
+		t.Error("plain shell pane matched a blocking prompt")
+	}
+}
