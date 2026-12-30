@@ -52,7 +52,11 @@ func collectSharedPoolEvictionCauses(t *testing.T, reader *sdkmetric.ManualReade
 				if len(attrs) != 1 || attrs[0].Key != attrSharedPoolEvictionCause {
 					t.Fatalf("eviction point carries attributes %v, want exactly cause", attrs)
 				}
-				counts[dp.Attributes.Value(attrSharedPoolEvictionCause)] += dp.Value
+				cause, ok := dp.Attributes.Value(attrSharedPoolEvictionCause)
+				if !ok {
+					t.Fatalf("eviction point carries attributes %v, want a %s attribute", attrs, attrSharedPoolEvictionCause)
+				}
+				counts[cause.AsString()] += dp.Value
 			}
 		}
 	}
