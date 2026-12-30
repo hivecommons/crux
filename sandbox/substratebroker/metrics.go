@@ -149,27 +149,40 @@ func serveInstrumented(w http.ResponseWriter, r *http.Request, next http.Handler
 	kind := route(r)
 	ctx, span := otel.Tracer(instrumentationName).Start(r.Context(), "broker", trace.WithSpanKind(trace.SpanKindServer))
 	rec := &statusRecorder{ResponseWriter: w}
+	// A handler panic unwinds through here (net/http recovers it further up),
+	// so the span and the counters are recorded in a defer and the request is
+	// counted as a 5xx, as serve/metrics.go does; the panic then continues
+	// untouched so net/http keeps aborting the connection.
+	returned := false
+	defer func() {
+		status := rec.status
+		if status == 0 {
+			status = http.StatusOK
+		}
+		panicked := !returned
+		if panicked {
+			status = http.StatusInternalServerError
+		}
+		code := refusalCode(status)
+		attrs := []attribute.KeyValue{
+			attrRoute.String(kind),
+			attrStatusClass.String(statusClass(status)),
+			attrCode.String(code),
+		}
+		if panicked {
+			span.SetStatus(codes.Error, "handler panic")
+		} else if status >= http.StatusInternalServerError {
+			span.SetStatus(codes.Error, code)
+		}
+		span.SetName("broker." + kind)
+		span.SetAttributes(attrs...)
+		span.End()
+
+		opt := metric.WithAttributes(attrs...)
+		m := globalRequestMetrics()
+		m.duration.Record(ctx, time.Since(start).Seconds(), opt)
+		m.requests.Add(ctx, 1, opt)
+	}()
 	next(rec, r.WithContext(ctx))
-
-	status := rec.status
-	if status == 0 {
-		status = http.StatusOK
-	}
-	code := refusalCode(status)
-	attrs := []attribute.KeyValue{
-		attrRoute.String(kind),
-		attrStatusClass.String(statusClass(status)),
-		attrCode.String(code),
-	}
-	if status >= http.StatusInternalServerError {
-		span.SetStatus(codes.Error, code)
-	}
-	span.SetName("broker." + kind)
-	span.SetAttributes(attrs...)
-	span.End()
-
-	opt := metric.WithAttributes(attrs...)
-	m := globalRequestMetrics()
-	m.duration.Record(ctx, time.Since(start).Seconds(), opt)
-	m.requests.Add(ctx, 1, opt)
+	returned = true
 }
