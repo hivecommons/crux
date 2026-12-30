@@ -173,3 +173,26 @@ func TestChainedTunnelLiteralAndOptOut(t *testing.T) {
 		t.Fatalf("upstream proxy saw %d CONNECTs, want 1 with the guard lifted", cp.targets.Load())
 	}
 }
+
+// TestResolveChainedDestinationIsTheProcessResolver pins the default
+// chainedResolve seam every other test here substitutes away — the
+// #28742-port's own suite never called it, so crux's per-function coverage gate
+// (crux#587) scored resolveChainedDestination 0%. It must hand its context to
+// the process resolver — a cancelled context fails the lookup before anything
+// is asked — and answer a hosts-file name offline, the lookup the guard's
+// chainedDestinationResolveTimeout rides on in production.
+func TestResolveChainedDestinationIsTheProcessResolver(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := resolveChainedDestination(ctx, "localhost"); err == nil {
+		t.Fatal("err = nil, want an error — a cancelled context must fail the default resolver before any lookup")
+	}
+
+	addrs, err := resolveChainedDestination(context.Background(), "localhost")
+	if err != nil {
+		t.Fatalf("localhost: err = %v, want nil — a hosts-file name resolves without the network", err)
+	}
+	if len(addrs) == 0 {
+		t.Fatal("localhost resolved to no addresses, want at least one")
+	}
+}
