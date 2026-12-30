@@ -283,9 +283,10 @@ func (b *routerBridge) do(ctx context.Context, ref *substrateapi.ObjectRef, meth
 	}
 	// Join the in-actor bridge's server span to the caller's trace
 	// (hivecommons/crux#599): inject the W3C trace context (traceparent,
-	// baggage) the registered propagator carries into the request headers.
-	// A no-op without an active span or a registered propagator: the request
-	// is byte-for-byte what it was before.
+	// baggage) the registered propagator carries into the request headers,
+	// matching the server-side extraction in sandbox/substratebridge's
+	// serveInstrumented. A no-op without an active span or a registered
+	// propagator: the request is byte-for-byte what it was before.
 	otel.GetTextMapPropagator().Inject(req.Context(), propagation.HeaderCarrier(req.Header))
 	resp, err := (&http.Client{Transport: transport}).Do(req)
 	if err != nil {

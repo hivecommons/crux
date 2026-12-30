@@ -17,6 +17,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
+
 	"github.com/hivecommons/crux/config"
 	"github.com/hivecommons/crux/egressmark"
 	"github.com/hivecommons/crux/posture"
@@ -639,6 +642,13 @@ func (l *Launcher) bridgeDo(ctx context.Context, method, url, token string, body
 		return 0, err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
+	// Join the bridge's server span to the caller's trace
+	// (hivecommons/crux#599): inject the W3C trace context (traceparent,
+	// baggage) the registered propagator carries into the request headers,
+	// matching the server-side extraction in sandbox/substratebridge's
+	// serveInstrumented. A no-op without an active span or a registered
+	// propagator: the request is byte-for-byte what it was before.
+	otel.GetTextMapPropagator().Inject(req.Context(), propagation.HeaderCarrier(req.Header))
 	client := l.BridgeClient
 	if client == nil {
 		client = &http.Client{Transport: &http.Transport{DialContext: egressmark.Dialer(requestTimeout).DialContext, DisableKeepAlives: true}}

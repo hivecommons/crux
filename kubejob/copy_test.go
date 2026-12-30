@@ -12,6 +12,11 @@ import (
 	"testing"
 	"time"
 
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/hivecommons/crux/posture"
 	"github.com/hivecommons/crux/sandbox/substratebridge"
 )
@@ -515,5 +520,59 @@ func TestRefuseCopyOutsideRuntimeClass(t *testing.T) {
 		if err := refuseCopyOutsideRuntimeClass(c.hive, c.job); (err != nil) != c.refused {
 			t.Errorf("refuseCopyOutsideRuntimeClass(%q, %q) = %v, want refused=%v", c.hive, c.job, err, c.refused)
 		}
+	}
+}
+
+// bridgeDo joins the kick server's span to the caller's trace
+// (hivecommons/crux#599): a request sent while a span is active carries the
+// caller's traceparent, which the kick server's extraction turns into one
+// trace. Without an active span the request carries no traceparent, exactly
+// as before.
+func TestBridgeDoInjectsCallerTraceContext(t *testing.T) {
+	hdrCh := make(chan http.Header, 2)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hdrCh <- r.Header.Clone()
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+	l := newLauncher(srv, copyOptions())
+
+	tp := sdktrace.NewTracerProvider()
+	prevTP := otel.GetTracerProvider()
+	otel.SetTracerProvider(tp)
+	prevProp := otel.GetTextMapPropagator()
+	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}, propagation.Baggage{}))
+	t.Cleanup(func() {
+		otel.SetTracerProvider(prevTP)
+		otel.SetTextMapPropagator(prevProp)
+		_ = tp.Shutdown(context.Background())
+	})
+
+	ctx, span := tp.Tracer("test").Start(context.Background(), "kubejob-caller")
+	code, err := l.bridgeDo(ctx, http.MethodPost, srv.URL+substratebridge.PathDone, "token", nil, nil)
+	span.End()
+	if err != nil || code != http.StatusNoContent {
+		t.Fatalf("bridgeDo: status %d, err %v", code, err)
+	}
+	hdr := <-hdrCh
+	sc := trace.SpanContextFromContext(otel.GetTextMapPropagator().Extract(context.Background(), propagation.HeaderCarrier(hdr)))
+	if !sc.IsValid() {
+		t.Fatalf("bridge request carried no traceparent: %v", hdr)
+	}
+	if got := sc.TraceID(); got != span.SpanContext().TraceID() {
+		t.Errorf("injected trace ID = %s, want the caller's %s", got, span.SpanContext().TraceID())
+	}
+	if got := sc.SpanID(); got != span.SpanContext().SpanID() {
+		t.Errorf("injected span ID = %s, want the caller's %s", got, span.SpanContext().SpanID())
+	}
+
+	// Without an active span the request is byte-for-byte what it was: no
+	// traceparent header.
+	code, err = l.bridgeDo(context.Background(), http.MethodPost, srv.URL+substratebridge.PathDone, "token", nil, nil)
+	if err != nil || code != http.StatusNoContent {
+		t.Fatalf("spanless bridgeDo: status %d, err %v", code, err)
+	}
+	if got := (<-hdrCh).Get("traceparent"); got != "" {
+		t.Errorf("spanless request carries traceparent %q", got)
 	}
 }

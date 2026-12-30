@@ -27,6 +27,7 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/propagation"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -420,13 +421,15 @@ func TestRouterBridgeDrivesTheBridgeProtocol(t *testing.T) {
 }
 
 // The bridge request joins the in-actor bridge's server span to the caller's
-// trace: sent while a span is active, it carries the caller's traceparent
-// (hivecommons/crux#599), which the bridge's server-side extraction from
-// hivecommons/crux#239 turns into one trace across the process border.
-// Without an active span the request carries no traceparent, exactly as
-// before.
+// trace (hivecommons/crux#599): sent while a span is active, it carries the
+// caller's traceparent, and the bridge's server-side extraction (the Extract
+// in sandbox/substratebridge's serveInstrumented) makes the bridge's server
+// span a child of the caller's, in one trace across the process border.
+// Without an active span the request carries no traceparent and the bridge's
+// server span stays a root span, exactly as before.
 func TestRouterBridgeInjectsTraceContext(t *testing.T) {
-	tp := sdktrace.NewTracerProvider()
+	rec := tracetest.NewSpanRecorder()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec))
 	prevTP := otel.GetTracerProvider()
 	otel.SetTracerProvider(tp)
 	prevProp := otel.GetTextMapPropagator()
@@ -454,6 +457,7 @@ func TestRouterBridgeInjectsTraceContext(t *testing.T) {
 	}
 	span.End()
 
+	// The wire side: the request carried the caller's traceparent.
 	sc := trace.SpanContextFromContext(otel.GetTextMapPropagator().Extract(context.Background(), propagation.HeaderCarrier(cr.innerHeader)))
 	if !sc.IsValid() {
 		t.Fatalf("bridge request carried no traceparent: %v", cr.innerHeader)
@@ -465,14 +469,50 @@ func TestRouterBridgeInjectsTraceContext(t *testing.T) {
 		t.Errorf("injected span ID = %s, want the caller's %s", got, span.SpanContext().SpanID())
 	}
 
-	// Without an active span the request is byte-for-byte what it was: no
-	// traceparent header.
+	// The server side: the bridge's span joined the caller's trace as a
+	// child of the caller's span.
+	served := serverSpans(rec, "bridge.workspace_put")
+	if len(served) != 1 {
+		t.Fatalf("bridge server spans = %d, want 1", len(served))
+	}
+	if got := served[0].SpanContext().TraceID(); got != span.SpanContext().TraceID() {
+		t.Errorf("bridge server span trace ID = %s, want the caller's %s", got, span.SpanContext().TraceID())
+	}
+	if got := served[0].Parent().SpanID(); got != span.SpanContext().SpanID() {
+		t.Errorf("bridge server span parent = %s, want the caller's %s", got, span.SpanContext().SpanID())
+	}
+
+	// Without an active span the request is byte-for-byte what it was — no
+	// traceparent header — and the bridge's server span is its own root
+	// trace, exactly as before.
 	if err := b.Push(context.Background(), ref, local); err != nil {
 		t.Fatalf("Push: %v", err)
 	}
 	if got := cr.innerHeader.Get("traceparent"); got != "" {
 		t.Errorf("spanless request carries traceparent %q", got)
 	}
+	served = serverSpans(rec, "bridge.workspace_put")
+	if len(served) != 2 {
+		t.Fatalf("bridge server spans = %d, want 2", len(served))
+	}
+	if served[1].Parent().IsValid() {
+		t.Errorf("spanless bridge server span has parent %s, want a root span", served[1].Parent().SpanID())
+	}
+	if served[1].SpanContext().TraceID() == span.SpanContext().TraceID() {
+		t.Error("spanless bridge server span shares the caller's trace, want its own root trace")
+	}
+}
+
+// serverSpans returns the ended spans recorded by rec that serve a bridge or
+// kick route, in the order they ended.
+func serverSpans(rec *tracetest.SpanRecorder, name string) []sdktrace.ReadOnlySpan {
+	var out []sdktrace.ReadOnlySpan
+	for _, s := range rec.Ended() {
+		if s.Name() == name {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 func TestRouterBridgeErrors(t *testing.T) {

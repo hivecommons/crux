@@ -9,6 +9,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -161,7 +162,16 @@ func route(r *http.Request) string {
 func serveInstrumented(surface string, w http.ResponseWriter, r *http.Request, next http.HandlerFunc) {
 	start := time.Now()
 	kind := route(r)
-	ctx, span := otel.Tracer(instrumentationName).Start(r.Context(), surface, trace.WithSpanKind(trace.SpanKindServer))
+	// Correlate with the caller's trace (hivecommons/crux#599): extract the
+	// W3C trace context (traceparent, baggage) from the inbound headers
+	// before starting the server span, so a tracing-enabled caller's request
+	// and the bridge's span land in one trace — the mirror of the Inject the
+	// host-side bridge clients (sandbox/substrate_client.go, kubejob/copy.go)
+	// write into every bridge request. A no-op without a traceparent header
+	// or a registered propagator: the span stays a root span exactly as
+	// before.
+	rctx := otel.GetTextMapPropagator().Extract(r.Context(), propagation.HeaderCarrier(r.Header))
+	ctx, span := otel.Tracer(instrumentationName).Start(rctx, surface, trace.WithSpanKind(trace.SpanKindServer))
 	rec := &statusRecorder{ResponseWriter: w}
 	next(rec, r.WithContext(ctx))
 
