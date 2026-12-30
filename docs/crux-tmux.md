@@ -39,6 +39,15 @@ last session. Killing or restarting the Manager does not touch the sessions.
 Each session is also reachable by pluk directly, over its
 [control socket](session-control.md).
 
+Both programs take the same pane geometry, applied when the session is
+created: 500 columns by 50 rows, the width overridable with
+`HIVE_TMUX_PANE_WIDTH` on the process that runs the Manager — a value that is
+not a positive integer falls back to the 500-column default. The width is wide
+on purpose: the agent CLI truncates its tool-call lines to the pane it sees,
+and no capture can recover what was never emitted (the reasoning and the
+override's details are in
+[tmux history retention](tmux-history-retention.md)).
+
 `crux-tmux list-commands` prints the supported commands and flags. Formats,
 options, buffers, `-F` conditionals and error texts follow tmux 3.x as far as
 Crux and Hive use them.
