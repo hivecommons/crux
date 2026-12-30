@@ -745,9 +745,9 @@ func (m *Manager) restoreExistingSessionMonitorLocked(ctx context.Context, agent
 	}
 	agentCtx, cancel := context.WithCancel(ctx)
 	agent.cancel = cancel
-	go m.pollTmuxOutputForAgent(agent, agentCtx)
+	agent.trackLaunchGoroutine(func() { m.pollTmuxOutputForAgent(agent, agentCtx) })
 	if backendHasBlockingPrompts(agent.effectiveBackend()) {
-		go m.watchForTrustPromptForAgent(agent, agentCtx)
+		agent.trackLaunchGoroutine(func() { m.watchForTrustPromptForAgent(agent, agentCtx) })
 	}
 }
 

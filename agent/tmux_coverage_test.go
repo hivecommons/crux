@@ -62,8 +62,12 @@ func forceSharedUID(t *testing.T, m *Manager, name string) {
 // have actually observed the cancellation and returned. Those goroutines read
 // process env (via exec.Command / exec.LookPath) on their poll ticks, so if
 // they leaked past the test they would race a subsequent t.Setenv("PATH", ...)
-// env restore. Waiting past one poll interval (3s) drains them deterministically
-// before the test's env-restore cleanup runs (defer runs before t.Cleanup).
+// env restore. The drain is OBSERVED (#557): every launch goroutine is
+// registered with the agent's launch WaitGroup (trackLaunchGoroutine), and
+// deliverStartupKick aborts its readiness waits on the cancelled launch
+// context, so waiting on the WaitGroup under a bounded timeout drains them
+// deterministically — the old unconditional 5s sleep paid 51 tests × 5s ≈ 255s
+// per OS for what completes in well under a second.
 func cleanupAgent(t *testing.T, m *Manager, name string) {
 	t.Helper()
 	m.mu.Lock()
@@ -72,17 +76,26 @@ func cleanupAgent(t *testing.T, m *Manager, name string) {
 		agent.cancel()
 	}
 	m.mu.Unlock()
-	if ok {
-		_ = m.tmuxCmd(agent, "kill-session", "-t", agent.tmuxSession).Run()
+	if !ok {
+		return
 	}
-	// Drain launch goroutines before the test finishes. The startup-kick
-	// goroutine (deliverStartupKick) is not ctx-aware and, once the session is
-	// gone, polls waitForCLIReadyForAgent every 2s until its deadline — each tick
-	// exec's tmux (an env read) which would race TestMain's PATH restore at
-	// binary teardown. Launch tests use readyStub so the ❯ marker lets that
-	// goroutine deliver and return within a couple of ticks; wait past that.
-	time.Sleep(5 * time.Second)
+	_ = m.tmuxCmd(agent, "kill-session", "-t", agent.tmuxSession).Run()
+	// Drain launch goroutines before the test finishes (see the comment
+	// above). A timeout is a leak, not a reason to wait longer: say so in the
+	// log (visible under go test -v) rather than blind-sleeping past it —
+	// TestMain's teardownTestProcesses still fails the run on leaked tmux
+	// processes.
+	if !agent.waitLaunchDrain(cleanupAgentDrainTimeout) {
+		t.Logf("cleanupAgent: %s launch goroutines still running %s after cancellation (leaked?)", name, cleanupAgentDrainTimeout)
+	}
 }
+
+// cleanupAgentDrainTimeout bounds how long cleanupAgent waits for the agent's
+// launch goroutines to return after cancellation. The shrunk test pacing
+// (TestMain) polls readiness at 100-250ms, so a healthy drain lands three
+// orders of magnitude below this; the bound only swallows scheduler jitter
+// on a loaded CI runner.
+const cleanupAgentDrainTimeout = 2 * time.Second
 
 // overrideStub rewrites an existing stub binary in the global stubBinDir (which
 // TestMain already placed on PATH) so it prints firstLine then reads stdin,

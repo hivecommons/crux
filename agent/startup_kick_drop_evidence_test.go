@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bytes"
+	"context"
 	"log/slog"
 	"strings"
 	"testing"
@@ -39,7 +40,7 @@ func TestDeliverStartupKick_CLINeverReadyLogsPaneEvidence(t *testing.T) {
 	ft.capturePane = func(*AgentProcess) string { return pane }
 	ft.captureVisiblePane = func(*AgentProcess) string { return pane }
 
-	m.deliverStartupKick(agent, "bootstrap", agent.launchGen)
+	m.deliverStartupKick(context.Background(), agent, "bootstrap", agent.launchGen)
 
 	out := buf.String()
 	if !strings.Contains(out, "startup kick dropped: CLI never became ready") {
@@ -87,7 +88,7 @@ func TestDeliverStartupKick_WidePaneKeepsNewestLines(t *testing.T) {
 	ft.capturePane = func(*AgentProcess) string { return pane }
 	ft.captureVisiblePane = func(*AgentProcess) string { return pane }
 
-	m.deliverStartupKick(agent, "bootstrap", agent.launchGen)
+	m.deliverStartupKick(context.Background(), agent, "bootstrap", agent.launchGen)
 
 	out := buf.String()
 	if !strings.Contains(out, failure) {

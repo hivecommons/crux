@@ -526,11 +526,25 @@ func samePaneCapture(a, b []string) bool {
 // waitForCLIReadyForAgent polls the agent's tmux pane (using its socket)
 // until the CLI shows its ready prompt or the timeout expires.
 func (m *Manager) waitForCLIReadyForAgent(agent *AgentProcess) bool {
+	return m.waitForCLIReadyForAgentUnless(agent, nil)
+}
+
+// waitForCLIReadyForAgentUnless is waitForCLIReadyForAgent with an abort
+// predicate, consulted once per poll tick (the same contract as
+// waitForInputPromptForAgentUnless): when it reports true the wait returns
+// false at once instead of running out cliReadyTimeout. deliverStartupKick
+// passes its launch context's cancellation so a stopped or relaunched agent
+// releases the goroutine instead of polling a dead session to the deadline
+// (#557). A nil predicate never aborts.
+func (m *Manager) waitForCLIReadyForAgentUnless(agent *AgentProcess, abort func() bool) bool {
 	deadline := time.After(cliReadyTimeout)
 	ticker := time.NewTicker(cliReadyPollInterval)
 	defer ticker.Stop()
 
 	for {
+		if abort != nil && abort() {
+			return false
+		}
 		select {
 		case <-deadline:
 			return false

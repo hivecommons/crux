@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -241,7 +242,7 @@ func TestDeliverStartupKick_BobReceivesKick(t *testing.T) {
 	requirePaneShows(t, session, bobInputPlaceholder)
 
 	const prompt = "bootstrap: go find work"
-	m.deliverStartupKick(agent, prompt, 1)
+	m.deliverStartupKick(context.Background(), agent, prompt, 1)
 
 	if agent.LastKick == nil {
 		t.Fatal("bob must receive its startup kick; LastKick is nil " +
@@ -299,7 +300,7 @@ func TestDeliverStartupKick_PausedAgentNotKicked(t *testing.T) {
 			// state check — not a timeout — is what stops delivery.
 			paneInject(t, tc.session, "goose is ready")
 
-			m.deliverStartupKick(agent, "bootstrap prompt", 1)
+			m.deliverStartupKick(context.Background(), agent, "bootstrap prompt", 1)
 
 			if agent.LastKick != nil {
 				t.Error("a paused agent must not receive a startup kick")

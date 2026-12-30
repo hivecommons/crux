@@ -328,22 +328,22 @@ func (m *Manager) launchInTmux(ctx context.Context, agent *AgentProcess) error {
 
 		agentCtx, cancel := context.WithCancel(ctx)
 		agent.cancel = cancel
-		go m.pollTmuxOutputForAgent(agent, agentCtx)
+		agent.trackLaunchGoroutine(func() { m.pollTmuxOutputForAgent(agent, agentCtx) })
 
 		if backendHasBlockingPrompts(backend) {
-			go m.watchForTrustPromptForAgent(agent, agentCtx)
+			agent.trackLaunchGoroutine(func() { m.watchForTrustPromptForAgent(agent, agentCtx) })
 		}
 		if isInference && !headless {
 			// The surviving pane may be parked on a consent screen (e.g.
 			// the hub restarted while the CLI awaited consent). The marker
 			// check above cannot tell the difference, so re-arm dismissal;
 			// it exits quickly once the main prompt is visible.
-			go m.dismissInferencePrompts(agent)
+			agent.trackLaunchGoroutine(func() { m.dismissInferencePrompts(agent) })
 		}
 		if agent.startupLaunchQueued {
 			agent.startupKickInFlight = true
 			agent.startupKickGen = agent.launchGen
-			go m.deliverStartupKick(agent, "", agent.launchGen)
+			agent.trackLaunchGoroutine(func() { m.deliverStartupKick(agentCtx, agent, "", agent.launchGen) })
 		}
 		return nil
 	}
@@ -448,7 +448,7 @@ func (m *Manager) launchInTmux(ctx context.Context, agent *AgentProcess) error {
 	}
 
 	if isInference && !headless {
-		go m.dismissInferencePrompts(agent)
+		agent.trackLaunchGoroutine(func() { m.dismissInferencePrompts(agent) })
 	}
 
 	now := time.Now()
@@ -480,10 +480,10 @@ func (m *Manager) launchInTmux(ctx context.Context, agent *AgentProcess) error {
 
 	agentCtx, cancel := context.WithCancel(ctx)
 	agent.cancel = cancel
-	go m.pollTmuxOutputForAgent(agent, agentCtx)
+	agent.trackLaunchGoroutine(func() { m.pollTmuxOutputForAgent(agent, agentCtx) })
 
 	if backendHasBlockingPrompts(backend) {
-		go m.watchForTrustPromptForAgent(agent, agentCtx)
+		agent.trackLaunchGoroutine(func() { m.watchForTrustPromptForAgent(agent, agentCtx) })
 	}
 
 	// Drain startup-time kicks once the CLI is ready — fire-and-forget, same
@@ -493,7 +493,7 @@ func (m *Manager) launchInTmux(ctx context.Context, agent *AgentProcess) error {
 	if deferredStartupKick != "" || agent.startupLaunchQueued {
 		agent.startupKickInFlight = true
 		agent.startupKickGen = agent.launchGen
-		go m.deliverStartupKick(agent, deferredStartupKick, agent.launchGen)
+		agent.trackLaunchGoroutine(func() { m.deliverStartupKick(agentCtx, agent, deferredStartupKick, agent.launchGen) })
 	}
 
 	if agent.Config.CavemanMode != "" {

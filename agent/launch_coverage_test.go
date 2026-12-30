@@ -88,8 +88,11 @@ func TestStart_InferenceCLIAlreadyRunning(t *testing.T) {
 	// ctx. cleanupAgent can kill the pane before that goroutine's first poll,
 	// leaving it polling an empty pane until its timeout — 60s by default,
 	// long past this test and into the next test that reuses "hive-cxa".
-	// Bound it well inside cleanupAgent's 5s drain.
-	m.promptDismissTimeout = 2 * time.Second
+	// The dismissal goroutine is tracked by the launch drain, so cleanupAgent
+	// now WAITS for it (bounded by cleanupAgentDrainTimeout, 2s); bound its
+	// timeout well inside that so the drain observes its return, not its
+	// deadline.
+	m.promptDismissTimeout = 1 * time.Second
 
 	m.mu.RLock()
 	agent := m.agents["cxa"]

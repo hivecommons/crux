@@ -622,8 +622,19 @@ const startupKickDropPaneTailRunes = 1000
 // time means the agent was relaunched while we waited (the new launch owns
 // its own startup kick, so this one is stale and dropped). That restart or
 // stop drop is expected and logged at Info so it is not self-reported.
-func (m *Manager) deliverStartupKick(agent *AgentProcess, prompt string, gen int) {
-	if !m.waitForCLIReadyForAgent(agent) {
+//
+// ctx is the per-launch context: when it is cancelled (stop, relaunch, or
+// teardown retiring this launch generation) both readiness waits abort at
+// their next tick and the kick is dropped on the same Info path as the
+// generation mismatch, rather than polling a dead session until its timeouts
+// run out (#557).
+func (m *Manager) deliverStartupKick(ctx context.Context, agent *AgentProcess, prompt string, gen int) {
+	aborted := launchAborted(ctx)
+	if !m.waitForCLIReadyForAgentUnless(agent, aborted) {
+		if aborted() {
+			m.dropStartupKickCancelled(agent, gen)
+			return
+		}
 		// Unlike the input-prompt wait, the CLI-ready wait dumps no pane, so
 		// without this excerpt the agent_pane_timeout self-report carried only
 		// name/session/trigger and could not say why the CLI never started
@@ -636,7 +647,11 @@ func (m *Manager) deliverStartupKick(agent *AgentProcess, prompt string, gen int
 		m.clearStartupKickInFlight(agent, gen)
 		return
 	}
-	if !m.waitForInputPromptForAgent(agent) {
+	if !m.waitForInputPromptForAgentUnless(agent, aborted) {
+		if aborted() {
+			m.dropStartupKickCancelled(agent, gen)
+			return
+		}
 		m.logger.Warn("startup kick dropped: CLI never reached input prompt",
 			"name", agent.Name, "session", agent.tmuxSession, "trigger", "startup")
 		m.recordStartupKickFailure(agent, gen, fmt.Errorf("agent %s CLI never reached input prompt for startup kick", agent.Name))
@@ -701,6 +716,17 @@ func (m *Manager) deliverStartupKick(agent *AgentProcess, prompt string, gen int
 	if fromQueue {
 		removeDeferredMentionKickLocked(agent, trigger)
 	}
+}
+
+// dropStartupKickCancelled closes out a startup kick whose launch context was
+// cancelled while it waited for readiness — the agent was stopped, relaunched
+// or torn down, so the drop is expected, not a failure: it logs at Info (like
+// the generation-mismatch drop, so it is not self-reported) and clears the
+// in-flight flag without charging a kick failure to the next launch.
+func (m *Manager) dropStartupKickCancelled(agent *AgentProcess, gen int) {
+	m.logger.Info("startup kick dropped: agent restarted or stopped while waiting",
+		"name", agent.Name, "trigger", "startup")
+	m.clearStartupKickInFlight(agent, gen)
 }
 
 // recordStartupKickFailure ignores work invalidated by a newer launch.

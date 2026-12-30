@@ -376,5 +376,5 @@ func (m *Manager) dismissConsentIfStuck(name string) {
 		m.logger.Info("agent still on consent screen, re-running prompt dismissal",
 			"name", name, "stuck_seconds", int(stuckFor.Seconds()))
 	}
-	go m.dismissInferencePrompts(agent)
+	agent.trackLaunchGoroutine(func() { m.dismissInferencePrompts(agent) })
 }

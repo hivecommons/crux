@@ -34,7 +34,7 @@ func TestDeliverStartupKick_DroppedStopped(t *testing.T) {
 	agent.launchGen = 0
 	// Render a ready prompt so the wait gates pass quickly.
 	paneInject(t, session, "goose is ready")
-	m.deliverStartupKick(agent, "prompt", 0)
+	m.deliverStartupKick(context.Background(), agent, "prompt", 0)
 	if agent.LastKick != nil {
 		t.Error("startup kick to a stopped agent should be dropped")
 	}
@@ -55,7 +55,7 @@ func TestDeliverStartupKick_DroppedGenMismatch(t *testing.T) {
 	agent.launchGen = 5
 	paneInject(t, session, "goose is ready")
 	// Pass a stale generation (0 != 5) -> dropped.
-	m.deliverStartupKick(agent, "prompt", 0)
+	m.deliverStartupKick(context.Background(), agent, "prompt", 0)
 	if agent.LastKick != nil {
 		t.Error("startup kick with stale generation should be dropped")
 	}
@@ -77,7 +77,7 @@ func TestDeliverStartupKick_RestartDropIsNotWarn(t *testing.T) {
 	agent.State = StateRunning
 	agent.launchGen = 5
 	paneInject(t, session, "goose is ready")
-	m.deliverStartupKick(agent, "prompt", 0)
+	m.deliverStartupKick(context.Background(), agent, "prompt", 0)
 	out := buf.String()
 	if !strings.Contains(out, "agent restarted or stopped while waiting") {
 		t.Fatalf("drop was not logged: %q", out)
@@ -105,7 +105,7 @@ func TestDeliverStartupKick_StaleGenerationDoesNotClearCurrentDrain(t *testing.T
 	paneInject(t, session, "goose is ready")
 	requirePaneShows(t, session, "goose is ready")
 
-	m.deliverStartupKick(agent, "stale bootstrap prompt", 1)
+	m.deliverStartupKick(context.Background(), agent, "stale bootstrap prompt", 1)
 
 	m.mu.RLock()
 	inFlight := agent.startupKickInFlight
@@ -174,7 +174,7 @@ func TestDeliverStartupKick_Delivered(t *testing.T) {
 	// delivery path under test. Same pattern as
 	// TestDeliverStartupKick_BobReceivesKick (#4871).
 	requirePaneShows(t, session, "goose is ready")
-	m.deliverStartupKick(agent, "bootstrap prompt", 3)
+	m.deliverStartupKick(context.Background(), agent, "bootstrap prompt", 3)
 	if agent.LastKick == nil {
 		t.Error("startup kick should be delivered on matching generation")
 	}
@@ -210,7 +210,7 @@ func TestSendKickDuringStartupQueueDeliveredAfterLaunch(t *testing.T) {
 	agent.startupKickGen = 1
 	m.mu.Unlock()
 
-	m.deliverStartupKick(agent, "bootstrap prompt", 1)
+	m.deliverStartupKick(context.Background(), agent, "bootstrap prompt", 1)
 
 	if agent.LastKick == nil {
 		t.Fatal("deferred startup kick was not delivered after launch")
@@ -337,7 +337,7 @@ func TestSendKickDuringStartupKickInFlightReplacesBootstrap(t *testing.T) {
 
 	paneInject(t, session, "goose is ready")
 	requirePaneShows(t, session, "goose is ready")
-	m.deliverStartupKick(agent, "bootstrap prompt", 2)
+	m.deliverStartupKick(context.Background(), agent, "bootstrap prompt", 2)
 
 	if agent.LastKick == nil {
 		t.Fatal("deferred kick was not delivered")
@@ -375,7 +375,7 @@ func TestDeliverStartupKickPrefersDeferredMentionOverCadence(t *testing.T) {
 
 	paneInject(t, session, "goose is ready")
 	requirePaneShows(t, session, "goose is ready")
-	m.deliverStartupKick(agent, "bootstrap prompt", 2)
+	m.deliverStartupKick(context.Background(), agent, "bootstrap prompt", 2)
 
 	m.mu.RLock()
 	defer m.mu.RUnlock()

@@ -282,7 +282,15 @@ type AgentProcess struct {
 	tmuxSession     string
 	tmuxSocket      string
 	cancel          context.CancelFunc
-	forceRelaunch   bool
+	// launchWG counts this agent's live launch goroutines (the poller, trust
+	// watcher, startup-kick delivery and inference prompt dismissal spawned
+	// by launch/restore). Teardown waits on it — via waitLaunchDrain — to
+	// observe those goroutines actually returning after their context is
+	// cancelled, instead of sleeping past a poll interval and hoping (#557).
+	// Nothing in production blocks on it, so Add is never racing a Wait at
+	// zero.
+	launchWG      sync.WaitGroup
+	forceRelaunch bool
 	// launching is set true under m.mu while Start runs this agent's launch
 	// with m.mu RELEASED (so a slow /data NFS write or a hung MITM-proxy token
 	// mint during launch cannot block AllStatuses()/the heartbeat collect() and
