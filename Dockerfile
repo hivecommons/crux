@@ -16,7 +16,13 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/crux ./cmd/crux
 
 FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
-RUN apk add --no-cache tmux ca-certificates git openssh-client bash \
+# apk upgrade before apk add: the base digest is pinned, so a package
+# fixed in the Alpine repository can still be vulnerable in the pinned
+# base image until Alpine republishes the tag (busybox 1.38.0-r9 carried
+# CVE-2026-124747, fixed in the v3.25 index, #620). Upgrading rolls every
+# installed package to the repository's fixed version.
+RUN apk upgrade --no-cache \
+ && apk add --no-cache tmux ca-certificates git openssh-client bash \
  && adduser -D -u 1000 crux
 COPY --from=build /out/crux /usr/local/bin/crux
 USER crux
