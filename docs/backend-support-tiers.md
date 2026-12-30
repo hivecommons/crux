@@ -107,10 +107,13 @@ its EXIT trap, because there any EXIT trap turns a `set -e` expansion-error
 exit from 1 into 0 (hivecommons/crux#349). The same limit applies to
 `aider`, which sources that script from `~/.bashrc`. Crux reads the version
 of `/bin/bash`, the shell it sets as `SHELL` for these routes, and on such a
-host the rows of `claude`, the inference backends and `aider` report
+host the rows of every covered backend the BASH_ENV route records —
+currently `claude`, `codex`, `pi`, `opencode`, `aider` and the inference
+backends that follow `claude` — report
 "repeat-failure check not available on this shell" instead of on, with one
-warning in the log. Bash 4 or newer is a requirement of the check on darwin
-(the keep/drop decision of
+warning in the log. The Covered rows in the table below are the authority
+as more backends gain coverage. Bash 4 or newer is a requirement of the
+check on darwin (the keep/drop decision of
 [#501](https://github.com/hivecommons/crux/issues/501), taken 2026-12-29):
 building a bash-3.2-safe recording path was dropped as unsafe (#349), and
 because the route pins `/bin/bash` rather than resolving a newer bash on
