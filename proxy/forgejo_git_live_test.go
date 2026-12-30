@@ -160,7 +160,7 @@ func TestGitThroughProxyAgainstForgejo(t *testing.T) {
 		advisor:  agent.ModeAdvisory,
 		enforced: agent.ModeIssuesAndPRs,
 	} {
-		file := modeFilePrefix + who
+		file := agent.ModeFilePath(who)
 		if err := os.WriteFile(file, []byte(mode.String()), 0o600); err != nil {
 			t.Fatal(err)
 		}
