@@ -225,7 +225,7 @@ counts every one by `reason`.
 | `canary_egress` | A canary leaked into a write, or the body could not be scanned | Treat a leak as a security incident; for an unreadable or oversized body, send a smaller one |
 | `credential_shape` | A write body looks like it holds a secret | Remove it, and rotate it if it was real |
 | `push_signoff` | A pushed commit fails the sign-off rules | Fix the sign-off the message names |
-| `push_person_pr` | A push or ref write onto a person's PR branch, or a check for that failed | Push to the agent's own branch; for a failed lookup, check GitHub access |
+| `push_person_pr` | A push or ref write onto a person's PR branch, or a check for that failed. Also a write that would create or write a branch in the reserved merge-train namespace `hive-train-pr/…` in any `refs/heads/` spelling: a push, REST `POST /git/refs`, GraphQL `createRef`, the head of a GraphQL `createPullRequest`, the branch-creation endpoints of Gitea, Forgejo and GitLab, or GitLab's commits endpoint. If the name cannot be read, the write is refused too | Push to the agent's own branch; for a failed lookup, check GitHub access. Only the merge engine writes a train's branch: push the fix to the branch of the pull request that causes the failure, and name new branches outside `hive-train-pr/` |
 | `push_guard` | The metric's code for `push_person_pr` on a lane's relayed push | As for `push_person_pr` |
 | `merge_method_label` | An agent tried to set or remove a `merge-method/*` label | A maintainer sets it |
 | `relay_target` | The request named another host or an ambiguous path (answered 400) | Fix the client's URL |
