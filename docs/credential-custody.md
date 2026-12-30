@@ -89,10 +89,13 @@ every tick of the main watchdog ticker:
    and writes the new grant atomically to the shared credentials file.
    This is the runtime holding and refreshing a long-lived secret. It is
    exactly what the "Converted" definition rules out. It is on by default.
-   `HIVE_CLAUDE_SHARED_REFRESH=off` disables it (any other spelling of
-   "disabled" — `no`, `disable`, a typo — is not accepted: the value is
-   ignored with a WARN naming the variable and the rejected value, and the
-   refresh stays on, so check the log after setting it mid-incident). The
+   `HIVE_CLAUDE_SHARED_REFRESH=off` (any case) disables it, and so does
+   every spelling `strconv.ParseBool` reads as false (`false`, `0`, `f`,
+   `FALSE`); a true spelling (`true`, `1`) is accepted and leaves it on.
+   Any other spelling of "disabled" — `no`, `disable`, a typo — is not
+   accepted: the value is ignored with a WARN naming the variable and
+   the rejected value, and the refresh stays on, so check the log after
+   setting it mid-incident. The
    `HIVE_CLAUDE_SHARED_REFRESH_LEAD` and `HIVE_CLAUDE_SHARED_REFRESH_INTERVAL`
    tuning values hold the same contract: an invalid value keeps the default
    and WARNs once. Operator-token mode (`HIVE_CLAUDE_OAUTH_TOKEN`) skips it.
