@@ -97,7 +97,10 @@ func TestManagerOnLibghostty(t *testing.T) {
 		}
 		t.Logf("server %q had already exited on its own; treating it as lost", pid)
 	}
-	testutil.Eventually(t, 10*time.Second, func() bool { return !m.tmuxSessionExistsForAgent(agent) }, "the session outlived its server")
+	testutil.Eventually(t, 10*time.Second, func() bool {
+		exists, err := m.tmuxSessionExistsForAgent(agent)
+		return err == nil && !exists
+	}, "the session outlived its server")
 	launch(m.Restart)
 	kick("second kick")
 
