@@ -9,6 +9,7 @@ import (
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/propagation"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
@@ -17,7 +18,24 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-func TestRequestMetricsAttributesStayBounded(t *testing.T) {
+// useTestTracer routes the broker tracer at an in-memory exporter for the
+// test's lifetime. serveInstrumented resolves otel.Tracer per request, so
+// swapping the global provider is enough.
+func useTestTracer(t *testing.T) *tracetest.InMemoryExporter {
+	t.Helper()
+	exp := tracetest.NewInMemoryExporter()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exp))
+	prev := otel.GetTracerProvider()
+	otel.SetTracerProvider(tp)
+	t.Cleanup(func() {
+		otel.SetTracerProvider(prev)
+		_ = tp.Shutdown(context.Background())
+	})
+	return exp
+}
+
+func useTestMetrics(t *testing.T) *sdkmetric.ManualReader {
+	t.Helper()
 	reader := sdkmetric.NewManualReader()
 	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
 	m := newRequestMetrics(mp.Meter(instrumentationName))
@@ -27,6 +45,11 @@ func TestRequestMetricsAttributesStayBounded(t *testing.T) {
 		globalRequestMetrics = prev
 		_ = mp.Shutdown(context.Background())
 	})
+	return reader
+}
+
+func TestRequestMetricsAttributesStayBounded(t *testing.T) {
+	reader := useTestMetrics(t)
 
 	var reg Registry
 	h := newTestHandler(t, &reg, nil)
@@ -82,22 +105,6 @@ func TestRequestMetricsAttributesStayBounded(t *testing.T) {
 	if points == 0 {
 		t.Fatal("no data points recorded")
 	}
-}
-
-// useTestTracer routes the broker tracer at an in-memory exporter for the
-// test's lifetime. serveInstrumented resolves otel.Tracer per request, so
-// swapping the global provider is enough.
-func useTestTracer(t *testing.T) *tracetest.InMemoryExporter {
-	t.Helper()
-	exp := tracetest.NewInMemoryExporter()
-	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exp))
-	prev := otel.GetTracerProvider()
-	otel.SetTracerProvider(tp)
-	t.Cleanup(func() {
-		otel.SetTracerProvider(prev)
-		_ = tp.Shutdown(context.Background())
-	})
-	return exp
 }
 
 // useTestPropagator registers the same composite propagator telemetry.Init
@@ -159,4 +166,53 @@ func TestServerSpanContinuesCallerTrace(t *testing.T) {
 	if spans[1].SpanContext.TraceID() == remote.TraceID() {
 		t.Error("span without traceparent shares the caller's trace, want its own root trace")
 	}
+}
+
+// net/http recovers a handler panic above serveInstrumented, so the span and
+// the counters must be recorded while the panic unwinds, and the panic must
+// still propagate (hivecommons/crux#600).
+func TestPanickingHandlerIsRecordedAs5xx(t *testing.T) {
+	exp := useTestTracer(t)
+	reader := useTestMetrics(t)
+
+	var recovered any
+	func() {
+		defer func() { recovered = recover() }()
+		serveInstrumented(httptest.NewRecorder(),
+			httptest.NewRequest(http.MethodPost, PushPath, nil),
+			func(http.ResponseWriter, *http.Request) { panic("boom") })
+	}()
+	if recovered != "boom" {
+		t.Fatalf("recovered = %v, want the handler's panic re-raised", recovered)
+	}
+	if got := collectStatusClasses(t, reader); len(got) != 1 || got[0] != statusClass5xx {
+		t.Errorf("status classes = %v, want [%s]", got, statusClass5xx)
+	}
+	spans := exp.GetSpans()
+	if len(spans) != 1 {
+		t.Fatalf("spans = %d, want the panicking request's span ended", len(spans))
+	}
+	if spans[0].Status.Code != codes.Error {
+		t.Errorf("span status = %v, want error", spans[0].Status.Code)
+	}
+}
+
+func collectStatusClasses(t *testing.T, reader *sdkmetric.ManualReader) []string {
+	t.Helper()
+	var rm metricdata.ResourceMetrics
+	if err := reader.Collect(context.Background(), &rm); err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	var classes []string
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			if sum, ok := m.Data.(metricdata.Sum[int64]); ok {
+				for _, dp := range sum.DataPoints {
+					class, _ := dp.Attributes.Value(attrStatusClass)
+					classes = append(classes, class.AsString())
+				}
+			}
+		}
+	}
+	return classes
 }

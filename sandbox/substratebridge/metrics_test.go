@@ -8,6 +8,7 @@ import (
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/propagation"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
@@ -15,6 +16,22 @@ import (
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"go.opentelemetry.io/otel/trace"
 )
+
+// useTestTracer routes the bridge tracer at an in-memory exporter for the
+// test's lifetime. serveInstrumented resolves otel.Tracer per request, so
+// swapping the global provider is enough.
+func useTestTracer(t *testing.T) *tracetest.InMemoryExporter {
+	t.Helper()
+	exp := tracetest.NewInMemoryExporter()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exp))
+	prev := otel.GetTracerProvider()
+	otel.SetTracerProvider(tp)
+	t.Cleanup(func() {
+		otel.SetTracerProvider(prev)
+		_ = tp.Shutdown(context.Background())
+	})
+	return exp
+}
 
 func useTestMetrics(t *testing.T) *sdkmetric.ManualReader {
 	t.Helper()
@@ -86,22 +103,6 @@ func TestRequestMetricsAttributesStayBounded(t *testing.T) {
 	}
 }
 
-// useTestTracer routes the bridge tracer at an in-memory exporter for the
-// test's lifetime. serveInstrumented resolves otel.Tracer per request, so
-// swapping the global provider is enough.
-func useTestTracer(t *testing.T) *tracetest.InMemoryExporter {
-	t.Helper()
-	exp := tracetest.NewInMemoryExporter()
-	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exp))
-	prev := otel.GetTracerProvider()
-	otel.SetTracerProvider(tp)
-	t.Cleanup(func() {
-		otel.SetTracerProvider(prev)
-		_ = tp.Shutdown(context.Background())
-	})
-	return exp
-}
-
 // useTestPropagator registers the same composite propagator telemetry.Init
 // does, so extraction runs as it does once a host enables tracing.
 func useTestPropagator(t *testing.T) {
@@ -166,4 +167,64 @@ func TestServerSpanContinuesCallerTrace(t *testing.T) {
 			exp.Reset()
 		})
 	}
+}
+
+// net/http recovers a handler panic above serveInstrumented, so the span and
+// the counters must be recorded while the panic unwinds, and the panic must
+// still propagate (hivecommons/crux#600). Both surfaces route through the
+// same serveInstrumented.
+func TestPanickingHandlerIsRecordedAs5xx(t *testing.T) {
+	exp := useTestTracer(t)
+	reader := useTestMetrics(t)
+
+	for _, surface := range []string{surfaceBridge, surfaceKick} {
+		var recovered any
+		func() {
+			defer func() { recovered = recover() }()
+			serveInstrumented(surface, httptest.NewRecorder(),
+				httptest.NewRequest(http.MethodGet, PathHealth, nil),
+				func(http.ResponseWriter, *http.Request) { panic("boom") })
+		}()
+		if recovered != "boom" {
+			t.Fatalf("%s: recovered = %v, want the handler's panic re-raised", surface, recovered)
+		}
+	}
+	classes := collectStatusClasses(t, reader)
+	if len(classes) != 2 {
+		t.Fatalf("status classes = %v, want one 5xx point per surface", classes)
+	}
+	for _, class := range classes {
+		if class != statusClass5xx {
+			t.Errorf("status class = %q, want %q", class, statusClass5xx)
+		}
+	}
+	spans := exp.GetSpans()
+	if len(spans) != 2 {
+		t.Fatalf("spans = %d, want both surfaces' panicking requests ended", len(spans))
+	}
+	for _, span := range spans {
+		if span.Status.Code != codes.Error {
+			t.Errorf("span status = %v, want error", span.Status.Code)
+		}
+	}
+}
+
+func collectStatusClasses(t *testing.T, reader *sdkmetric.ManualReader) []string {
+	t.Helper()
+	var rm metricdata.ResourceMetrics
+	if err := reader.Collect(context.Background(), &rm); err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	var classes []string
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			if sum, ok := m.Data.(metricdata.Sum[int64]); ok {
+				for _, dp := range sum.DataPoints {
+					class, _ := dp.Attributes.Value(attrStatusClass)
+					classes = append(classes, class.AsString())
+				}
+			}
+		}
+	}
+	return classes
 }
