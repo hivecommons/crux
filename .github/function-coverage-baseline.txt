@@ -1,0 +1,33 @@
+# Function-coverage baseline for .github/scripts/coverage-function-floors.sh
+# (crux#587).
+#
+# One entry per function the scored suites leave below its floor, as
+#   <import-path>/<file>.go:<funcName> <measured figure>% # <why, and the issue tracking it>
+# keyed by file and function name, so an entry survives code moving within
+# its file. A below-floor function without an entry fails the function-
+# coverage step in the coverage job; an entry whose function has climbed
+# above its floor is reported as a cleanup hint. Fix the residue rather than
+# baselining it whenever you can, and keep the entries sorted by key.
+#
+# The figures are the gate's own (the Linux union of the rest and agent
+# lanes' profiles). Two classes live here:
+#   - untested error branches inside a package that passes its per-package
+#     floor (the #526/#527/#587 class) — close them with error-path tests
+#     and drop the entry
+#   - helpers whose own package's suite never calls them but other
+#     packages' suites do (the lanes cannot use -coverpkg: it changes the
+#     coverage lines the per-package gate parses) — give them own-suite
+#     tests and drop the entry
+# crux/agent/sessionbackend's tagged PTY error paths (libghostty.go,
+# libghostty_pane.go) are below this gate's reach: the tagged build's
+# profile is not scored here, and keystore's injection-seam temp-file
+# branches sit inside functions whose figures stay above the floor — both
+# keep their per-package floor comments in coverage-floors.sh.
+
+github.com/hivecommons/crux/checkout/checkout.go:CanUse 0.0% # 0% in checkout's own suite; the serve and cli suites exercise it (cross-package, #587)
+github.com/hivecommons/crux/checkout/checkout.go:Delete 80.0% # worktree- and record-removal failure branches unreached: a dropped error return would report success over a worktree still on disk (#587)
+github.com/hivecommons/crux/checkout/checkout.go:PrefixMatches 0.0% # 0% in checkout's own suite; the serve and cli suites exercise it (cross-package, #587)
+github.com/hivecommons/crux/checkout/checkout.go:ValidateRepoURL 0.0% # 0% in checkout's own suite; the serve and cli suites exercise it (cross-package, #587)
+github.com/hivecommons/crux/checkout/checkout.go:newID 75.0% # random-ID failure branch unreached; measured exactly at the floor (#587)
+github.com/hivecommons/crux/checkout/store.go:appendIndex 70.0% # index.jsonl audit-trail open/write failure branch unreached; close it the way #526/#527 closed the keystore residue (#587)
+github.com/hivecommons/crux/cmd/crux/main.go:main 0.0% # process entry point; run() is tested in-process (hive #13536, #14138)

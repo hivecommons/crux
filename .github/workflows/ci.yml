@@ -2,9 +2,9 @@ name: CI
 
 # Crux is developed here (hivecommons/hive#23890). This CI is the gate for
 # the module: it builds, vets, tests and serves on its own, with per-package
-# coverage floors, govulncheck, gosec, golangci-lint, action-pin resolution,
-# exact version pins on the tools the installer actions download, and
-# shellcheck over the bash gate scripts.
+# and per-function coverage floors, govulncheck, gosec, golangci-lint,
+# action-pin resolution, exact version pins on the tools the installer
+# actions download, and shellcheck over the bash gate scripts.
 
 on:
   push:
@@ -84,18 +84,27 @@ jobs:
         # (#248): a test that never runs must not read as green. The macOS
         # leg's log gets its own name: the gates score it apart from the
         # Linux one (#453).
+        #
+        # -coverprofile writes the same runs' block-level profile next to
+        # the log (crux#587): the coverage job merges the two lanes' profiles
+        # into a union and scores per-function floors over it. The flag does
+        # not change the coverage lines above — only -coverpkg would, and it
+        # is deliberately not used for that reason.
         env:
           TEST_LOG: ${{ runner.os == 'macOS' && 'test-rest-darwin.log' || 'test-rest.log' }}
+          COVER_PROFILE: ${{ runner.os == 'macOS' && 'cover-rest-darwin.profile' || 'cover-rest.profile' }}
         run: |
           # shellcheck disable=SC2046
-          go test -short -race -count=1 -timeout 20m -cover -v $(go list ./... | grep -v '/agent$') 2>&1 | tee "$TEST_LOG"
+          go test -short -race -count=1 -timeout 20m -cover -coverprofile="$COVER_PROFILE" -v $(go list ./... | grep -v '/agent$') 2>&1 | tee "$TEST_LOG"
           exit "${PIPESTATUS[0]}"
       - name: Upload test log for the coverage gate
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-log-rest${{ runner.os == 'macOS' && '-darwin' || '' }}
-          path: test-rest*.log
+          path: |
+            test-rest*.log
+            cover-rest*.profile
           if-no-files-found: error
           retention-days: 1
 
@@ -172,21 +181,29 @@ jobs:
         # tmuxAvailable capability gate stays permissive by design; only
         # setup failures become fatal. -v feeds the skip-accounting gate in
         # the coverage job (#248) without changing the coverage lines.
+        # -coverprofile feeds the per-function coverage gate (crux#587),
+        # like the rest lane's; the two lanes' profiles are merged into one
+        # union there, so the packages both lanes run (agent/tmux,
+        # agent/sessionbackend) count either lane's coverage.
         env:
           HIVE_TEST_REQUIRE_BEHAVIOURAL: '1'
           TEST_LOG: ${{ runner.os == 'macOS' && 'test-agent-darwin.log' || 'test-agent.log' }}
+          COVER_PROFILE: ${{ runner.os == 'macOS' && 'cover-agent-darwin.profile' || 'cover-agent.profile' }}
         run: |
-          go test -short -race -count=1 -timeout 35m -cover -v ./agent/... 2>&1 | tee "$TEST_LOG"
+          go test -short -race -count=1 -timeout 35m -cover -coverprofile="$COVER_PROFILE" -v ./agent/... 2>&1 | tee "$TEST_LOG"
           exit "${PIPESTATUS[0]}"
       - name: Upload test log for the coverage gate
         # One artifact name per leg. The gates score each platform's logs in
         # a run of their own, so a darwin figure never merges into the Linux
-        # worst-state score (#453).
+        # worst-state score (#453). The profile rides along for the same
+        # reason (scored apart when a darwin function gate follows, #453).
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-log-agent${{ runner.os == 'macOS' && '-darwin' || '' }}
-          path: test-agent*.log
+          path: |
+            test-agent*.log
+            cover-agent*.profile
           if-no-files-found: error
           retention-days: 1
 
@@ -409,6 +426,10 @@ jobs:
     # sessionbackend is scored conservatively across both denominators.
     # The same downloaded logs also feed the test-skip gate (#248): a skip reads
     # as ok to the floors, so skips are diffed against .github/test-skip-baseline.txt.
+    # The rest and agent lanes' cover profiles (cover-*.profile) ride in the
+    # same artifacts and feed the per-function coverage gate (crux#587): a
+    # package can sit well above its floor while one function carries
+    # concentrated untested residue, which the package figure never shows.
     # The macOS legs' logs (*-darwin.log) are the only ones that compile the
     # darwin and !linux files, so both gates run a second time over them alone,
     # with GOOS=darwin (#453).
@@ -445,6 +466,20 @@ jobs:
         # whose skips must not hide behind the other lanes' green. Stale
         # baseline entries are reported as cleanup hints, not failures.
         run: bash .github/scripts/check-test-skips.sh logs/test-rest.log logs/test-agent.log logs/test-libghostty.log
+      - name: Function-coverage gate self-test
+        run: bash .github/scripts/test-coverage-function-floors.sh
+      - name: Check per-function coverage against the floors
+        # crux#587: the per-package floors above score one figure per
+        # package, so untested error branches can hide inside the tolerated
+        # residue (#526, #527, and the checkout residue #587 was filed on).
+        # This gate merges the two Linux lanes' -coverprofile artifacts into
+        # a union and scores `go tool cover -func` over it: a function below
+        # its floor (75% by default) needs an entry naming its measured
+        # figure and a tracking issue in
+        # .github/function-coverage-baseline.txt. Linux profiles only, the
+        # #453 pattern — the darwin legs' profiles are uploaded alongside so
+        # a darwin run of this gate is a script change, not a workflow one.
+        run: bash .github/scripts/coverage-function-floors.sh logs/cover-rest.profile logs/cover-agent.profile
       - name: Check per-package coverage on darwin
         # Same floors, on the macOS legs' own denominator (#453).
         run: GOOS=darwin bash .github/scripts/coverage-floors.sh logs/test-rest-darwin.log logs/test-agent-darwin.log

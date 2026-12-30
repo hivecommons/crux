@@ -58,7 +58,13 @@ Recorded v6 back-ports:
    ⚠️ breaking. Say why the change is needed and how you checked it, and
    link the issue (`Fixes #n` or `Refs #n`).
 5. CI is the gate: build, vet, `go test -short -race`, the per-package
-   coverage floors in `.github/scripts/coverage-floors.sh`, the test-skip
+   coverage floors in `.github/scripts/coverage-floors.sh`, the per-function
+   coverage floors in `.github/scripts/coverage-function-floors.sh` (a
+   function the scored suites leave below 75% — untested error branches
+   hiding inside a passing package's residue, crux#587 — needs an entry in
+   `.github/function-coverage-baseline.txt` naming its measured figure and
+   a tracking issue; fix the residue rather than baselining it whenever you
+   can), the test-skip
    accounting in `.github/scripts/check-test-skips.sh` (a test that skips
    in a lane needs a justified entry in
    `.github/test-skip-baseline.txt`, or in
