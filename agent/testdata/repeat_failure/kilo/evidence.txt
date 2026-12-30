@@ -1,0 +1,5 @@
+# kilo --version
+7.5.6
+# stub provider: one bash call, ls /nonexistent
+# records.jsonl written by Hive's BASH_ENV route: kilo run
+{"agent":"rf-harness","backend":"kilo","time":"2026-12-30T04:43:58+00:00","raw_command":"ls /nonexistent","exit_code":2,"failed":true,"route":"bash_env"}

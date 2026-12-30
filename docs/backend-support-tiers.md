@@ -108,8 +108,8 @@ exit from 1 into 0 (hivecommons/crux#349). The same limit applies to
 `aider`, which sources that script from `~/.bashrc`. Crux reads the version
 of `/bin/bash`, the shell it sets as `SHELL` for these routes, and on such a
 host the rows of every covered backend the BASH_ENV route records —
-currently `claude`, `goose`, `codex`, `pi`, `opencode`, `aider` and the
-inference backends that follow `claude` — report
+currently `claude`, `goose`, `codex`, `pi`, `opencode`, `kilo`, `aider` and
+the inference backends that follow `claude` — report
 "repeat-failure check not available on this shell" instead of on, with one
 warning in the log. The Covered rows in the table below are the authority
 as more backends gain coverage. Bash 4 or newer is a requirement of the
@@ -168,7 +168,7 @@ row here differs from the code.
 | `agy` | `agy-turn` `run_command` steps (headless launch only; the TUI launch has none) | Not covered: route built, but no committed real-run harness evidence yet (C4): agy 1.4.0 needs a Google login no harness can provide (tried 2026-10-27: `authentication required`) and takes no stub model provider | None | n/a | [#474](https://github.com/hivecommons/crux/issues/474) |
 | `cline` | `cline-turn` `run_commands` results (`content_end`), exit status from `Command exited with code N` | Not covered: route built, but no committed real-run harness evidence yet (C4): cline-turn refuses to trust the workspace on cline 3.0.77 — its pre-launch canary turn verified Cline runs the workspace's own hooks and plugins once trusted ([#504](https://github.com/hivecommons/crux/issues/504), option B) — so no real turn can start until a Cline CLI that suppresses workspace extensions is installed | None | n/a | [#474](https://github.com/hivecommons/crux/issues/474) |
 | `opencode` | BASH_ENV (neutral) with `SHELL=/bin/bash` (opencode runs each command in `$SHELL -c`, so only a bash SHELL reads BASH_ENV) | Covered | stub-provider harness `run.sh` (`opencode run`), `opencode --version`: opencode v2.5.1 | safeguard unavailable | — |
-| `kilo` | BASH_ENV (neutral) with `SHELL=/bin/bash` | Not covered: BASH_ENV route installed while the check is on, but no committed real-run harness evidence yet (C4) | None | n/a | [#474](https://github.com/hivecommons/crux/issues/474) |
+| `kilo` | BASH_ENV (neutral) with `SHELL=/bin/bash` (kilo runs each command in `$SHELL -c`, so only a bash SHELL reads BASH_ENV; with SHELL unset it resolves a bash itself) | Covered | stub-provider harness `run.sh` (`kilo run`), `kilo --version`: 7.5.6 | safeguard unavailable | — |
 | `muse` | Hive reads the session logs (`$XDG_DATA_HOME/muse/sessions/*/*/*/*/session.jsonl`): `bash` call in `assistant_tool_calls_committed`, `exit_code` in its `tool_result_batch_committed` result | Covered | real-run `session.jsonl` (`run.sh`, stub provider), `muse --version`: Muse Code 1.4.1 (1.4.1-R4503.1) | `bash` `assistant_tool_calls_committed` / `tool_result_batch_committed` | — |
 | `omp` | Hive-owned `tool_result` extension (`--extension`), `details.exitCode` | Covered | stub-provider harness `run.sh`, `omp --version`: omp/18.13.1 | safeguard unavailable | — |
 | `openhands` | Hive reads the saved conversation events (`~/.openhands/conversations/*/events`): `terminal` `ObservationEvent` (`observation.exit_code`) | Covered | real-run saved events (`run.sh`, stub provider), `openhands --version`: OpenHands CLI 1.16.0 | `terminal` `ActionEvent` / `ObservationEvent` | — |
