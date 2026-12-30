@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/hivecommons/crux"
 	"github.com/hivecommons/crux/agent"
@@ -299,7 +300,8 @@ func (p *GitHubProxy) rewriteGitHubAuth(req *http.Request, agentName string) {
 		return
 	}
 	if p.agentTokenSource == nil {
-		p.logger.Warn("proxy auth injection enabled but no token source wired — forwarding without credentials", "agent", agentName, "injected", false)
+		p.warnAuthInjection(authWarnCauseNoSource, agentName,
+			"proxy auth injection enabled but no token source wired — forwarding without credentials")
 		return
 	}
 	token, ok := p.agentTokenSource(agentName)
@@ -308,7 +310,8 @@ func (p *GitHubProxy) rewriteGitHubAuth(req *http.Request, agentName string) {
 		// has not (yet) delivered for this agent — e.g. the hive restarted and
 		// the in-memory registry is empty until the next launch/refresh mint.
 		// Fail loud (upstream 401) rather than borrow any other credential.
-		p.logger.Warn("proxy auth injection: no hub-held token for identified agent — forwarding without credentials (check the per-agent mint lane)", "agent", agentName, "injected", false)
+		p.warnAuthInjection(authWarnCauseNoToken, agentName,
+			"proxy auth injection: no hub-held token for identified agent — forwarding without credentials (check the per-agent mint lane)")
 		return
 	}
 
@@ -331,7 +334,54 @@ func (p *GitHubProxy) rewriteGitHubAuth(req *http.Request, agentName string) {
 		// token scheme, identical to what gh sends.
 		req.Header.Set("Authorization", "token "+token)
 	}
+	// A token was attached: re-arm this agent's no-credential WARNs so a
+	// later relapse warns at once instead of waiting out the window (#553).
+	p.rearmAuthInjectionWarn(agentName)
 	p.logger.Debug("proxy auth injection: scoped token attached", "agent", agentName, "injected", true)
+}
+
+// authWarnWindow bounds how often the no-credential WARNs in
+// rewriteGitHubAuth repeat for the same agent and cause while the condition
+// is sustained: the first request WARNs, the rest of the window logs at
+// Debug (#553).
+const authWarnWindow = 5 * time.Minute
+
+// The two no-credential causes in rewriteGitHubAuth. The throttle key is
+// cause+agent; agent names are bounded to the hive's configured agents, so
+// the key set cannot grow without limit.
+const (
+	authWarnCauseNoSource = "no_source"
+	authWarnCauseNoToken  = "no_token"
+)
+
+// warnAuthInjection logs one of rewriteGitHubAuth's no-credential conditions
+// at WARN on the first request per agent and cause per authWarnWindow, and at
+// Debug in between. The condition holds for every MITM'd request while it
+// lasts — the registry-empty window after a hive restart, an agent whose mint
+// lane is broken — and rewriteGitHubAuth runs on the hottest path in the
+// system (every agent GitHub request, reads included), so an unthrottled WARN
+// here floods the feed WARN consumers watch (#553). This is the
+// toolResultWarned pattern (one line per agent and cause,
+// hivecommons/hive#22885) with a timeoutWarnAt-style window as the floor for
+// sustained conditions.
+func (p *GitHubProxy) warnAuthInjection(cause, agentName, msg string) {
+	key := cause + "\x00" + agentName
+	now := time.Now()
+	if last, ok := p.authInjectWarnAt.Load(key); !ok || now.Sub(last.(time.Time)) >= authWarnWindow {
+		p.authInjectWarnAt.Store(key, now)
+		p.logger.Warn(msg, "agent", agentName, "injected", false)
+		return
+	}
+	p.logger.Debug(msg, "agent", agentName, "injected", false)
+}
+
+// rearmAuthInjectionWarn drops an agent's throttle entries once a token was
+// attached, so recovery and a later relapse both stay visible: the next
+// no-credential request WARNs at once instead of waiting out the window
+// (#553).
+func (p *GitHubProxy) rearmAuthInjectionWarn(agentName string) {
+	p.authInjectWarnAt.Delete(authWarnCauseNoSource + "\x00" + agentName)
+	p.authInjectWarnAt.Delete(authWarnCauseNoToken + "\x00" + agentName)
 }
 
 // injectsGitHubAuthForHost reports whether a request relayed for host may have

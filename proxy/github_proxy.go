@@ -103,6 +103,13 @@ type GitHubProxy struct {
 	// line per agent and cause rather than one per request
 	// (hivecommons/hive#22885).
 	toolResultWarned sync.Map
+	// authInjectWarnAt records, per auth-injection throttle key (cause and
+	// agent), when rewriteGitHubAuth last WARNed about a missing credential.
+	// Both no-credential conditions hold on every MITM'd request while they
+	// last, so each logs one WARN per agent and cause per authWarnWindow and
+	// drops to Debug in between; a successful injection re-arms the agent's
+	// keys (#553).
+	authInjectWarnAt sync.Map
 	// proseFilterOff turns off the agent-write dash filter
 	// (outbound_prose.go). Zero means on, so every proxy, test literals
 	// included, filters unless the operator set HIVE_AGENT_PROSE_FILTER=false.
