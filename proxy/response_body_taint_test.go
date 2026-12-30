@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestIsUntrustedBodyRESTRead(t *testing.T) {
@@ -146,7 +147,11 @@ func TestResponseBodyTaintReadReportsObserverPanic(t *testing.T) {
 
 // noteResponseBodyTaintPanic counts every absorbed panic and WARNs at most
 // once per window, so an observer that panics on every body is both visible
-// and cannot flood the log (#580).
+// and cannot flood the log (#580). The WARN carries the running total as of
+// its emission: the leading-edge throttle (allowTimeoutWarn, like every other
+// WARN it gates) emits on the burst's first panic, so a 24-panic burst logs
+// one line saying total_panics=1 while the counter holds 24 — the exposed
+// counter, not the line, is the running total.
 func TestNoteResponseBodyTaintPanicCountsAndThrottlesWarn(t *testing.T) {
 	var buf bytes.Buffer
 	p := &GitHubProxy{logger: slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))}
@@ -162,11 +167,27 @@ func TestNoteResponseBodyTaintPanicCountsAndThrottlesWarn(t *testing.T) {
 	if got := strings.Count(buf.String(), responseBodyTaintPanicMsg); got != 1 {
 		t.Fatalf("panic WARN lines = %d, want 1", got)
 	}
-	// The one WARN carries agent and path, never body content.
-	for _, want := range []string{"agent=agent-a", "path=/repos/o/r/issues/1", "total_panics=24"} {
+	// The one WARN carries agent and path, never body content, plus the
+	// running total at emission time — the burst's first panic.
+	for _, want := range []string{"agent=agent-a", "path=/repos/o/r/issues/1", "total_panics=1"} {
 		if !strings.Contains(buf.String(), want) {
 			t.Errorf("WARN is missing %s: %s", want, buf.String())
 		}
+	}
+	// Once the window has elapsed the next panic WARNs again, carrying the
+	// accumulated total, so consecutive lines show the count climbing.
+	p.timeoutWarnMu.Lock()
+	p.timeoutWarnAt[responseBodyTaintPanicMsg] = time.Now().Add(-timeoutWarnWindow - time.Second)
+	p.timeoutWarnMu.Unlock()
+	p.noteResponseBodyTaintPanic("agent-a", "/repos/o/r/issues/1")
+	if got := p.ResponseBodyTaintPanics(); got != 25 {
+		t.Fatalf("absorbed panics after the window = %d, want 25", got)
+	}
+	if got := strings.Count(buf.String(), "level=WARN"); got != 2 {
+		t.Fatalf("WARN lines after the window = %d, want 2", got)
+	}
+	if !strings.Contains(buf.String(), "total_panics=25") {
+		t.Errorf("post-window WARN is missing total_panics=25: %s", buf.String())
 	}
 }
 
