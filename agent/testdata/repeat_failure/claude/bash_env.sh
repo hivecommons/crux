@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Hive repeat-failure BASH_ENV route (hivecommons/hive#14550).
 # Written by Hive at agent launch and removed when the check is off; do not edit.
 if [[ ${BASH_VERSINFO[0]-0} -ge 4 && -n ${BASH_EXECUTION_STRING-} && ( -z ${__HIVE_RF_PID-} || ${__HIVE_RF_PID-} == "$$" ) ]]; then

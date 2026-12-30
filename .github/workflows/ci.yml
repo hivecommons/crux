@@ -657,8 +657,7 @@ jobs:
           shellcheck --version
           shellcheck -S warning .github/scripts/*.sh scripts/smoke.sh forgejwt/testdata/forgejo-live.sh \
             sandbox/substrateapi/generate.sh \
-            agent/testdata/repeat_failure/copilot/record.sh agent/testdata/repeat_failure/muse/run.sh \
-            agent/testdata/repeat_failure/omp/run.sh agent/testdata/repeat_failure/openhands/run.sh
+            agent/testdata/repeat_failure/*/*.sh
 
   smoke:
     name: smoke crux serve (${{ matrix.os }})
