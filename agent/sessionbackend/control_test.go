@@ -234,6 +234,56 @@ func TestSpawnPluk(t *testing.T) {
 	})
 }
 
+// Pins plukWatchEnv: every name on the list reaches the spawned watcher
+// with its value, and no other PLUK_* setting of the parent environment
+// does (crux#570). A knob added to the list is checked here without a
+// further edit; one missing from it fails the scrub assertion.
+func TestSpawnPlukWatchEnv(t *testing.T) {
+	eachBackend(t, func(t *testing.T, b Backend) {
+		dir := shortDir(t)
+		bin := filepath.Join(dir, "env pluk")
+		// Dumps the PLUK_* settings it ran with, then acts as a watcher.
+		script := "#!/bin/sh\nenv | grep '^PLUK_' | sort\ncat\n"
+		if err := os.WriteFile(bin, []byte(script), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]string{"PLUK_RUN_DIR": dir}
+		for _, name := range plukWatchEnv {
+			v := "v-" + strings.ToLower(name)
+			t.Setenv(name, v)
+			want[name] = v
+		}
+		// Pluk keeps these away from its own watcher; none may reach this one.
+		for _, name := range []string{"PLUK_CONTROL_TIMEOUT_MS", "PLUK_STATE_FLUSH_MS", "PLUK_NOT_A_KNOB"} {
+			t.Setenv(name, "must-not-forward")
+		}
+		s, err := SpawnPluk(b, SpawnOptions{ID: "agent", Argv: []string{"sh", "-c", "echo first-line; sleep 30"}},
+			PlukOptions{RunDir: dir, Bin: bin})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Kill()
+		log := PlukLogPath(dir, "agent")
+		eventually(t, "the event log", func() bool { return strings.Contains(readFile(log), "first-line") })
+		got := map[string]string{}
+		for _, line := range strings.Split(readFile(log), "\n") {
+			if k, v, ok := strings.Cut(line, "="); ok && strings.HasPrefix(k, "PLUK_") {
+				got[k] = v
+			}
+		}
+		for name, v := range want {
+			if got[name] != v {
+				t.Errorf("watcher env %s = %q, want %q", name, got[name], v)
+			}
+		}
+		for name := range got {
+			if _, ok := want[name]; !ok {
+				t.Errorf("watcher env carries %s, want it scrubbed", name)
+			}
+		}
+	})
+}
+
 func TestSpawnPlukRefusals(t *testing.T) {
 	b := NewTmux()
 	argv := []string{"cat"}
