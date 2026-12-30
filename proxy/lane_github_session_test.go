@@ -134,7 +134,6 @@ func TestTransparentSessionPushUnderInjection(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			p, client, server := sessionGuardProxy(t, tc.uid, true)
 			githubNear, githubFar := net.Pipe()
-			t.Cleanup(func() { _ = githubNear.Close(); _ = githubFar.Close() })
 			p.interceptDial = func(string, string, time.Duration) (net.Conn, error) { return githubNear, nil }
 			p.tunnelDial = func(host string) (net.Conn, error) {
 				t.Errorf("tunnel dialed %q: github.com must be intercepted under injection", host)
@@ -149,7 +148,23 @@ func TestTransparentSessionPushUnderInjection(t *testing.T) {
 				}
 				p.handleTransparentTLS(server, peeked)
 			}()
-			t.Cleanup(func() { _ = client.Close(); _ = server.Close(); <-done })
+			// #623: the upstream pipe ends must close BEFORE this cleanup
+			// waits on the relay goroutine. Cleanups run LIFO, so closing
+			// them in a cleanup registered up front leaves the pipes open
+			// while <-done blocks — and on the forwarded arm the relay is
+			// mid-write of the push body into the undrained net.Pipe under
+			// httpWriteTimeout (60s), so the wait sat on that whole
+			// deadline (the CONNECT harness closes its pipes before its
+			// <-done for the same reason). Closing githubNear here fails
+			// the relay's blocked body write immediately instead; a
+			// non-timeout write error is not even logged (logTimeout).
+			t.Cleanup(func() {
+				_ = client.Close()
+				_ = server.Close()
+				_ = githubNear.Close()
+				_ = githubFar.Close()
+				<-done
+			})
 
 			roots := x509.NewCertPool()
 			roots.AddCert(p.caX509)
