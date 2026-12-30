@@ -60,11 +60,15 @@ jobs:
           n=$(wc -l <<< "$pkgs")
           pkg="$INPUT_PACKAGE"
           if [ -z "$pkg" ]; then
-            week=$(( $(date -u +%s) / 604800 ))
+            # Anchored to Monday 2027-01-04 (first scheduled run), so index 0
+            # (agent) is picked first; before the anchor, stay on agent.
+            anchor=1799020800
+            week=$(( ( $(date -u +%s) - anchor ) / 604800 ))
+            [ "$week" -ge 0 ] || week=0
             pkg=$(sed -n "$(( week % n + 1 ))p" <<< "$pkgs")
           fi
           if ! [[ "$pkg" =~ ^[A-Za-z0-9_-]+$ ]] || [ ! -d "$pkg" ]; then
-            echo "::error::invalid package: $pkg"; exit 1
+            echo "::error::invalid package input"; exit 1
           fi
           echo "package=$pkg" >> "$GITHUB_OUTPUT"
       - name: Mutate package at rest
