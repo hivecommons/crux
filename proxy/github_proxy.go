@@ -334,6 +334,13 @@ type GitHubProxy struct {
 	// observation never changes, delays or blocks the response.
 	responseBodyTaint ResponseBodyTaint
 
+	// responseBodyTaintPanics counts observer panics absorbed by the taint
+	// tee (response_body_taint.go, #580). The observation runs off the relay
+	// at EOF or Close, so without this counter a host observer that panics
+	// on every body would stop taint observation for every session with no
+	// signal anywhere; read it with ResponseBodyTaintPanics.
+	responseBodyTaintPanics atomic.Uint64
+
 	githubBudget          *agentGitHubBudget
 	githubBudgetCap       func(agentName string) int
 	githubBudgetKey       func(agentName string) string

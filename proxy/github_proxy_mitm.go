@@ -691,10 +691,11 @@ func (p *GitHubProxy) proxyHTTPHostFor(client net.Conn, upstream net.Conn, host,
 		// prefix once the body has been read. The route is judged, and the
 		// observer told, the gate spelling: the restore above has already
 		// handed the forward the client's /api/v3 spelling, which these
-		// patterns do not match (#413).
+		// patterns do not match (#413). An observer panic is absorbed and
+		// counted (#580).
 		if p.responseBodyTaint != nil && agentName != internalCallerName &&
 			resp.StatusCode == http.StatusOK && isUntrustedBodyRESTRead(req.Method, gatePath) {
-			resp.Body = responseBodyTaintRead(resp.Body, agentName, gatePath, resp.Header.Get("Content-Encoding"), p.responseBodyTaint)
+			resp.Body = responseBodyTaintRead(resp.Body, agentName, gatePath, resp.Header.Get("Content-Encoding"), p.responseBodyTaint, p.noteResponseBodyTaintPanic)
 		}
 
 		if filterAgentHeaders {
