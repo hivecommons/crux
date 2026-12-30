@@ -271,14 +271,6 @@ func TestExtractAgentNameFromHeader(t *testing.T) {
 }
 
 func TestReadAgentMode(t *testing.T) {
-	tmpDir := t.TempDir()
-	defer func() {
-		// restore if needed - but since it's a const, just test via actual file
-	}()
-
-	modeFile := filepath.Join(tmpDir, "mode-test-agent")
-	os.WriteFile(modeFile, []byte("ISSUES_AND_PRS\n"), 0644)
-
 	got := readAgentMode("nonexistent-agent-xyz")
 	if got != agent.ModeAdvisory {
 		t.Errorf("missing mode file should default to ADVISORY, got %v", got)

@@ -120,7 +120,8 @@ func TestReadAgentModeFromTempFile(t *testing.T) {
 
 	os.WriteFile(modePath, []byte("ISSUES_AND_PRS\n"), 0644)
 
-	// Can't override const, but test the default path behavior
+	// Can't override the agent package's unexported agentStateDir from the
+	// proxy package, so only the default path behavior is testable here
 	got := readAgentMode(agentName)
 	// Expected: mode file not at /tmp/.hive-mode-<name>, so defaults to advisory
 	if got != agent.ModeAdvisory {
