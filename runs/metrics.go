@@ -31,11 +31,14 @@ const (
 	runsDurationMetric       = "crux.runs.duration"
 	runsOutcomeMetric        = "crux.runs.outcomes"
 	runsSignalFailuresMetric = "crux.runs.signal_append_failures"
+	runsStateWriteMetric     = "crux.runs.state_write_failures"
 )
 
 var (
 	attrRunOutcome = attribute.Key("outcome")
 	attrSignalKind = attribute.Key("kind")
+	attrErrorClass = attribute.Key("error_class")
+	attrStateWrite = attribute.Key("status")
 )
 
 // runMetrics holds the contained-run lifecycle instruments.
@@ -43,6 +46,7 @@ type runMetrics struct {
 	duration       metric.Float64Histogram
 	outcomes       metric.Int64Counter
 	signalFailures metric.Int64Counter
+	stateFailures  metric.Int64Counter
 }
 
 func newRunMetrics(meter metric.Meter) runMetrics {
@@ -55,7 +59,9 @@ func newRunMetrics(meter metric.Meter) runMetrics {
 		metric.WithDescription("Contained runs and step sessions by their terminal runstate status."))
 	signalFailures, _ := meter.Int64Counter(runsSignalFailuresMetric,
 		metric.WithDescription("Runner turn signals that could not be appended, by signal kind."))
-	return runMetrics{duration: duration, outcomes: outcomes, signalFailures: signalFailures}
+	stateFailures, _ := meter.Int64Counter(runsStateWriteMetric,
+		metric.WithDescription("Run record status writes that failed, by intended status and error class."))
+	return runMetrics{duration: duration, outcomes: outcomes, signalFailures: signalFailures, stateFailures: stateFailures}
 }
 
 var globalRunMetrics = sync.OnceValue(func() runMetrics {
@@ -80,6 +86,12 @@ func (m runMetrics) count(outcome string) {
 // signalFailed counts one runner turn signal that was not written.
 func (m runMetrics) signalFailed(kind string) {
 	m.signalFailures.Add(context.Background(), 1, metric.WithAttributes(attrSignalKind.String(kind)))
+}
+
+// stateWriteFailed counts one run record write that failed, by the status it
+// meant to record ("restarted_by" for the restart link-back) and error class.
+func (m runMetrics) stateWriteFailed(status, class string) {
+	m.stateFailures.Add(context.Background(), 1, metric.WithAttributes(attrStateWrite.String(status), attrErrorClass.String(class)))
 }
 
 // discardLogger is what a Service without a Logger writes to, so the

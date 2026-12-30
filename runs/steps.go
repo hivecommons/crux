@@ -117,13 +117,16 @@ func (s *Service) RunStep(ctx context.Context, id string, req api.StepRequest) (
 	var d detail
 	_ = json.Unmarshal(rec.Detail, &d)
 	setStatus := func(status string) {
-		_, _ = s.Store.Update(id, func(rec *runstate.Record) error {
+		_, err := s.Store.Update(id, func(rec *runstate.Record) error {
 			if runstate.Terminal(rec.Status) {
 				return nil
 			}
 			rec.Status = status
 			return nil
 		})
+		if err != nil {
+			s.stateWriteDropped(id, status, err)
+		}
 	}
 	setStatus(runstate.StatusRunning)
 	defer setStatus(runstate.StatusWaiting)

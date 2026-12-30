@@ -15,6 +15,7 @@ import (
 	"github.com/hivecommons/crux/api"
 	"github.com/hivecommons/crux/runstate"
 	"github.com/hivecommons/crux/sandbox"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 )
 
 const stepSchema = `{"type":"object","required":["verdict"],"properties":{"verdict":{"enum":["pass","fail"]}}}`
@@ -216,5 +217,50 @@ func TestReconcileClosesAWaitingSession(t *testing.T) {
 	}
 	if _, err := f.svc.RunStep(context.Background(), rec.ID, stepReq("p")); !errors.Is(err, ErrNotSession) {
 		t.Fatalf("step on a reconciled run = %v", err)
+	}
+}
+
+// A status write that fails stays fail-open but is logged and counted, so a
+// session left looking in flight is diagnosable (hivecommons/crux#522).
+func TestUnsavedStepStatusIsLoggedAndCounted(t *testing.T) {
+	reader := useTestRunMetrics(t)
+	var runDir string
+	f := newFixture(t, newFakeLauncher(func(_ context.Context, _ sandbox.LaunchSpec) (sandbox.Result, error) {
+		// A directory where the record's temp file goes fails the waiting write.
+		if err := os.Mkdir(filepath.Join(runDir, runstate.RecordName+".tmp"), 0o700); err != nil {
+			t.Error(err)
+		}
+		return sandbox.Result{Stdout: `{"verdict":"pass"}`}, nil
+	}))
+	logger, logbuf := testLogger()
+	f.svc.Logger = logger
+	run := f.session()
+	runDir = f.svc.Store.Path(run.ID)
+	if _, err := f.svc.RunStep(context.Background(), run.ID, stepReq("first")); err != nil {
+		t.Fatal(err)
+	}
+	want := `msg="crux runs: run state not saved" run=` + run.ID + " status=waiting error_class=other"
+	if !strings.Contains(logbuf.String(), want) {
+		t.Errorf("missing %q in: %s", want, logbuf.String())
+	}
+	var rm metricdata.ResourceMetrics
+	if err := reader.Collect(context.Background(), &rm); err != nil {
+		t.Fatal(err)
+	}
+	var n int64
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			if m.Name == runsStateWriteMetric {
+				for _, dp := range m.Data.(metricdata.Sum[int64]).DataPoints {
+					if len(dp.Attributes.ToSlice()) != 2 {
+						t.Errorf("attributes = %v", dp.Attributes.ToSlice())
+					}
+					n += dp.Value
+				}
+			}
+		}
+	}
+	if n != 1 {
+		t.Errorf("state write failures = %d, want 1", n)
 	}
 }

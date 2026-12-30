@@ -73,14 +73,16 @@ func (s *Service) Restart(launchCtx context.Context, caller Caller, id string, r
 	}
 	// Link back. The old record is terminal; its status does not change,
 	// so the store permits the detail update.
-	_, _ = s.Store.Update(id, func(r *runstate.Record) error {
+	if _, err := s.Store.Update(id, func(r *runstate.Record) error {
 		var od detail
 		_ = json.Unmarshal(r.Detail, &od)
 		od.RestartedBy = run.ID
 		raw, err := json.Marshal(od)
 		r.Detail = raw
 		return err
-	})
+	}); err != nil {
+		s.stateWriteDropped(id, "restarted_by", err)
+	}
 	run.RestartedFrom = id
 	return run, true, nil
 }

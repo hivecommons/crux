@@ -59,3 +59,13 @@ func signalErrorClass(err error) string {
 	}
 	return "other"
 }
+
+// stateWriteDropped reports a run record write that failed. Writes stay
+// fail-open (a status write must not kill the step) but are no longer
+// silent: a stale saved status makes Restart refuse with ErrLive
+// (hivecommons/crux#522). status is a runstate status or "restarted_by".
+func (s *Service) stateWriteDropped(id, status string, err error) {
+	class := signalErrorClass(err)
+	globalRunMetrics().stateWriteFailed(status, class)
+	s.logger().Warn("crux runs: run state not saved", "run", id, "status", status, "error_class", class)
+}
