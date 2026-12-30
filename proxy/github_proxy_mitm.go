@@ -694,7 +694,7 @@ func (p *GitHubProxy) proxyHTTPHostFor(client net.Conn, upstream net.Conn, host,
 		// patterns do not match (#413).
 		if p.responseBodyTaint != nil && agentName != internalCallerName &&
 			resp.StatusCode == http.StatusOK && isUntrustedBodyRESTRead(req.Method, gatePath) {
-			resp.Body = responseBodyTaintRead(resp.Body, agentName, gatePath, resp.Header.Get("Content-Encoding"), p.responseBodyTaint)
+			resp.Body = responseBodyTaintRead(resp.Body, agentName, gatePath, resp.Header.Get("Content-Encoding"), p.responseBodyTaint, p.noteResponseBodyTaintPanic)
 		}
 
 		if filterAgentHeaders {

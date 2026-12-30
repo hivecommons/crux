@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"log/slog"
 	"strings"
 	"testing"
 )
@@ -48,7 +49,7 @@ func TestResponseBodyTaintReadIsByteIdentical(t *testing.T) {
 	var gotAgent, gotPath, gotEnc string
 	rc := responseBodyTaintRead(io.NopCloser(bytes.NewReader(original)), "agent-a", "/repos/o/r/issues/7", "", func(agent, path, enc string, body []byte) {
 		gotAgent, gotPath, gotEnc, got = agent, path, enc, body
-	})
+	}, nil)
 	out, err := io.ReadAll(rc)
 	if err != nil {
 		t.Fatalf("read: %v", err)
@@ -69,7 +70,7 @@ func TestResponseBodyTaintReadIsByteIdentical(t *testing.T) {
 
 func TestResponseBodyTaintReadObservesOnceAtClose(t *testing.T) {
 	calls := 0
-	rc := responseBodyTaintRead(io.NopCloser(strings.NewReader("abc")), "agent-a", "/repos/o/r/pulls/1", "gzip", func(string, string, string, []byte) { calls++ })
+	rc := responseBodyTaintRead(io.NopCloser(strings.NewReader("abc")), "agent-a", "/repos/o/r/pulls/1", "gzip", func(string, string, string, []byte) { calls++ }, nil)
 	if _, err := io.ReadAll(rc); err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +84,7 @@ func TestResponseBodyTaintReadObservesOnceAtClose(t *testing.T) {
 func TestResponseBodyTaintReadBoundsPrefix(t *testing.T) {
 	var n int
 	body := bytes.Repeat([]byte("x"), responseBodyTaintLimit+4096)
-	rc := responseBodyTaintRead(io.NopCloser(bytes.NewReader(body)), "agent-a", "/repos/o/r/issues/1", "", func(_, _, _ string, b []byte) { n = len(b) })
+	rc := responseBodyTaintRead(io.NopCloser(bytes.NewReader(body)), "agent-a", "/repos/o/r/issues/1", "", func(_, _, _ string, b []byte) { n = len(b) }, nil)
 	out, err := io.ReadAll(rc)
 	if err != nil {
 		t.Fatal(err)
@@ -101,7 +102,7 @@ func TestResponseBodyTaintReadBoundsPrefix(t *testing.T) {
 func TestResponseBodyTaintReadAbsorbsObserverPanic(t *testing.T) {
 	rc := responseBodyTaintRead(io.NopCloser(strings.NewReader("abc")), "agent-a", "/repos/o/r/issues/1", "", func(string, string, string, []byte) {
 		panic("observer bug")
-	})
+	}, nil)
 	out, err := io.ReadAll(rc)
 	if err != nil {
 		t.Fatalf("read: %v", err)
@@ -111,13 +112,81 @@ func TestResponseBodyTaintReadAbsorbsObserverPanic(t *testing.T) {
 	}
 }
 
+// The absorbed panic is reported with the agent and path (#580): taint
+// observation silently stopping for every session must not be invisible.
+func TestResponseBodyTaintReadReportsObserverPanic(t *testing.T) {
+	var gotAgent, gotPath string
+	calls := 0
+	rc := responseBodyTaintRead(io.NopCloser(strings.NewReader("abc")), "agent-a", "/repos/o/r/issues/1", "", func(string, string, string, []byte) {
+		panic("observer bug")
+	}, func(agent, path string) {
+		calls++
+		gotAgent, gotPath = agent, path
+	})
+	if _, err := io.ReadAll(rc); err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if calls != 1 {
+		t.Fatalf("panic reports = %d, want 1", calls)
+	}
+	if gotAgent != "agent-a" || gotPath != "/repos/o/r/issues/1" {
+		t.Errorf("panic report metadata = %q %q", gotAgent, gotPath)
+	}
+}
+
+// An empty body never runs the observer, so it must not report a panic either.
+func TestResponseBodyTaintReadEmptyBodyReportsNothing(t *testing.T) {
+	rc := responseBodyTaintRead(io.NopCloser(strings.NewReader("")), "agent-a", "/repos/o/r/issues/1", "", func(string, string, string, []byte) {
+		t.Error("observer must not run for an empty body")
+	}, func(string, string) {
+		t.Error("an empty body must not report a panic")
+	})
+	if _, err := io.ReadAll(rc); err != nil {
+		t.Fatalf("read: %v", err)
+	}
+}
+
 func TestResponseBodyTaintReadPassthrough(t *testing.T) {
 	rc := io.NopCloser(strings.NewReader("abc"))
-	if got := responseBodyTaintRead(rc, "agent-a", "/repos/o/r/issues/1", "", nil); got != rc {
+	if got := responseBodyTaintRead(rc, "agent-a", "/repos/o/r/issues/1", "", nil, nil); got != rc {
 		t.Error("a nil observer must leave the body unwrapped")
 	}
-	if got := responseBodyTaintRead(rc, "", "/repos/o/r/issues/1", "", func(string, string, string, []byte) {}); got != rc {
+	if got := responseBodyTaintRead(rc, "", "/repos/o/r/issues/1", "", func(string, string, string, []byte) {}, nil); got != rc {
 		t.Error("an unattributed caller must leave the body unwrapped")
+	}
+}
+
+// noteResponseBodyTaintPanic counts every absorbed observer panic and WARNs
+// once per agent per window, carrying the agent and path (#580): an operator
+// reading logs must be able to tell that taint observation has stopped.
+func TestNoteResponseBodyTaintPanicCountsAndThrottles(t *testing.T) {
+	var buf strings.Builder
+	p := &GitHubProxy{
+		logger: slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})),
+	}
+	for i := 0; i < 3; i++ {
+		p.noteResponseBodyTaintPanic("agent-a", "/repos/o/r/issues/1")
+	}
+	if got := p.ResponseBodyTaintPanics(); got != 3 {
+		t.Errorf("panic counter = %d, want 3 (every occurrence counts)", got)
+	}
+	warns := strings.Count(buf.String(), "level=WARN")
+	if warns != 1 {
+		t.Errorf("WARN logged %d times for one agent's burst, want 1", warns)
+	}
+	line := buf.String()
+	if !strings.Contains(line, "agent=agent-a") || !strings.Contains(line, "path=/repos/o/r/issues/1") {
+		t.Errorf("WARN line carries no agent and path: %q", line)
+	}
+
+	// A second agent gets its own line, so an operator sees which agents were
+	// affected.
+	p.noteResponseBodyTaintPanic("agent-b", "/repos/o/r/pulls/2")
+	if got := p.ResponseBodyTaintPanics(); got != 4 {
+		t.Errorf("panic counter = %d, want 4", got)
+	}
+	if warns = strings.Count(buf.String(), "level=WARN"); warns != 2 {
+		t.Errorf("WARN logged %d times across two agents, want 2 (one each)", warns)
 	}
 }
 
@@ -125,7 +194,7 @@ func TestResponseBodyTaintReadPassthrough(t *testing.T) {
 func TestResponseBodyTaintReadPassesErrorAndFlushes(t *testing.T) {
 	boom := errors.New("upstream reset")
 	var got string
-	rc := responseBodyTaintRead(&taintErrAfterReader{data: "partial", err: boom}, "agent-a", "/repos/o/r/issues/1", "", func(_, _, _ string, b []byte) { got = string(b) })
+	rc := responseBodyTaintRead(&taintErrAfterReader{data: "partial", err: boom}, "agent-a", "/repos/o/r/issues/1", "", func(_, _, _ string, b []byte) { got = string(b) }, nil)
 	_, err := io.ReadAll(rc)
 	if !errors.Is(err, boom) {
 		t.Fatalf("err = %v, want %v", err, boom)

@@ -333,6 +333,13 @@ type GitHubProxy struct {
 	// (#24004). nil until the host installs it with SetResponseBodyTaint; the
 	// observation never changes, delays or blocks the response.
 	responseBodyTaint ResponseBodyTaint
+	// responseBodyTaintPanics counts panics of the host response-body taint
+	// observer absorbed on the relay read path (#580), mirroring
+	// sessiontaint's Stats.Panics: a host observer that panics on every body
+	// silently stops taint observation for every session, so the absorbed
+	// failure class stays countable (ResponseBodyTaintPanics) and logged once
+	// per agent per window (noteResponseBodyTaintPanic).
+	responseBodyTaintPanics atomic.Uint64
 
 	githubBudget          *agentGitHubBudget
 	githubBudgetCap       func(agentName string) int

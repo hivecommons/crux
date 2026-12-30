@@ -34,8 +34,9 @@ const responseBodyTaintLimit = 256 * 1024
 // #413), contentEncoding the response's
 // Content-Encoding header (the body bytes are relayed verbatim, so a compressed
 // body must be decoded by the observer before scanning; an empty or "identity"
-// value means plain text). It must not block and must not panic; any panics are
-// absorbed by the wrapping body.
+// value means plain text). It must not block and must not panic; a panic is
+// absorbed by the wrapping body, counted and logged once per agent per window
+// (#580), so the relay is safe either way.
 type ResponseBodyTaint func(agent, path, contentEncoding string, body []byte)
 
 // SetResponseBodyTaint installs the host's response-body observer. Until it is
@@ -79,11 +80,19 @@ func isUntrustedBodyRESTRead(method, path string) bool {
 		pullReviewCommentPathRE.MatchString(path)
 }
 
+// responseBodyTaintPanicFunc reports a panic the wrapping body absorbed while
+// running the host observer (#580). agent and path only: the panic value is
+// dropped at this seam so nothing derived from an attacker-authored body can
+// reach a log line through it.
+type responseBodyTaintPanicFunc func(agent, path string)
+
 // responseBodyTaintRead wraps rc so the first responseBodyTaintLimit bytes the
 // relay reads are handed to observe exactly once, at EOF or Close, whichever
 // comes first. Reads and errors pass through unchanged, so an unflagged
-// response is byte-identical to an unwrapped one.
-func responseBodyTaintRead(rc io.ReadCloser, agent, path, contentEncoding string, observe ResponseBodyTaint) io.ReadCloser {
+// response is byte-identical to an unwrapped one. notePanic, when non-nil,
+// reports a panic absorbed in observe; a nil notePanic leaves the panic
+// absorbed and unreported, which tests use.
+func responseBodyTaintRead(rc io.ReadCloser, agent, path, contentEncoding string, observe ResponseBodyTaint, notePanic responseBodyTaintPanicFunc) io.ReadCloser {
 	if rc == nil || observe == nil || agent == "" {
 		return rc
 	}
@@ -93,6 +102,7 @@ func responseBodyTaintRead(rc io.ReadCloser, agent, path, contentEncoding string
 		path:            path,
 		contentEncoding: contentEncoding,
 		observe:         observe,
+		notePanic:       notePanic,
 	}
 }
 
@@ -103,6 +113,7 @@ type taintTeeBody struct {
 	path            string
 	contentEncoding string
 	observe         ResponseBodyTaint
+	notePanic       responseBodyTaintPanicFunc
 
 	buf  []byte
 	once sync.Once
@@ -131,13 +142,50 @@ func (t *taintTeeBody) Close() error {
 }
 
 // flush delivers the buffered prefix once. A panic in the host observer is
-// absorbed so an observation can never break the relay.
+// absorbed so an observation can never break the relay, and reported through
+// notePanic so it cannot pass silently either: an observer that panics on
+// every body stops taint observation for every session at once, and without
+// the report that failure class is invisible (#580).
 func (t *taintTeeBody) flush() {
 	t.once.Do(func() {
 		if len(t.buf) == 0 {
 			return
 		}
-		defer func() { _ = recover() }()
+		defer func() {
+			if recover() != nil && t.notePanic != nil {
+				t.notePanic(t.agent, t.path)
+			}
+		}()
 		t.observe(t.agent, t.path, t.contentEncoding, t.buf)
 	})
+}
+
+// taintPanicWarnKey prefixes the per-agent throttle key of the observer-panic
+// WARN below, keyed in the shared timeoutWarnAt map like the auth-injection
+// WARNs (#553). Agent names are bounded to the configured fleet and the map's
+// cap backstops them.
+const taintPanicWarnKey = "response-body taint observer panicked; agent="
+
+// noteResponseBodyTaintPanic reports a panic absorbed while running the host's
+// response-body taint observer (#580). It counts every occurrence — mirroring
+// sessiontaint's Stats.Panics, which keeps the same failure class observable
+// on the observer's own recover path — and logs one WARN per agent per
+// timeoutWarnWindow carrying agent and path, never body content, which is
+// attacker-authored. A repeated panic is expected to persist (a host-side
+// refactor, a nil map), so the window is also the re-log floor. It runs inside
+// the wrapper's recover arm, so it must not panic itself: a nil logger (a
+// host-constructed literal) skips the line and still counts.
+func (p *GitHubProxy) noteResponseBodyTaintPanic(agent, path string) {
+	p.responseBodyTaintPanics.Add(1)
+	if p.logger != nil && p.allowTimeoutWarn(taintPanicWarnKey+agent) {
+		p.logger.Warn("response-body taint observer panicked; the body's taint labels were not recorded",
+			"agent", agent, "path", path)
+	}
+}
+
+// ResponseBodyTaintPanics returns how many host response-body taint observer
+// panics the proxy has absorbed since it started (#580). Zero while
+// observation is healthy; a climbing count means taint labels are being lost.
+func (p *GitHubProxy) ResponseBodyTaintPanics() uint64 {
+	return p.responseBodyTaintPanics.Load()
 }
