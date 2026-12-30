@@ -37,5 +37,6 @@ TestPodmanRunIntegration github.com/hivecommons/crux/sandbox # -short by design:
 TestRelayDockerfileInstallsEveryRelay github.com/hivecommons/crux/kubejob # src/Dockerfile.relays is a hive-tree file, not part of the published crux module (#232 class)
 TestRepeatFailureBashEnv_Overhead github.com/hivecommons/crux/agent # benchmark-style C-AC15 check, skips under -short; the nightly lane runs it unshortened and asserts its PASS line is in the log (#233, #437)
 TestSpawnPluk github.com/hivecommons/crux/agent/sessionbackend # libghostty subtest skips without -tags libghostty; the tmux subtest runs, and the libghostty CI job runs both
+TestSpawnPlukWatchEnv github.com/hivecommons/crux/agent/sessionbackend # libghostty subtest skips without -tags libghostty; the tmux subtest runs, and the libghostty CI job runs both
 TestUserSessionVendorsMatchKnownBackends github.com/hivecommons/crux/agent # config/backends.conf is a hive-tree file, absent from a standalone crux checkout (#232 class)
 TestABChildTmuxDir github.com/hivecommons/crux/agent/sessionbackend # helper child process for TestABCrashChildKeepsParentTmuxDir; runs only when spawned with its env var
