@@ -127,6 +127,15 @@ func CopiedSandboxBlock(src *AgentConfig, global AgentSandboxConfig, keepPublish
 	return out
 }
 
+// sandboxOverrideMarshal and sandboxOverrideUnmarshal are seams over the
+// encoding/json entry points so the clone's defensive fallback arms are
+// reachable from a test (crux#595): every field of AgentSandboxOverride and
+// its nested blocks carries a plain JSON tag, so the real calls cannot fail.
+var (
+	sandboxOverrideMarshal   = json.Marshal
+	sandboxOverrideUnmarshal = json.Unmarshal
+)
+
 // cloneSandboxOverride deep-copies a sandbox block. Every field carries a
 // JSON tag, so a round trip copies the nested maps and slices too.
 func cloneSandboxOverride(in *AgentSandboxOverride) *AgentSandboxOverride {
@@ -134,12 +143,12 @@ func cloneSandboxOverride(in *AgentSandboxOverride) *AgentSandboxOverride {
 	if in == nil {
 		return out
 	}
-	raw, err := json.Marshal(in)
+	raw, err := sandboxOverrideMarshal(in)
 	if err != nil {
 		cp := *in
 		return &cp
 	}
-	if err := json.Unmarshal(raw, out); err != nil {
+	if err := sandboxOverrideUnmarshal(raw, out); err != nil {
 		cp := *in
 		return &cp
 	}
