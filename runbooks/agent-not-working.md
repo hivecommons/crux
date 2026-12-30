@@ -163,7 +163,10 @@ Each failure records a backoff deadline from a ladder of 1m, 5m, 15m, 30m
 not yet consulted by any relaunch path (see above). Tune it with
 `HIVE_START_FAILURE_BACKOFF_LADDER` (comma-separated positive Go durations,
 for example `30s,2m,10m`) and the block threshold with
-`HIVE_START_FAILURE_BLOCK_THRESHOLD` (default 3) on the deployment.
+`HIVE_START_FAILURE_BLOCK_THRESHOLD` (default 3) on the deployment. An
+invalid value does not take effect: the process keeps the default and logs a
+WARN naming the variable and the rejected value, so a typo shows up in the
+log rather than silently arming the default.
 
 To clear it, fix the named cause, then restart the agent through the restart
 route (`POST /v1/agents/NAME/restart` — the dashboard's restart button):

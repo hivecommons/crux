@@ -10,9 +10,14 @@ import (
 	"github.com/hivecommons/crux/api"
 )
 
+// Retention only feeds the MaxAge trim the recovery phase below waits on.
+// Claim rereads a redelivered retry from the stream, so retention must
+// outlast the near-cap operations between the newest seed publish and its
+// redelivery; the full-ledger ACK loop that precedes the trim wait absorbs
+// the rest, keeping the wall-clock wait to the sweep's slack.
 const (
 	byteCapacityLedgerLimit = 2000
-	byteCapacityRetention   = time.Minute
+	byteCapacityRetention   = 15 * time.Second
 	byteCapacityGroupCount  = 16
 )
 
@@ -83,14 +88,18 @@ func TestByteBoundAdmissionPreservesCompletionAndRecoveryHeadroom(t *testing.T) 
 	if err := b.Ack(ctx, "atlas", "shared", "workers", receipt(retried)); err != nil {
 		t.Fatal("actual near-cap Claim cannot ACK", err)
 	}
-	if err := b.Nack(ctx, "atlas", "shared", "workers", receipts[0]); err != nil {
+	// Redeliver the newest seed delivery: with the shrunk retention the
+	// oldest seed messages are already trimmed by the time the group reaches
+	// the byte cap, and Claim rereads a retry from the stream.
+	late := receipts[len(receipts)-1]
+	if err := b.Nack(ctx, "atlas", "shared", "workers", late); err != nil {
 		t.Fatal(err)
 	}
 	clock = clock.Add(b.cfg.RetryDelay + time.Nanosecond)
 	// The fresh turn must recognize the byte admission limit and still
 	// redeliver accepted work instead of repeatedly failing fresh admission.
 	retried = claim(t, b, "atlas", "workers")
-	if retried.Sequence != receipts[0].Sequence {
+	if retried.Sequence != late.Sequence {
 		t.Fatal("byte-full fresh turn starved an accepted retry")
 	}
 	if err := b.Nack(ctx, "atlas", "shared", "workers", receipt(retried)); err != nil {
@@ -98,7 +107,9 @@ func TestByteBoundAdmissionPreservesCompletionAndRecoveryHeadroom(t *testing.T) 
 	}
 	// Full-ledger ACKs under the race detector can outlive retention.
 	// Finish retained-work retries first; expiry and recovery follow below.
-	for _, in := range receipts[2:] {
+	// receipts[0] and the released redelivery above stay unacknowledged as
+	// the recovery phase's two expired pending deliveries.
+	for _, in := range receipts[1 : len(receipts)-1] {
 		if err := b.Ack(ctx, "atlas", "shared", "workers", in); err != nil {
 			t.Fatal("accepted near-cap lease cannot ACK", err)
 		}
