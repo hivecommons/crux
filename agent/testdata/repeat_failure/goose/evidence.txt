@@ -1,0 +1,5 @@
+# goose --version
+ 1.64.0
+# stub provider: one shell call, ls /nonexistent
+# records.jsonl written by Hive's BASH_ENV route: goose run
+{"agent":"rf-harness","backend":"goose","time":"2026-12-30T04:06:47+00:00","raw_command":"ls /nonexistent","exit_code":2,"failed":true,"route":"bash_env"}
