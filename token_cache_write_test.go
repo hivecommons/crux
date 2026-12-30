@@ -3,6 +3,7 @@ package crux
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -113,5 +114,29 @@ func TestWriteAgentTokenCacheMissingDir(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "absent", "gh-token-scanner.cache")
 	if _, _, err := WriteAgentTokenCache(path, "tok", false); err == nil {
 		t.Fatal("want an error for a missing cache directory")
+	}
+}
+
+// TestWriteAgentTokenCacheWriteError: a write that fails after the open is
+// returned as an error naming the cache, with the stat findings (existed,
+// not the entrypoint's shape) still reported. /dev/full is a character
+// device every write to fails with ENOSPC, so the open succeeds and the
+// write is the failing step; it is a Linux device, so the arm skips where
+// it does not exist (macOS has no equivalent).
+func TestWriteAgentTokenCacheWriteError(t *testing.T) {
+	const devFull = "/dev/full"
+	if _, err := os.Stat(devFull); err != nil {
+		t.Skipf("%s is not present: %v", devFull, err)
+	}
+
+	existed, preCreated, err := WriteAgentTokenCache(devFull, "tok", false)
+	if err == nil {
+		t.Fatal("want a write error for a cache on a full device")
+	}
+	if !existed || preCreated {
+		t.Fatalf("existed=%v preCreated=%v, want true/false: the device is there but is not the entrypoint's file", existed, preCreated)
+	}
+	if got := err.Error(); !strings.Contains(got, "writing agent token cache "+devFull) {
+		t.Fatalf("error = %q, want it to name the cache being written", got)
 	}
 }
