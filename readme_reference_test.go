@@ -13,6 +13,13 @@
 // verb, backend, serve flag or path that appears in the code fails CI here
 // until the README follows.
 //
+// The release-version checks (#541) guard a fact no code derives: the
+// README's Status line is the single source for "current release", the
+// install examples and the integration guide's pin rule restate that
+// number, and the claim itself must name a tag the repository carries.
+// #541 found every one of those spots saying v0.7.0 while the last tag
+// was v0.6.0, so every install path the README fronted was a dead end.
+//
 // The checks are one-directional on purpose (code → README). The README is
 // free to document more than the code forces it to; what it may not do is
 // fall behind it.
@@ -25,6 +32,7 @@ import (
 	"go/token"
 	"go/types"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -414,4 +422,170 @@ func stripFencedBlocks(s string) string {
 // wordIn reports whether name appears in body as a whole word.
 func wordIn(name, body string) bool {
 	return regexp.MustCompile(`\b` + regexp.QuoteMeta(name) + `\b`).MatchString(body)
+}
+
+// currentReleaseClaim matches the README's Status line, the single source
+// every other release-version restatement is held to (#541).
+var currentReleaseClaim = regexp.MustCompile(`Current release: v(\d+\.\d+\.\d+)\.`)
+
+// releaseTag matches the vX.Y.Z form a release claim may name.
+var releaseTag = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
+
+// releaseClaims returns every version the pattern captures in body, and
+// whether it captured any. A site the pattern no longer matches is a
+// rewording these checks must follow, not a pass.
+func releaseClaims(body, pattern string) ([]string, bool) {
+	var versions []string
+	for _, m := range regexp.MustCompile(pattern).FindAllStringSubmatch(body, -1) {
+		versions = append(versions, m[1])
+	}
+	return versions, len(versions) > 0
+}
+
+// proseSpace collapses every whitespace run, line wraps included, to single
+// spaces, so a pattern can match a phrase the document wraps across lines.
+func proseSpace(s string) string {
+	return strings.Join(strings.Fields(s), " ")
+}
+
+// readmeCurrentRelease returns the version the README's Status section names
+// as the current release. The line is required: the release-version checks
+// key on it, so a reword that drops it fails here rather than disarming them.
+func readmeCurrentRelease(t *testing.T, body string) string {
+	t.Helper()
+	m := currentReleaseClaim.FindStringSubmatch(body)
+	if m == nil {
+		t.Fatal(`README.md no longer states "Current release: vX.Y.Z." in its Status section — the release-version checks key on that line; restore it or update them`)
+	}
+	return m[1]
+}
+
+// TestReadmeCurrentReleaseRestatementsMatch is #541's comparison inside the
+// README: the Status line is the single source for "current release", and
+// every spot that restates the number — the container image tag, the archive
+// names and the release-page comment in the Install examples — must name the
+// same version. #541 found them all saying v0.7.0 while the last tag was
+// v0.6.0. The integration guide and the tag itself are checked separately
+// below.
+func TestReadmeCurrentReleaseRestatementsMatch(t *testing.T) {
+	body := proseSpace(readme(t))
+	current := readmeCurrentRelease(t, body)
+	for _, site := range []struct{ pattern, where string }{
+		{`ghcr\.io/hivecommons/crux:(\d+\.\d+\.\d+)`, "container image tag"},
+		{`crux_(\d+\.\d+\.\d+)_`, "release archive names"},
+		{`from the v(\d+\.\d+\.\d+) release page`, "release-page comment"},
+	} {
+		claims, ok := releaseClaims(body, site.pattern)
+		if !ok {
+			t.Errorf("README.md no longer pins a release version in its %s — the Install examples pin the current release so a reader can copy them verbatim; keep them pinned and matching the Status line, or update this check", site.where)
+			continue
+		}
+		for _, v := range claims {
+			if v != current {
+				t.Errorf("README.md %s pins %s while the Status section says the current release is v%s (#541)", site.where, v, current)
+			}
+		}
+	}
+}
+
+// TestIntegrationGuideCurrentReleaseMatchesReadme holds the integration
+// guide's pin rule to the README's Status line. #541 found the guide telling
+// drivers to pin v0.7.0, a version no tag carried, so its own `go get`
+// failed. The floor release is deliberately not compared: it names the
+// oldest tag a driver may build against, not what is current.
+func TestIntegrationGuideCurrentReleaseMatchesReadme(t *testing.T) {
+	current := readmeCurrentRelease(t, proseSpace(readme(t)))
+	b, err := os.ReadFile("docs/work-services-integration-guide.md")
+	if err != nil {
+		t.Skipf("integration guide not present next to the test: %v", err)
+	}
+	guide := proseSpace(string(b))
+	for _, site := range []struct{ pattern, where string }{
+		{`current release is \*\*v(\d+\.\d+\.\d+)\*\*`, "current-release sentence"},
+		{`pins v(\d+\.\d+\.\d+) or later`, "pin rule"},
+		{`crux@v(\d+\.\d+\.\d+)`, "go get pin"},
+	} {
+		claims, ok := releaseClaims(guide, site.pattern)
+		if !ok {
+			t.Errorf("docs/work-services-integration-guide.md no longer names a release version in its %s — it tells a driver what to pin; keep it naming the README's current release, or update this check", site.where)
+			continue
+		}
+		for _, v := range claims {
+			if v != current {
+				t.Errorf("docs/work-services-integration-guide.md %s says v%s while the README's Status section says the current release is v%s (#541)", site.where, v, current)
+			}
+		}
+	}
+}
+
+// TestReadmeCurrentReleaseIsTagged is #541's root comparison: the version the
+// README claims as the current release must be a tag this repository
+// carries. Every install path the README fronts names that version — image
+// tag, release page, archives — and #541 found all of them pointing at
+// v0.7.0 while no v0.7.0 tag, release, image or formula existed; the ROADMAP
+// and the API-CHANGELOG deliberately record a coming release's changelog
+// section ahead of its tag, and the README must not turn that into a
+// shipped-release claim. The comparison is only sound against the complete
+// tag set, so it runs in a full checkout and skips a shallow one (which
+// carries at most the tags its fetch brought — release.yml's pre-release
+// lane sees only the tag it is cutting, while the README at that commit
+// still names the previous release by design) and a tree with no git at
+// all. The CI lane that gates this check fetches the full history (ci.yml's
+// build job).
+func TestReadmeCurrentReleaseIsTagged(t *testing.T) {
+	current := "v" + readmeCurrentRelease(t, proseSpace(readme(t)))
+	shallow, err := exec.Command("git", "rev-parse", "--is-shallow-repository").Output()
+	if err != nil {
+		t.Skipf("cannot ask git whether this checkout is shallow: %v", err)
+	}
+	if strings.TrimSpace(string(shallow)) == "true" {
+		t.Skip("this checkout is shallow, so it does not carry the full tag set; nothing sound to compare the README's claim against")
+	}
+	out, err := exec.Command("git", "tag", "--list", "v*").Output()
+	if err != nil {
+		t.Skipf("cannot list this checkout's tags: %v", err)
+	}
+	var tags []string
+	for _, tag := range strings.Fields(string(out)) {
+		if releaseTag.MatchString(tag) {
+			tags = append(tags, tag)
+		}
+	}
+	if len(tags) == 0 {
+		t.Skip("this checkout carries no release tags (source archive or fresh history); nothing to compare the README's claim against")
+	}
+	if !slices.Contains(tags, current) {
+		t.Errorf("README.md says the current release is %s but this repository carries no such tag (latest tag: %s) — name the last tagged release, or cut the tag before claiming it (#541)", current, latestReleaseTag(tags))
+	}
+}
+
+// latestReleaseTag returns the numerically highest tag, for the message
+// above: lexical order would call v0.10.0 older than v0.2.0. Every input
+// matches releaseTag, so the segment parses cannot fail.
+func latestReleaseTag(tags []string) string {
+	latest := ""
+	for _, tag := range tags {
+		if releaseTagLess(latest, tag) {
+			latest = tag
+		}
+	}
+	return latest
+}
+
+// releaseTagLess compares two vX.Y.Z tags by numeric segment; the empty
+// string is less than any tag, so latestReleaseTag can seed with it.
+func releaseTagLess(a, b string) bool {
+	if a == "" {
+		return true
+	}
+	segment := func(tag string, i int) int {
+		n, _ := strconv.Atoi(strings.Split(strings.TrimPrefix(tag, "v"), ".")[i])
+		return n
+	}
+	for i := range 3 {
+		if segment(a, i) != segment(b, i) {
+			return segment(a, i) < segment(b, i)
+		}
+	}
+	return false
 }

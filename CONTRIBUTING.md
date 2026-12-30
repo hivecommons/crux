@@ -226,7 +226,11 @@ taken by Hive: option A, a release is a consumer checkpoint). The policy:
   titled ⚠️; anyone who needs stability should pin an exact tag rather
   than ride `@latest`.
 
-To cut one: push a signed `vX.Y.Z` tag on `main`. `release.yml` builds the
+To cut one: push a signed `vX.Y.Z` tag on `main`, then bump the README's
+`Current release:` line and the release versions its install commands and
+the integration guide pin to the new tag — the README reference test
+refuses a current-release claim for a version no tag carries, so the bump
+follows the tag and never precedes it. `release.yml` builds the
 archives, the cosign-signed checksums and the `ghcr.io/hivecommons/crux`
 image, with release notes that carry the mechanism API record. Then bump
 `Formula/crux.rb` in hivecommons/homebrew-hive, and — when Hive wants to
