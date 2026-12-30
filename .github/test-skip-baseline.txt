@@ -21,7 +21,6 @@ TestABDriver github.com/hivecommons/crux/agent/sessionbackend # helper child pro
 TestABSmoke github.com/hivecommons/crux/agent/sessionbackend # libghostty arm skips without -tags libghostty; the libghostty CI job runs it with the tag
 TestAgentLaunchScriptScrubsBackendStderr github.com/hivecommons/crux/agent # bin/agent-launch.sh is a hive-tree file, absent from a standalone crux checkout (#232 class)
 TestAgentLaunchScriptScrubsDirectExecStderr github.com/hivecommons/crux/agent # bin/agent-launch.sh is a hive-tree file, absent from a standalone crux checkout (#232 class)
-TestBackendAuthRunbookCoversEveryStatus github.com/hivecommons/crux # docs/backend-auth-recovery-runbook.md is a hive-tree file, absent from a standalone crux checkout (#232 class)
 TestBobLaunchCmdRunsBehindEnvPrefix github.com/hivecommons/crux/agent # config/backends.conf is a hive-tree file, absent from a standalone crux checkout (#232 class)
 TestContributorBobKeyCompatibility github.com/hivecommons/crux/agent # bin/contributor-agent.sh is a hive-tree file, absent from a standalone crux checkout (#232 class)
 TestControlSocket github.com/hivecommons/crux/agent/sessionbackend # libghostty subtest skips without -tags libghostty; the tmux subtest runs, and the libghostty CI job runs both

@@ -4,7 +4,12 @@ How a program other than the one that spawned a session drives it. A tmux
 session has the tmux client for this; a libghostty session is a PTY inside one
 process, so that process serves a socket instead.
 [pluk](https://github.com/hivecommons/pluk) uses it for `attach`, `open`,
-`send`, `sessions` and `watch --capture`.
+`send`, `sessions` and `watch --capture`. The protocol is a compatibility
+surface: operations and fields may be added, but existing ones are not
+removed or reinterpreted. pluk's half of the contract, and the checks that
+keep it honest, are
+[pluk's `docs/control-protocol.md`](https://github.com/hivecommons/pluk/blob/main/docs/control-protocol.md);
+this page is the host's half.
 
 ## Starting a session
 
@@ -60,11 +65,23 @@ answered by one JSON line.
 | `pipe` | `command` | Sends output from now on to a shell command's stdin, replacing the previous one; `""` stops |
 | `attach` | `cols`, `rows` | Connects a terminal, see below |
 
+### Reply fields
+
 ```json
 {"ok":true,"id":"scanner","backend":"libghostty","exited":false,"piped":true}
 ```
 
 A failure is `"ok":false` with `error`. `text` is present when there is any.
+
+| Field | Present | Meaning |
+| --- | --- | --- |
+| `ok` | always | `false` means the request failed |
+| `error` | on failure | why it failed |
+| `id` | always | the session name |
+| `backend` | always | what runs the terminal |
+| `exited` | always | `true` once the session's command has ended |
+| `piped` | always | whether a `pipe` command is open now |
+| `text` | when there is any | the `capture` result |
 
 ### attach
 

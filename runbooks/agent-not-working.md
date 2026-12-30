@@ -107,7 +107,7 @@ repeated failed starts](#agent-blocked-after-failed-starts).
 | Pane class | Meaning | Action |
 | --- | --- | --- |
 | `ready` | CLI at its ready prompt | Agent is fine; check whether it is paused or busy |
-| `auth-required` | Login or credential screen | Re-authenticate the backend. Restarting does not help and is deliberately not done |
+| `auth-required` | Login or credential screen | Re-authenticate the backend. Restarting does not help and is deliberately not done. When the agent's snapshot carries a `BackendAuth` status, pick the remedy by it: [backend-auth-recovery.md](backend-auth-recovery.md) |
 | `shell-prompt` | The CLI exited; the pane is a bare shell | Restart the agent; if it repeats, read `logs` for the crash |
 | `stuck-overlay` | A modal (onboarding, update prompt) sat unanswered | Dismiss it in the pane, or restart |
 | `no-output` | Pane silent past the threshold | Restart; if it repeats, suspect the backend or network |

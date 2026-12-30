@@ -1,7 +1,7 @@
 package cmdlog
 
 import (
-	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,9 +20,8 @@ const (
 	// fileMode keeps the log owner-only: the runtime writes it and the API
 	// reads it; the agent's user never gets a handle on it.
 	fileMode = 0o600
-	// scanBuffer and maxLineBytes size the reader; a line holds at most
-	// two policy windows of output plus the command line.
-	scanBuffer   = 64 * 1024
+	// maxLineBytes bounds one line: two policy windows of output plus the
+	// command line.
 	maxLineBytes = 16 * 1024 * 1024
 )
 
@@ -48,8 +47,16 @@ type Log struct {
 // it. Open appends an unfinished ended line with OrphanReason for each,
 // so a crash leaves a terminal record instead of one that pins every
 // follower's NextSeq behind it for the rest of the run.
+//
+// A crash in the middle of one append leaves a torn tail — a final line
+// with no newline of its own. Open repairs it on disk first, mirroring
+// effectledger's recoverTornTail, so the next append cannot graft onto
+// the partial line and turn a recoverable tail into corruption mid-file.
 func Open(runDir string, pol Policy) (*Log, error) {
 	l := &Log{path: filepath.Join(runDir, FileName), pol: pol.defaults(), next: 1, open: map[int64]time.Time{}}
+	if err := repairTornTail(l.path); err != nil {
+		return nil, err
+	}
 	lines, err := readLines(l.path)
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		return nil, err
@@ -208,32 +215,73 @@ func Read(runDir string, sinceSeq int64, limit int) (api.CommandPage, error) {
 	return page, nil
 }
 
-// readLines parses the file; a missing file is ErrNotFound.
+// readLines parses the file; a missing file is ErrNotFound. A final line
+// with no trailing newline that does not parse is a torn tail — a write
+// that crashed or filled the disk partway and was never acknowledged —
+// and is dropped; a bad line anywhere else is real corruption, as is a
+// bad final line the file did newline-terminate.
 func readLines(path string) ([]line, error) {
-	f, err := os.Open(path)
+	data, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, ErrNotFound
 		}
 		return nil, fmt.Errorf("cmdlog: %w", err)
 	}
-	defer f.Close()
+	// lines' last chunk is the torn candidate: when the file ends without
+	// a newline it is the write that never finished.
+	lines := bytes.Split(data, []byte("\n"))
+	torn := len(lines) - 1
 	var out []line
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 0, scanBuffer), maxLineBytes)
-	for n := 1; sc.Scan(); n++ {
-		raw := sc.Bytes()
+	for n, raw := range lines {
 		if len(raw) == 0 {
 			continue
 		}
+		if len(raw) > maxLineBytes {
+			return nil, fmt.Errorf("cmdlog: line %d over %d bytes", n+1, maxLineBytes)
+		}
 		var ln line
 		if err := json.Unmarshal(raw, &ln); err != nil {
-			return nil, fmt.Errorf("%w %d: %v", ErrCorrupt, n, err)
+			if n == torn {
+				break
+			}
+			return nil, fmt.Errorf("%w %d: %v", ErrCorrupt, n+1, err)
 		}
 		out = append(out, ln)
 	}
-	if err := sc.Err(); err != nil {
-		return nil, fmt.Errorf("cmdlog: %w", err)
-	}
 	return out, nil
+}
+
+// repairTornTail makes a crash in the middle of one append harmless on
+// disk as well: a log whose last byte is not a newline holds either a
+// torn write (truncate it, since it was never acknowledged) or a complete
+// line whose newline was lost (keep it and restore the separator).
+func repairTornTail(path string) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("cmdlog: %w", err)
+	}
+	if len(data) == 0 || data[len(data)-1] == '\n' {
+		return nil
+	}
+	cut := bytes.LastIndexByte(data, '\n') + 1
+	var ln line
+	if err := json.Unmarshal(bytes.TrimSpace(data[cut:]), &ln); err != nil {
+		if err := os.Truncate(path, int64(cut)); err != nil {
+			return fmt.Errorf("cmdlog: repair torn tail: %w", err)
+		}
+		return nil
+	}
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, fileMode)
+	if err != nil {
+		return fmt.Errorf("cmdlog: restore separator: %w", err)
+	}
+	defer f.Close()
+	if _, err := f.Write([]byte("\n")); err != nil {
+		return fmt.Errorf("cmdlog: restore separator: %w", err)
+	}
+	return nil
 }

@@ -398,6 +398,83 @@ func TestReadErrors(t *testing.T) {
 	}
 }
 
+func TestReadDropsATornTail(t *testing.T) {
+	// A crash mid-append leaves a partial final line; the read path serves
+	// the intact prefix instead of failing on every call from then on.
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, FileName), []byte(
+		"{\"seq\":1,\"event\":\"started\",\"command\":[\"make\",\"test\"]}\n"+
+			"{\"seq\":1,\"event\":\"enda"), fileMode); err != nil {
+		t.Fatal(err)
+	}
+	page, err := Read(dir, 0, 0)
+	if err != nil {
+		t.Fatalf("Read over torn tail = %v", err)
+	}
+	if len(page.Commands) != 1 || page.Commands[0].Seq != 1 || page.Commands[0].Status != api.CommandUnfinished {
+		t.Fatalf("page = %+v, %v", page, err)
+	}
+}
+
+func TestOpenTruncatesATornTailAndResumes(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, FileName), []byte(
+		"{\"seq\":1,\"event\":\"started\",\"command\":[\"make\",\"test\"]}\n"+
+			"{\"seq\":1,\"event\":\"enda"), fileMode); err != nil {
+		t.Fatal(err)
+	}
+	c := newClock()
+	l := openLog(t, dir, Policy{Now: c.tick})
+	// The torn tail was truncated, so the next append lands on a fresh
+	// line instead of grafting onto the partial one.
+	seq, err := l.Started(Start{Command: []string{"go", "vet"}})
+	if err != nil || seq != 2 {
+		t.Fatalf("Started = %d, %v", seq, err)
+	}
+	if err := l.Ended(seq, End{ExitCode: intp(0)}); err != nil {
+		t.Fatal(err)
+	}
+	page, err := Read(dir, 0, 0)
+	if err != nil {
+		t.Fatalf("Read after resume = %v", err)
+	}
+	if len(page.Commands) != 2 {
+		t.Fatalf("commands = %+v", page.Commands)
+	}
+	if rec := page.Commands[0]; rec.Seq != 1 || rec.Status != api.CommandUnfinished || rec.Reason == "" {
+		t.Fatalf("reopened command = %+v", rec)
+	}
+	if rec := page.Commands[1]; rec.Seq != 2 || rec.Status != api.CommandCompleted {
+		t.Fatalf("resumed command = %+v", rec)
+	}
+}
+
+func TestOpenRestoresALostSeparator(t *testing.T) {
+	// A complete final line whose newline was lost is kept, not dropped;
+	// Open restores the separator so the next append cannot graft onto it.
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, FileName), []byte(
+		"{\"seq\":1,\"event\":\"started\",\"command\":[\"make\",\"test\"]}"), fileMode); err != nil {
+		t.Fatal(err)
+	}
+	c := newClock()
+	l := openLog(t, dir, Policy{Now: c.tick})
+	seq, err := l.Started(Start{Command: []string{"go", "vet"}})
+	if err != nil || seq != 2 {
+		t.Fatalf("Started = %d, %v", seq, err)
+	}
+	if err := l.Ended(seq, End{ExitCode: intp(0)}); err != nil {
+		t.Fatal(err)
+	}
+	page, err := Read(dir, 0, 0)
+	if err != nil {
+		t.Fatalf("Read after resume = %v", err)
+	}
+	if len(page.Commands) != 2 || page.Commands[0].Seq != 1 || page.Commands[1].Seq != 2 {
+		t.Fatalf("commands = %+v", page.Commands)
+	}
+}
+
 func TestAppendFailsWhenTheDirectoryIsGone(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "missing")
 	l := openLog(t, dir, Policy{})
