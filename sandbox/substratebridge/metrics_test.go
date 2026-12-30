@@ -103,6 +103,72 @@ func TestRequestMetricsAttributesStayBounded(t *testing.T) {
 	}
 }
 
+// useTestPropagator registers the same composite propagator telemetry.Init
+// does, so extraction runs as it does once a host enables tracing.
+func useTestPropagator(t *testing.T) {
+	t.Helper()
+	prev := otel.GetTextMapPropagator()
+	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}, propagation.Baggage{}))
+	t.Cleanup(func() { otel.SetTextMapPropagator(prev) })
+}
+
+// remoteParent builds a sampled remote span context and a request carrying
+// it as a W3C traceparent header, the way a tracing-enabled caller does.
+func remoteParent(t *testing.T, req *http.Request) trace.SpanContext {
+	t.Helper()
+	remote := trace.NewSpanContext(trace.SpanContextConfig{
+		TraceID:    trace.TraceID{0x4c, 0xa1, 0x1e, 0x72, 0xba, 0xc0, 0x0f, 0xe5, 0x38, 0xd9, 0x47, 0x21, 0x9b, 0x6e, 0x10, 0x33},
+		SpanID:     trace.SpanID{0x51, 0x2f, 0x84, 0x36, 0x9c, 0x1d, 0x27, 0xd8},
+		TraceFlags: trace.FlagsSampled,
+		Remote:     true,
+	})
+	otel.GetTextMapPropagator().Inject(trace.ContextWithRemoteSpanContext(context.Background(), remote), propagation.HeaderCarrier(req.Header))
+	return remote
+}
+
+// A tracing-enabled caller correlates with both substrate bridge surfaces:
+// its inbound traceparent makes the server span a child of the caller's
+// span, in the caller's trace. Without the header the span stays a root
+// span, exactly as before (hivecommons/crux#239, #598).
+func TestServerSpanContinuesCallerTrace(t *testing.T) {
+	exp := useTestTracer(t)
+	useTestPropagator(t)
+	bridge := &Handler{Workspace: t.TempDir()}
+	kick := &KickServer{Token: "s3cret-token"}
+
+	for name, h := range map[string]http.Handler{"bridge": bridge, "kick": kick} {
+		t.Run(name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, PathHealth, nil)
+			remote := remoteParent(t, req)
+			h.ServeHTTP(httptest.NewRecorder(), req)
+
+			spans := exp.GetSpans()
+			if len(spans) != 1 {
+				t.Fatalf("spans = %d, want 1", len(spans))
+			}
+			if got := spans[0].SpanContext.TraceID(); got != remote.TraceID() {
+				t.Errorf("span trace ID = %s, want the caller's %s", got, remote.TraceID())
+			}
+			if got := spans[0].Parent.SpanID(); got != remote.SpanID() {
+				t.Errorf("span parent = %s, want the caller's %s", got, remote.SpanID())
+			}
+
+			h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, PathHealth, nil))
+			spans = exp.GetSpans()
+			if len(spans) != 2 {
+				t.Fatalf("spans = %d, want 2", len(spans))
+			}
+			if spans[1].Parent.IsValid() {
+				t.Errorf("span without traceparent has parent %s, want a root span", spans[1].Parent.SpanID())
+			}
+			if spans[1].SpanContext.TraceID() == remote.TraceID() {
+				t.Error("span without traceparent shares the caller's trace, want its own root trace")
+			}
+			exp.Reset()
+		})
+	}
+}
+
 // net/http recovers a handler panic above serveInstrumented, so the span and
 // the counters must be recorded while the panic unwinds, and the panic must
 // still propagate (hivecommons/crux#600). Both surfaces route through the
@@ -161,56 +227,4 @@ func collectStatusClasses(t *testing.T, reader *sdkmetric.ManualReader) []string
 		}
 	}
 	return classes
-}
-
-// A tracing-enabled caller correlates with the substrate bridge and the kick
-// server: the inbound traceparent makes each server span a child of the
-// caller's span, in the caller's trace — the mirror of the Inject the
-// host-side bridge clients write (hivecommons/crux#599). Without the header
-// the span stays a root span, exactly as before.
-func TestServeSpanContinuesCallerTrace(t *testing.T) {
-	exp := useTestTracer(t)
-	prevProp := otel.GetTextMapPropagator()
-	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}, propagation.Baggage{}))
-	t.Cleanup(func() { otel.SetTextMapPropagator(prevProp) })
-	remote := trace.NewSpanContext(trace.SpanContextConfig{
-		TraceID:    trace.TraceID{0x4c, 0xa1, 0x1e, 0x72, 0xba, 0xc0, 0x0f, 0xe5, 0x38, 0xd9, 0x47, 0x21, 0x9b, 0x6e, 0x10, 0x33},
-		SpanID:     trace.SpanID{0x51, 0x2f, 0x84, 0x36, 0x9c, 0x1d, 0x27, 0xd8},
-		TraceFlags: trace.FlagsSampled,
-		Remote:     true,
-	})
-
-	// Both surfaces extract: the bridge and the kick server, here on the
-	// health route neither authenticates.
-	handlers := []http.Handler{&Handler{Workspace: t.TempDir()}, &KickServer{Token: "test-token"}}
-	for i, h := range handlers {
-		req := httptest.NewRequest(http.MethodGet, PathHealth, nil)
-		otel.GetTextMapPropagator().Inject(trace.ContextWithRemoteSpanContext(context.Background(), remote), propagation.HeaderCarrier(req.Header))
-		h.ServeHTTP(httptest.NewRecorder(), req)
-
-		spans := exp.GetSpans()
-		if len(spans) != i+1 {
-			t.Fatalf("spans = %d, want %d", len(spans), i+1)
-		}
-		s := spans[len(spans)-1]
-		if got := s.SpanContext.TraceID(); got != remote.TraceID() {
-			t.Errorf("%s: span trace ID = %s, want the caller's %s", s.Name, got, remote.TraceID())
-		}
-		if got := s.Parent.SpanID(); got != remote.SpanID() {
-			t.Errorf("%s: span parent = %s, want the caller's %s", s.Name, got, remote.SpanID())
-		}
-	}
-
-	// Without a traceparent the span stays a root span, exactly as before.
-	handlers[0].ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, PathHealth, nil))
-	spans := exp.GetSpans()
-	if len(spans) != 3 {
-		t.Fatalf("spans = %d, want 3", len(spans))
-	}
-	if spans[2].Parent.IsValid() {
-		t.Errorf("span without traceparent has parent %s, want a root span", spans[2].Parent.SpanID())
-	}
-	if spans[2].SpanContext.TraceID() == remote.TraceID() {
-		t.Error("span without traceparent shares the caller's trace, want its own root trace")
-	}
 }

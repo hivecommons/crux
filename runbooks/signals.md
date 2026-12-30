@@ -9,9 +9,9 @@ callback instruments are recorded by the process serving the callback API,
 and the contained-run instruments by the process serving `/v1/runs`, and the
 human-gate instruments by the process serving `/v1/gates`.
 Server spans (serve, callback, inference translator, task MCP `tools/call`,
-substrate bridge and kick) continue an inbound W3C trace context: when a
-caller sends `traceparent`, the span joins the caller's trace; without it each
-span is its own root trace.
+substrate broker, substrate bridge `bridge` and `kick` surfaces) continue an
+inbound W3C trace context: when a caller sends `traceparent`, the span joins
+the caller's trace; without it each span is its own root trace.
 Missing data is not proof of health: check the exporter, collection and whether
 that component receives traffic. No metrics backend or alert thresholds are
 assumed here.
