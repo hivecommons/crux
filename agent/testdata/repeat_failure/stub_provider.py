@@ -15,10 +15,13 @@ of answering with text (a CLI whose turn ends only through a completion tool,
 such as Cline's `submit_and_exit`); chat completions only.
 
 A POST to a path ending in /responses is answered in the OpenAI Responses
-streaming format instead (Muse Code), and one ending in /messages in the
+streaming format instead (Muse Code), one ending in /messages in the
 Anthropic Messages format (Claude Code, which also gets a token count from
-/messages/count_tokens); in both, a request that does not offer the tool
-(a background helper agent) answers with plain text.
+/messages/count_tokens), and one containing :streamGenerateContent or
+:generateContent in the native Gemini generateContent format (Gemini CLI,
+which also gets a token count from :countTokens); in all of them, a request
+that does not offer the tool (a background helper agent) answers with plain
+text.
 """
 import json
 import os
@@ -71,6 +74,12 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path.endswith("/messages"):
             self.messages_api(req)
+            return
+        if path.endswith(":countTokens"):
+            self.send_json({"totalTokens": 1})
+            return
+        if ":streamGenerateContent" in path or ":generateContent" in path:
+            self.generate_content_api(req, stream=":streamGenerateContent" in path)
             return
         results = sum(1 for m in req.get("messages", []) if m.get("role") == "tool")
         if FINISH_TOOL and results == 1:
@@ -143,6 +152,35 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def generate_content_api(self, req, stream):
+        # Gemini CLI (GEMINI_API_KEY auth with GOOGLE_GEMINI_BASE_URL pointed
+        # at the stub): the native generateContent format, streamed as SSE
+        # (`…:streamGenerateContent?alt=sse`). A request whose tools do not
+        # offer the shell tool (a helper agent) or that already carries a
+        # functionResponse answers with plain text, so the CLI ends its turn.
+        offered = any(fd.get("name") == TOOL
+                      for t in req.get("tools", []) for fd in t.get("functionDeclarations", []))
+        answered = not offered or any(
+            p.get("functionResponse") for m in req.get("contents", [])
+            for p in m.get("parts", []))
+        if answered:
+            part = {"text": "DONE"}
+        else:
+            part = {"functionCall": {"name": TOOL, "args": tool_args()}}
+        resp = {"candidates": [{"content": {"parts": [part], "role": "model"},
+                                "finishReason": "STOP", "index": 0}],
+                "usageMetadata": {"promptTokenCount": 1, "candidatesTokenCount": 1,
+                                  "totalTokenCount": 2},
+                "modelVersion": MODEL}
+        if not stream:
+            self.send_json(resp)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        self.wfile.write(b"data: " + json.dumps(resp).encode() + b"\n\n")
+        self.wfile.flush()
 
     def messages_api(self, req):
         offered = any(t.get("name") == TOOL for t in req.get("tools", []))

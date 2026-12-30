@@ -37,6 +37,14 @@ var (
 	// Gemini CLI: { <cmd>; }; __code=$?; pgrep -g 0 >/tmp/... 2>&1; exit $__code;
 	// optionally preceded by a `shopt ...;` preamble.
 	geminiWrapperRe = regexp.MustCompile(`(?s)^(?:shopt\s[^;]*;\s*)?\{\s*(.*?);?\s*\};\s*__code=\$\?;.*\bexit\s+\$__code;?\s*$`)
+	// Gemini CLI 0.74 records the same status wrapper in subshell form:
+	// shopt ...; _bgpids_file=<tmp>/gemini-shell-XXXX/bgpids.tmp
+	// ( trap 'jobs -p > "$_bgpids_file"' EXIT; <cmd> ); __code=$?; exit $__code
+	// (the `{ …; }; pgrep` form older releases recorded is geminiWrapperRe
+	// above).
+	// The `_bgpids_file` assignment and the background-process trap are
+	// optional so the wrapper still unwraps when the CLI drops either.
+	geminiSubshellWrapperRe = regexp.MustCompile(`(?s)^(?:shopt\s[^;]*;\s*)?(?:_bgpids_file=\S+\s*)?\(\s*(?:trap\s+'[^']*'\s+EXIT\s*)?(.*?)\s*\)\s*__code=\$\?;?.*\bexit\s+\$__code;?\s*$`)
 
 	tmpPathRe = regexp.MustCompile(`(^|[\s='"(:<>|&;,])(?:/var/tmp|/tmp|\$\{TMPDIR\}|\$TMPDIR)(?:/[^\s'"<>|&;)]*)?`)
 
@@ -56,6 +64,8 @@ func NormalizeRepeatFailureCommand(raw string) string {
 	} else if m := claudePreambleRe.FindStringSubmatch(cmd); m != nil {
 		cmd = strings.ReplaceAll(claudeTailRe.ReplaceAllString(m[1], ""), `'"'"'`, `'`)
 	} else if m := geminiWrapperRe.FindStringSubmatch(cmd); m != nil {
+		cmd = m[1]
+	} else if m := geminiSubshellWrapperRe.FindStringSubmatch(cmd); m != nil {
 		cmd = m[1]
 	}
 	cmd = tmpPathRe.ReplaceAllString(cmd, "${1}"+repeatFailureTmpPlaceholder)

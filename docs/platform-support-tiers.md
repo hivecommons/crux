@@ -115,7 +115,7 @@ newer than what darwin ships, and are not part of the tier-1 promise on darwin:
   ([#349](https://github.com/hivecommons/crux/issues/349)), so on a stock
   darwin host the rows for every covered backend the BASH_ENV route
   records — currently `claude`, `goose`, `codex`, `pi`, `opencode`, `kilo`,
-  `aider` and the four inference backends that follow `claude` — read
+  `gemini`, `aider` and the four inference backends that follow `claude` — read
   "repeat-failure check not available on this shell", and crux logs a
   warning once. The Covered rows in the
   [backend support tiers](backend-support-tiers.md#repeated-failure-check)

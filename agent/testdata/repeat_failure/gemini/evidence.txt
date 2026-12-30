@@ -1,0 +1,5 @@
+# gemini --version
+0.74.1
+# stub provider: one run_shell_command call, ls /nonexistent
+# records.jsonl written by Hive's BASH_ENV route: gemini -p
+{"agent":"rf-harness","backend":"gemini","time":"2026-12-30T05:14:23+00:00","raw_command":"shopt -u promptvars nullglob extglob nocaseglob dotglob; _bgpids_file=/var/tmp/rf-gemini.tdVPDj/gemini-shell-dEiTMC/bgpids.tmp\n(\n  trap 'jobs -p > \"$_bgpids_file\"' EXIT\nls /nonexistent\n)\n__code=$?\nexit $__code","exit_code":2,"failed":true,"route":"bash_env"}

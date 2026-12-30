@@ -174,7 +174,7 @@ func TestRepeatFailureStatus_OldShell(t *testing.T) {
 		{backend: "aider", major: 3, want: RepeatFailureCheckShellUnavailable},
 		{backend: "goose", major: 3, want: RepeatFailureCheckShellUnavailable},
 		{backend: "kilo", major: 3, want: RepeatFailureCheckShellUnavailable},
-		{backend: "gemini", major: 3, want: RepeatFailureCheckNotCovered},
+		{backend: "gemini", major: 3, want: RepeatFailureCheckShellUnavailable},
 		{backend: "copilot", major: 3, want: RepeatFailureCheckOn},
 		{backend: "claude", major: 4, want: RepeatFailureCheckOn},
 		{backend: "claude", err: errors.New("no shell"), want: RepeatFailureCheckOn},
