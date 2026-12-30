@@ -12,10 +12,10 @@
 // pane of a surviving tmux session but holds no lifecycle state.
 //
 // Everything here programs against crux.Runtime; *agent.Manager appears only
-// in runtime.go, where it is constructed. The boundary ratchet in
-// internal/testutil (crux_boundary_ratchet_test.go, ported into this module
-// by crux#645) counts the agent.<Symbol> references this package still makes,
-// so adding one is a decision to widen the exported runtime surface instead.
+// in runtime.go, where it is constructed. The package sits outside the agent
+// tree, so the boundary ratchet in
+// internal/testutil/crux_boundary_ratchet_test.go counts its agent.<Symbol>
+// references like any other consumer's.
 package cli
 
 import (

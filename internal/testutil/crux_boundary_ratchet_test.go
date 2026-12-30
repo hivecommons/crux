@@ -1,6 +1,7 @@
 package testutil
 
 import (
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -14,27 +15,32 @@ import (
 )
 
 // This file is the architecture ratchet for the Crux boundary
-// (hivecommons/hive#13536; ported into this module by crux#645, which found
-// three packages citing a gate that had stayed behind in Hive when the mirror
-// was retired). Crux is crux/agent and its ring; every other package in this
-// module — proxy, cli, the runtime package, the root crux package — is a
-// consumer and should reach the runtime only through the exported surface
-// (the crux package or crux/runtime). Two numbers measure how far the code is
-// from that today, and neither may grow:
+// (hivecommons/hive#13536). It is a port of hive's
+// src/internal/testutil/crux_boundary_ratchet_test.go, which stayed behind in
+// the hive repository when this module's published-copy mirror was retired
+// (hivecommons/hive#23890) and therefore walked hive's consumers, never the
+// packages in here (crux#645). crux/agent is the runtime's implementation:
+// the manager, kick files, engine adapters and the tmux funnel. Every other
+// package in this module is a consumer and should reach it only through the
+// exported runtime surface (the root crux package, crux/runtime). Two numbers
+// measure how far the code is from that today, and neither may grow:
 //
-//  1. cruxSymbolBaseline — per importing package, the number of DISTINCT
+//  1. cruxSymbolBaseline — per package, the number of DISTINCT
 //     `agent.<Symbol>` selectors referenced from Go files (tests included:
-//     a test that builds an agent.Manager to drive a proxy handler is
-//     coupling the runtime surface has to serve too) outside crux/agent's
-//     own tree. A new symbol is new coupling; the way to add behaviour is to
-//     widen crux.Runtime (or an equivalent exported seam in the crux
-//     package), not to reach for another internal.
+//     a test that builds an agent.Manager to drive a handler is coupling the
+//     runtime surface has to serve too) outside the agent tree. A new symbol
+//     is new coupling; the way to add behaviour is to widen the root crux
+//     package (or crux/runtime), not to reach for another internal.
 //  2. cruxTmuxBaseline — per package, the number of NON-TEST Go files outside
-//     agent/tmux and agent/tmuxcompat that invoke tmux: a string literal
-//     exactly "tmux" (exec.Command("tmux", ...), exec.LookPath("tmux"), or a
-//     constant that feeds one). Every production tmux call belongs behind
-//     one of those two packages; hermetic tests that drive a real tmux are
-//     not the target.
+//     agent/tmux and agent/tmuxcompat that name the tmux binary: a string
+//     literal exactly "tmux" (exec.Command("tmux", ...), exec.LookPath("tmux"),
+//     or a constant that feeds one). Every production tmux call belongs behind
+//     one of those two packages; hermetic tests that drive a real tmux are not
+//     the target. One literal shape is deliberately not counted: a constant
+//     declaration carrying an explicit type (`KindTmux Kind = "tmux"`) names a
+//     typed enum value — agent/sessionbackend's backend selector — never an
+//     argv[0] hoisted for exec.Command; an untyped `const bin = "tmux"` still
+//     counts.
 //
 // Both are ratchets, not targets, and both are exact: a count above its
 // baseline fails, and so does a count BELOW it. When you remove a symbol or a
@@ -42,41 +48,37 @@ import (
 // new value); never raise one. Holding the baseline at the measured count is
 // what stops removed coupling from quietly growing back into the headroom.
 // Packages are keyed by their path relative to the module root (e.g. "proxy",
-// "agent/sessionbackend"; "." is the root crux package); a package with no
-// entry has a baseline of zero, so coupling in a brand-new consumer fails
-// closed.
+// "cli"); the root package is keyed "crux". A package with no entry has a
+// baseline of zero, so coupling in a brand-new consumer fails closed.
 //
-// Seeded at the measured counts when the ratchet was ported (crux#645), with
-// exactly the AST walk below (so a re-measure is `go test ./internal/testutil
-// -run TestCruxBoundaryRatchet -v`, not a grep). The root crux package's
-// count is all test-side: its non-test files import nothing from crux/agent
-// (crux/agent imports them), and its tests build managers and exercise the
-// mode vocabulary directly. The proxy's non-test files load UID maps and
-// credentials (github_proxy.go, github_proxy_identity.go) and read the
-// agent-mode vocabulary (autonomy_levels.go), and its tests build managers
-// and parse capabilities directly. cli constructs the manager in runtime.go;
-// cruxtest is the test-construction seam (the hive-side ratchet exempted its
-// ancestor the same way); runtime wires the manager and its options; paneclass
-// classifies the panes the manager produces. None of those counts may grow.
+// The baselines were seeded at the measured counts when the ratchet was
+// ported into this module (crux#645), with exactly the AST walk below (so a
+// re-measure is `go test ./internal/testutil -run TestCruxBoundaryRatchet
+// -v`, not a grep). What the seed counts name, per package: proxy's are the
+// GitHub proxy's identity, autonomy-level, UID-map and linear-credential
+// wiring — the coupling the missing gate let grow; cli's are the manager its
+// runtime.go constructs; runtime's are the host wiring the Runtime seam
+// injects; cruxtest's are the test-construction leaf; paneclass' are the
+// pane-classification vocabulary; crux's are the root package's own
+// alias-contract tests, which verify the surface against the internals it
+// re-exports and so are not expected to reach 0 — a new symbol there is
+// still new coupling and still fails.
 var cruxSymbolBaseline = map[string]int{
-	".":         24,
+	"proxy":     17,
+	"runtime":   17,
+	"crux":      24,
 	"cli":       12,
 	"cruxtest":  5,
 	"paneclass": 4,
-	"proxy":     17,
-	"runtime":   17,
 }
 
-// cruxTmuxBaseline is the per-package count of non-test files that invoke
-// tmux outside the funnel (agent/tmux, agent/tmuxcompat; see above). A grep
-// for the word also matches comments, struct tags and the sessionbackend
-// Kind enum; the AST walk here counts only invocations, which is what a
-// funnel has to absorb.
-//
-// Empty when the ratchet was ported (crux#645): agent/tmux and
-// agent/tmuxcompat are the only packages that spawn the binary, and the
-// sessionbackend enum value names a backend kind, not a command. Any new
-// entry here is a regression.
+// cruxTmuxBaseline is the per-package count of non-test files that name the
+// tmux binary outside agent/tmux and agent/tmuxcompat (see above). Empty at
+// the port: every production tmux call in the module already goes through
+// the funnel, and the only other exact-"tmux" literal outside the two
+// exempt trees is agent/sessionbackend's KindTmux enum value, which the
+// detector skips by shape. Any new entry here is a regression: a production
+// tmux call belongs behind the funnel.
 var cruxTmuxBaseline = map[string]int{}
 
 const (
@@ -84,26 +86,26 @@ const (
 	cruxTmuxLiteral     = "tmux"
 )
 
-// cruxBoundaryRoot is the tree the ratchet walks, relative to this package's
-// directory (internal/testutil): the whole module. Hidden directories and
-// testdata are skipped by ratchetWalk and the fn below; crux/agent's own
-// tree is the thing being protected and is skipped package by package (an
-// import of crux/agent from inside the runtime is not coupling to measure).
+// cruxBoundaryRoot is the module root, relative to this package's directory
+// (internal/testutil). Everything in the module except the agent tree is a
+// consumer of crux/agent, so the whole module is walked and the per-counter
+// exemptions below decide what each file counts towards.
 var cruxBoundaryRoot = filepath.Join("..", "..")
 
-// cruxInsidePrefixes are the trees the symbol counter skips, relative to the
-// module root: crux/agent itself. Files under them are the implementation,
-// not consumers.
+// cruxInsidePrefixes are the agent tree itself, relative to the module root.
+// Files under it are the thing being protected, not consumers, so they carry
+// no agent.<Symbol> count of their own (an import of crux/agent from inside
+// the runtime is not coupling to measure).
 var cruxInsidePrefixes = []string{"agent"}
 
-// cruxTmuxInsidePrefixes are the trees the tmux counter skips, relative to
-// the module root: the tmux funnel. Files under them are the one place
-// allowed to spawn the binary.
-var cruxTmuxInsidePrefixes = []string{"agent/tmux", "agent/tmuxcompat"}
+// cruxTmuxExemptPrefixes are the trees that may spawn the tmux binary,
+// relative to the module root: the funnel and its compatibility client.
+// Files under them are not counted by the tmux rule.
+var cruxTmuxExemptPrefixes = []string{"agent/tmux", "agent/tmuxcompat"}
 
-// cruxInsidePrefix reports whether rel (a module-root-relative package path)
-// is one of prefixes or nested under one.
-func cruxInsidePrefix(rel string, prefixes []string) bool {
+// cruxInside reports whether rel (a module-relative directory) is one of
+// prefixes or nested under one.
+func cruxInside(rel string, prefixes []string) bool {
 	for _, p := range prefixes {
 		if rel == p || strings.HasPrefix(rel, p+"/") {
 			return true
@@ -122,22 +124,22 @@ type cruxMeasurement struct {
 
 // TestCruxBoundaryRatchet fails when either coupling count differs from its
 // recorded baseline: above it names the offending symbols or files, below it
-// names the baseline to lower. It is a parse of every non-test Go file in the
-// module with no type-checking, so it runs in a second or two and is fully
+// names the baseline to lower. It is a parse of every .go file in the module
+// with no type-checking, so it runs in a second or two and is fully
 // deterministic.
 func TestCruxBoundaryRatchet(t *testing.T) {
 	m := measureCruxBoundary(t)
 	if m.files == 0 {
-		t.Fatalf("no non-test .go files found under %s — is the test running from internal/testutil?", cruxBoundaryRoot)
+		t.Fatalf("no .go files found under %s — is the test running from internal/testutil?", cruxBoundaryRoot)
 	}
 
 	var failures []string
 
 	for _, pkg := range sortedSetKeys(mapKeysOfSetsAsSet(m.symbols)) {
-		t.Logf("agent.<Symbol> references: %-16s %3d", pkg, len(m.symbols[pkg]))
+		t.Logf("agent.<Symbol> references: %-24s %3d", pkg, len(m.symbols[pkg]))
 	}
 	for _, pkg := range sortedSetKeys(mapKeysOfSlicesAsSet(m.tmuxFiles)) {
-		t.Logf("tmux-invoking files:       %-16s %3d", pkg, len(m.tmuxFiles[pkg]))
+		t.Logf("tmux-invoking files:       %-24s %3d", pkg, len(m.tmuxFiles[pkg]))
 	}
 
 	for _, pkg := range sortedKeysUnion(cruxSymbolBaseline, mapKeysOfSetsAsSet(m.symbols)) {
@@ -169,10 +171,10 @@ func TestCruxBoundaryRatchet(t *testing.T) {
 	}
 
 	if len(failures) > 0 {
-		t.Fatalf("Crux boundary ratchet (crux#645, ported from hivecommons/hive#13536):\n\n%s\n"+
-			"New agent.<Symbol> references belong on the exported runtime surface (the crux package); new tmux calls belong "+
-			"inside agent/tmux or agent/tmuxcompat. Remove the coupling, or move an existing reference out so the count does not grow. "+
-			"A baseline above the measured count must be lowered to it in the same change.",
+		t.Fatalf("Crux boundary ratchet (crux#645, hivecommons/hive#13536):\n\n%s\n"+
+			"New agent.<Symbol> references belong on the exported runtime surface (the root crux package or crux/runtime); "+
+			"new tmux calls belong inside agent/tmux or agent/tmuxcompat. Remove the coupling, or move an existing "+
+			"reference out so the count does not grow. A baseline above the measured count must be lowered to it in the same change.",
 			strings.Join(failures, "\n\n"))
 	}
 }
@@ -186,11 +188,10 @@ func cruxStaleBaseline(table, pkg string, want, got int) string {
 		table, pkg, want, got, got)
 }
 
-// measureCruxBoundary parses every non-test Go file in the module (skipping
-// crux/agent's own tree, the tmux funnel, hidden directories and testdata)
-// and records, per package, the distinct agent.<Symbol> selectors and the
-// files that invoke tmux. Test files are parsed too — the symbol counter
-// counts them, the tmux counter does not.
+// measureCruxBoundary parses every .go file in the module (skipping testdata,
+// dot-directories and nothing else) and records, per package, the distinct
+// agent.<Symbol> selectors outside the agent tree and the non-test files that
+// name the tmux binary outside the funnel's two packages.
 func measureCruxBoundary(t *testing.T) cruxMeasurement {
 	t.Helper()
 	m := cruxMeasurement{
@@ -198,11 +199,11 @@ func measureCruxBoundary(t *testing.T) cruxMeasurement {
 		tmuxFiles: map[string][]string{},
 	}
 	fset := token.NewFileSet()
-	err := filepath.WalkDir(cruxBoundaryRoot, ratchetWalk(cruxBoundaryRoot, func(path string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(cruxBoundaryRoot, cruxRatchetWalk(cruxBoundaryRoot, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		rel := cruxRelPath(cruxBoundaryRoot, path)
+		rel := cruxRelPath(path)
 		if d.IsDir() {
 			if d.Name() == "testdata" {
 				return filepath.SkipDir
@@ -213,12 +214,12 @@ func measureCruxBoundary(t *testing.T) cruxMeasurement {
 			return nil
 		}
 		m.files++
-		pkg := filepath.ToSlash(filepath.Dir(rel))
+		pkg := cruxPkgKey(rel)
 		file, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
 		if err != nil {
 			return fmt.Errorf("parsing %s: %w", path, err)
 		}
-		if !cruxInsidePrefix(pkg, cruxInsidePrefixes) {
+		if !cruxInside(filepath.ToSlash(filepath.Dir(rel)), cruxInsidePrefixes) {
 			if alias := cruxAgentAlias(file); alias != "" {
 				set := m.symbols[pkg]
 				if set == nil {
@@ -230,7 +231,9 @@ func measureCruxBoundary(t *testing.T) cruxMeasurement {
 				}
 			}
 		}
-		if !strings.HasSuffix(d.Name(), "_test.go") && !cruxInsidePrefix(pkg, cruxTmuxInsidePrefixes) && cruxInvokesTmux(file) {
+		if !strings.HasSuffix(d.Name(), "_test.go") &&
+			!cruxInside(filepath.ToSlash(filepath.Dir(rel)), cruxTmuxExemptPrefixes) &&
+			cruxInvokesTmux(file) {
 			m.tmuxFiles[pkg] = append(m.tmuxFiles[pkg], filepath.ToSlash(rel))
 		}
 		return nil
@@ -241,15 +244,52 @@ func measureCruxBoundary(t *testing.T) cruxMeasurement {
 	return m
 }
 
-// cruxRelPath returns path relative to the module root, given that root is
-// cruxBoundaryRoot (../..). Files in the module's root package key their
-// package as ".".
-func cruxRelPath(root, path string) string {
-	rel, err := filepath.Rel(root, path)
+// cruxRatchetWalk wraps the ratchet's WalkDirFunc. It skips directories whose
+// name starts with "." below root (.git; Go's own tooling ignores
+// dot-directories too), and it ignores an entry that disappears during the
+// walk, because a concurrently running test may delete its fixture at any
+// time. Any other error is returned. It is the same wrapper hive's ratchets
+// share (src/internal/testutil/ratchet_walk_test.go), inlined here so this
+// module stays self-contained.
+func cruxRatchetWalk(root string, fn fs.WalkDirFunc) fs.WalkDirFunc {
+	return func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if path != root && errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		if d.IsDir() && path != root && strings.HasPrefix(d.Name(), ".") {
+			return filepath.SkipDir
+		}
+		if err := fn(path, d, nil); err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		return nil
+	}
+}
+
+// cruxRelPath returns path relative to the module root.
+func cruxRelPath(path string) string {
+	rel, err := filepath.Rel(cruxBoundaryRoot, path)
 	if err != nil {
 		return path
 	}
 	return filepath.ToSlash(rel)
+}
+
+// cruxPkgKey keys a file's package for the baseline tables: its directory
+// relative to the module root, with the root package named "crux" (its import
+// path's last element).
+func cruxPkgKey(rel string) string {
+	dir := filepath.ToSlash(filepath.Dir(rel))
+	if dir == "." {
+		return "crux"
+	}
+	return dir
 }
 
 // cruxAgentAlias returns the local name under which file imports crux/agent,
@@ -294,30 +334,54 @@ func cruxSelectorsOf(file *ast.File, alias string) map[string]bool {
 // cruxInvokesTmux reports whether file contains a string literal whose value
 // is exactly "tmux" — the argv[0] of every exec.Command / exec.LookPath call
 // that drives tmux, whether written inline or hoisted into a constant.
-// Comments, prose and struct tags mentioning tmux do not count, and neither
-// does a TYPED constant's value (agent/sessionbackend's KindTmux): that names
-// a backend kind in an enum, not the binary a call spawns.
+// Comments and prose mentioning tmux do not count, and neither does a
+// constant declaration carrying an explicit type: `KindTmux Kind = "tmux"`
+// names a typed enum value (a backend selector), not a command name, while an
+// untyped `const bin = "tmux"` is exactly the hoist this detector exists to
+// catch. Struct tags never match: their literal is the whole tag
+// (`json:"tmux"`), not the bare word.
 func cruxInvokesTmux(file *ast.File) bool {
+	ignored := cruxTypedConstLiterals(file)
 	found := false
 	ast.Inspect(file, func(n ast.Node) bool {
 		if found {
 			return false
 		}
-		switch v := n.(type) {
-		case *ast.ValueSpec:
-			// Skip the values of a typed spec (an enum member); an untyped
-			// hoist such as `const bin = "tmux"` still counts.
-			return v.Type == nil
-		case *ast.BasicLit:
-			if v.Kind == token.STRING {
-				if s, err := strconv.Unquote(v.Value); err == nil && s == cruxTmuxLiteral {
-					found = true
-				}
-			}
+		lit, ok := n.(*ast.BasicLit)
+		if !ok || lit.Kind != token.STRING || ignored[lit] {
+			return true
+		}
+		if v, err := strconv.Unquote(lit.Value); err == nil && v == cruxTmuxLiteral {
+			found = true
 		}
 		return true
 	})
 	return found
+}
+
+// cruxTypedConstLiterals returns the string literals that are the values of
+// constant declarations carrying an explicit type (enum kinds). Such a
+// literal is a value of that type, never an argv[0].
+func cruxTypedConstLiterals(file *ast.File) map[*ast.BasicLit]bool {
+	ignored := map[*ast.BasicLit]bool{}
+	for _, decl := range file.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.CONST {
+			continue
+		}
+		for _, spec := range gen.Specs {
+			vs, ok := spec.(*ast.ValueSpec)
+			if !ok || vs.Type == nil {
+				continue
+			}
+			for _, v := range vs.Values {
+				if lit, ok := v.(*ast.BasicLit); ok {
+					ignored[lit] = true
+				}
+			}
+		}
+	}
+	return ignored
 }
 
 func mapKeysOfSetsAsSet(m map[string]map[string]bool) map[string]bool {
@@ -416,19 +480,40 @@ const bin = "tmux"
 		t.Fatal("hoisted \"tmux\" constant not detected")
 	}
 	if cruxInvokesTmux(parse(`package x
+type Kind string
+const KindTmux Kind = "tmux"
+`)) {
+		t.Fatal("typed enum value must not count as an invocation (agent/sessionbackend's KindTmux)")
+	}
+	if cruxInvokesTmux(parse(`package x
 // tmux is mentioned in a comment and in prose only.
 var msg = "tmux session missing"
 `)) {
 		t.Fatal("prose mention of tmux must not count as an invocation")
 	}
 	if cruxInvokesTmux(parse(`package x
-type Kind string
-const KindTmux Kind = "tmux"
+type T struct { Tmux string ` + "`json:\"tmux\"`" + ` }
 `)) {
-		t.Fatal("a typed enum member naming the tmux backend is not an invocation")
+		t.Fatal("struct tag must not count as an invocation")
 	}
 
-	if got := cruxStaleBaseline("cruxSymbolBaseline", "proxy", 21, 20); !strings.Contains(got, `cruxSymbolBaseline["proxy"] is 21`) || !strings.Contains(got, "lower it to 20") {
+	if !cruxInside("agent", cruxInsidePrefixes) || !cruxInside("agent/tmux", cruxInsidePrefixes) {
+		t.Fatal("agent tree not recognised as inside")
+	}
+	if cruxInside("agentmode", cruxInsidePrefixes) || cruxInside("agent/tmuxy", cruxTmuxExemptPrefixes) {
+		t.Fatal("prefix match must not leak past a path element boundary")
+	}
+	if !cruxInside("agent/tmuxcompat", cruxTmuxExemptPrefixes) || cruxInside("agent", cruxTmuxExemptPrefixes) {
+		t.Fatal("tmux exemption set mismatch")
+	}
+	if got := cruxPkgKey("runtime.go"); got != "crux" {
+		t.Fatalf("root package key = %q, want crux", got)
+	}
+	if got := cruxPkgKey("proxy/github_proxy.go"); got != "proxy" {
+		t.Fatalf("proxy package key = %q, want proxy", got)
+	}
+
+	if got := cruxStaleBaseline("cruxSymbolBaseline", "proxy", 18, 17); !strings.Contains(got, `cruxSymbolBaseline["proxy"] is 18`) || !strings.Contains(got, "lower it to 17") {
 		t.Fatalf("stale-baseline message = %q", got)
 	}
 }
