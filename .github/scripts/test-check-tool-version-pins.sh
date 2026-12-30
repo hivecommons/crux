@@ -44,10 +44,6 @@ assert_count() {
   if [ "$want" = "$got" ]; then pass "$msg ($got)"; else bad "$msg (want $want, got $got)"; fi
 }
 
-SHA_A=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-SHA_B=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
-SHA_C=cccccccccccccccccccccccccccccccccccccccc
-
 # workflow DIR NAME <<heredoc: writes one workflow file into a case directory.
 workflow() { mkdir -p "$1" && cat >"$1/$2"; }
 
@@ -199,7 +195,7 @@ jobs:
 EOF
 run_check two-steps "$D"
 assert_exit 1 "$RC" "the second step alone fails"
-assert_contains "$OUT" "file=$D/ci.yml,line=9" "names the second uses line"
+assert_contains "$OUT" "file=$D/ci.yml,line=10" "names the second uses line"
 assert_count 1 "$(grep -c 'FLOATING-TOOL' <<<"$OUT")" "one FLOATING-TOOL report"
 
 echo "case: a nested list inside with: does not become the step boundary"

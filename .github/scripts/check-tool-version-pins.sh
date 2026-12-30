@@ -41,7 +41,9 @@ while IFS= read -r f; do
         if (!found)
           printf "::error file=%s,line=%d::FLOATING-TOOL %s has no %s input, so the action — not this repository — chooses the tool version. Pin it: %s: vX.Y.Z\n", file, uses_line, action, key, key
         else
-          printf "::error file=%s,line=%d::FLOATING-TOOL %s %s is \"%s\", not an exact vX.Y.Z pin, so the tool version floats\n", file, uses_line, action, key, raw
+          # value, not raw: raw still carries the YAML quotes, and the
+          # format adds its own, so raw would print them twice.
+          printf "::error file=%s,line=%d::FLOATING-TOOL %s %s is \"%s\", not an exact vX.Y.Z pin, so the tool version floats\n", file, uses_line, action, key, value
         bad = 1
       }
       watching = 0
