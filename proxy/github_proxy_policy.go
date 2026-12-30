@@ -221,6 +221,15 @@ const gitInjectBasicUser = "x-access-token"
 // get strip-only treatment.
 const loginPathPrefix = "/login/"
 
+// Throttle key prefixes for the two WARNs in rewriteGitHubAuth, which would
+// otherwise log once per MITM'd request while the condition holds (#553). They
+// share the allowTimeoutWarn window and are suffixed with the agent name, which
+// is bounded to configured agents.
+const (
+	authNoSourceWarnKey = "auth-injection-no-source:"
+	authNoTokenWarnKey  = "auth-injection-no-token:"
+)
+
 // rewriteGitHubAuth enforces #1861 on one MITM'd request: the proxy — not the
 // agent — decides what credential GitHub sees.
 //
@@ -299,7 +308,9 @@ func (p *GitHubProxy) rewriteGitHubAuth(req *http.Request, agentName string) {
 		return
 	}
 	if p.agentTokenSource == nil {
-		p.logger.Warn("proxy auth injection enabled but no token source wired — forwarding without credentials", "agent", agentName, "injected", false)
+		if p.allowTimeoutWarn(authNoSourceWarnKey + agentName) {
+			p.logger.Warn("proxy auth injection enabled but no token source wired — forwarding without credentials", "agent", agentName, "injected", false)
+		}
 		return
 	}
 	token, ok := p.agentTokenSource(agentName)
@@ -308,7 +319,9 @@ func (p *GitHubProxy) rewriteGitHubAuth(req *http.Request, agentName string) {
 		// has not (yet) delivered for this agent — e.g. the hive restarted and
 		// the in-memory registry is empty until the next launch/refresh mint.
 		// Fail loud (upstream 401) rather than borrow any other credential.
-		p.logger.Warn("proxy auth injection: no hub-held token for identified agent — forwarding without credentials (check the per-agent mint lane)", "agent", agentName, "injected", false)
+		if p.allowTimeoutWarn(authNoTokenWarnKey + agentName) {
+			p.logger.Warn("proxy auth injection: no hub-held token for identified agent — forwarding without credentials (check the per-agent mint lane)", "agent", agentName, "injected", false)
+		}
 		return
 	}
 
