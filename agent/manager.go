@@ -1463,7 +1463,7 @@ func (m *Manager) Stop(name string) error {
 	}
 	m.mu.Unlock()
 	if leaseID != "" {
-		m.evictSharedPoolSession(name, leaseID)
+		m.evictSharedPoolSession(name, leaseID, sharedPoolEvictionOperatorStopped)
 	}
 	return nil
 }

@@ -195,7 +195,7 @@ func (m *Manager) watchSharedPoolLease(ctx context.Context, name, leaseID string
 		if state == StateRunning && idle && !delivering &&
 			time.Since(idleSince) >= sharedPoolIdleEvictionDelay &&
 			paneShowsInputPrompt(m.captureVisiblePaneForAgent(a)) {
-			m.evictSharedPoolSession(name, leaseID)
+			m.evictSharedPoolSession(name, leaseID, sharedPoolEvictionIdle)
 			return
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
@@ -207,7 +207,7 @@ func (m *Manager) watchSharedPoolLease(ctx context.Context, name, leaseID string
 		}
 		if m.sharedPoolRenewFailureEvicts(err, lastRenewed, time.Now()) {
 			m.logger.Warn("shared agent pool lease renewal failed; evicting CLI session", "agent", name, "error", err)
-			m.evictSharedPoolSession(name, leaseID)
+			m.evictSharedPoolSession(name, leaseID, sharedPoolRenewFailureCause(err))
 			return
 		}
 		m.logger.Warn("shared agent pool lease renewal failed; retrying before eviction",
@@ -224,6 +224,16 @@ func (m *Manager) sharedPoolRenewFailureEvicts(err error, lastRenewed, now time.
 		return true
 	}
 	return now.Sub(lastRenewed) >= sharedPoolRenewGrace
+}
+
+// sharedPoolRenewFailureCause names why a failed renewal that evicts ended
+// the CLI session, for the eviction counter's cause attribute: the Hub no
+// longer knows the lease, or renewals kept failing past the grace window.
+func sharedPoolRenewFailureCause(err error) string {
+	if errors.Is(err, ErrSharedSessionLeaseNotFound) {
+		return sharedPoolEvictionLeaseLost
+	}
+	return sharedPoolEvictionRenewalFailed
 }
 
 // acquireSharedPoolLeaseUnlocked obtains the live-session lease a relaunch
@@ -288,15 +298,15 @@ func (m *Manager) launchInTmuxLeasedLocked(ctx context.Context, agent *AgentProc
 	return err
 }
 
-func (m *Manager) evictSharedPoolSession(name, leaseID string) {
-	m.evictSharedPoolSessionIf(name, leaseID, nil)
+func (m *Manager) evictSharedPoolSession(name, leaseID, cause string) {
+	m.evictSharedPoolSessionIf(name, leaseID, nil, cause)
 }
 
 func (m *Manager) evictSharedPoolSessionAfterTurn(name, leaseID string, outcome KickOutcome) {
-	m.evictSharedPoolSessionIf(name, leaseID, &outcome)
+	m.evictSharedPoolSessionIf(name, leaseID, &outcome, sharedPoolEvictionIdle)
 }
 
-func (m *Manager) evictSharedPoolSessionIf(name, leaseID string, expected *KickOutcome) {
+func (m *Manager) evictSharedPoolSessionIf(name, leaseID string, expected *KickOutcome, cause string) {
 	m.mu.Lock()
 	a := m.agents[name]
 	if a == nil || a.poolLeaseID != leaseID {
@@ -313,6 +323,9 @@ func (m *Manager) evictSharedPoolSessionIf(name, leaseID string, expected *KickO
 		m.mu.Unlock()
 		return
 	}
+	// The guards passed, so this call really evicts: count it before the
+	// session dies, so the eviction is visible even if a step below fails.
+	recordSharedPoolEviction(cause)
 	if a.cancel != nil {
 		a.cancel()
 	}
@@ -332,7 +345,7 @@ func (m *Manager) evictSharedPoolSessionIf(name, leaseID string, expected *KickO
 		m.logger.Warn("shared agent pool lease release failed", "agent", name, "error", err)
 	}
 	done()
-	m.logger.Info("shared agent pool evicted idle CLI session", "agent", name)
+	m.logger.Info("shared agent pool evicted CLI session", "agent", name, "cause", cause)
 }
 
 func (m *Manager) releaseSharedPoolLease(name, leaseID string) {

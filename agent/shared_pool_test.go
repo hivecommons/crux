@@ -97,7 +97,7 @@ func TestSharedPoolEvictionStopsCLIAndReleasesLease(t *testing.T) {
 	a.State = StateRunning
 	a.poolLeaseID = "lease-1"
 
-	m.evictSharedPoolSession("scanner", "lease-1")
+	m.evictSharedPoolSession("scanner", "lease-1", sharedPoolEvictionRenewalFailed)
 
 	if a.State != StateStopped {
 		t.Fatalf("agent state = %q, want stopped", a.State)
@@ -258,7 +258,7 @@ func TestSharedPoolRestartAcquiresLeaseForEvictedAgent(t *testing.T) {
 	if err := m.Start(context.Background(), "worker"); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	m.evictSharedPoolSession("worker", "lease-worker")
+	m.evictSharedPoolSession("worker", "lease-worker", sharedPoolEvictionIdle)
 	m.mu.RLock()
 	state, lease := m.agents["worker"].State, m.agents["worker"].poolLeaseID
 	m.mu.RUnlock()
@@ -297,7 +297,7 @@ func TestSharedPoolRestartRefusedWhenPoolBusy(t *testing.T) {
 	if err := m.Start(context.Background(), "worker"); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	m.evictSharedPoolSession("worker", "lease-worker")
+	m.evictSharedPoolSession("worker", "lease-worker", sharedPoolEvictionIdle)
 	pool.mu.Lock()
 	pool.acquireFn = func(context.Context, string) (string, error) { return "", errSharedSessionPoolBusy }
 	pool.mu.Unlock()
@@ -480,8 +480,8 @@ func TestSharedPoolEvictionGuards(t *testing.T) {
 	a.poolLeaseID = "lease-guard"
 	a.KickOutcome = KickOutcome{Kind: KickOutcomeEnded, At: now, KickAt: now}
 
-	m.evictSharedPoolSession("ghost", "lease-guard")
-	m.evictSharedPoolSession("scanner", "lease-other")
+	m.evictSharedPoolSession("ghost", "lease-guard", sharedPoolEvictionIdle)
+	m.evictSharedPoolSession("scanner", "lease-other", sharedPoolEvictionIdle)
 	stale := KickOutcome{Kind: KickOutcomeEnded, At: now.Add(-time.Minute), KickAt: now.Add(-time.Minute)}
 	m.evictSharedPoolSessionAfterTurn("scanner", "lease-guard", stale)
 	a.kickDelivering.Store(true)

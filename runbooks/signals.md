@@ -35,6 +35,7 @@ in a row have the same attributes.
 | `crux.agent.kick_queue.wait_time` | Histogram | `agent.role` |
 | `crux.agent.kick_queue.outcomes` | Counter | `agent.role`, `outcome` |
 | `crux.agent.kick.duration` | Histogram | `agent.role`, `outcome` |
+| `crux.agent.shared_pool.evictions` | Counter | `cause` |
 | `crux.runs.outcomes` | Counter | `outcome` |
 | `crux.runs.duration` | Histogram | `outcome` |
 | `crux.runs.signal_append_failures` | Counter | `kind` |
@@ -123,6 +124,19 @@ Attribute domains:
   dropped by an agent restart or by an operator pause or stop while delivery
   was in flight, not a delivery error; `ok` can include a
   deferred kick, not just immediate delivery.
+- Shared pool eviction `cause` is `lease_lost` (the Hub answered that it no
+  longer knows the lease), `renewal_failed` (renewals kept failing past the
+  grace window — during a Hub outage every leased agent is evicted within
+  roughly 80 seconds), `idle` (the pool reclaimed an idle agent's slot, by
+  the watcher's idle path or at the end of a turn), or `operator_stopped`
+  (an operator stop ended the session and returned the lease, counted
+  separately so maintenance does not read as pool churn). Each eviction kills
+  the agent's tmux session and marks the agent stopped; the server log's
+  `shared agent pool evicted CLI session` Info line names the agent and
+  cause, and the archived kick log carries the `shared-pool-eviction` marker.
+  No agent name is an attribute: the log line names it. Only a runtime wired
+  with `crux.WithSharedSessionPool` records these; absence elsewhere is
+  expected, not a gap.
 - Run `outcome` is a contained run's terminal status: `completed`, `failed`,
   `cancelled`, or `unfinished`. `completed` means the command ran to its own
   end — a non-zero exit is still `completed`; `failed` means the runtime

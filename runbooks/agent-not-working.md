@@ -119,6 +119,26 @@ making things worse, set `HIVE_WATCHDOG_PAUSE=1` (also `true`, `yes`, `on`)
 on the deployment: heal drops to observe at the next config resolve, with no
 redeploy. It can only reduce authority and never turns the watchdog on.
 
+### A shared-pool agent was evicted
+
+On a runtime wired with a shared agent session pool
+(`crux.WithSharedSessionPool`), each agent's CLI session rides a Hub lease
+the runtime renews every 20s. When the Hub stops answering renewals for 60s,
+answers that it no longer knows the lease, or the agent sits idle, the
+runtime evicts the session: it kills the tmux session and marks the agent
+stopped, mid-turn included. This is not a crash. The
+`crux.agent.shared_pool.evictions` counter counts each eviction by `cause`
+(`lease_lost`, `renewal_failed`, `idle`, `operator_stopped`; see
+[OpenTelemetry signals](signals.md)), the server log carries one
+`shared agent pool evicted CLI session` line naming the agent and cause, and
+the agent's archived kick log carries the `shared-pool-eviction` marker. An
+evicted agent restarts on its next kick once the Hub answers, so fix the Hub
+or the network to it, then kick the agent; nothing is lost except the
+in-flight turn, which surfaces as a kick error attributed to the agent. A
+cluster of `renewal_failed` or `lease_lost` evictions across every leased
+agent means the Hub was unreachable fleet-wide — look at the Hub, not at the
+agents.
+
 ### Agent blocked after failed starts
 
 A start that fails is classified into one of seven classes. After 3
