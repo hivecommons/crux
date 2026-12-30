@@ -8,7 +8,10 @@
 // once the runtime stops waiting on it, carrying the exit when it is
 // known; a command with no "ended" line is in flight and reads as
 // unfinished, never guessed. Readers fold the two into one
-// api.CommandRecord per seq.
+// api.CommandRecord per seq. A crash in the middle of one append leaves
+// at most a torn final line: readers drop it and the next writer repairs
+// it before appending, so one crash never corrupts the log for the rest
+// of the run (#568).
 //
 // Honest scope: a record says how the command was observed in its
 // capture field. The S2 runner records what it hands to the sandbox

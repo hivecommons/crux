@@ -398,6 +398,195 @@ func TestReadErrors(t *testing.T) {
 	}
 }
 
+// A crash in the middle of one append leaves a torn final line with no
+// trailing newline (#568). Read serves the intact prefix instead of
+// failing the whole log, and the next Open truncates the torn bytes
+// before appending, so the log survives the crash.
+func TestTornTailIsDroppedNotFatal(t *testing.T) {
+	dir := t.TempDir()
+	c := newClock()
+	l := openLog(t, dir, Policy{Now: c.tick})
+	seq, err := l.Started(Start{Command: []string{"make", "test"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Ended(seq, End{ExitCode: intp(0)}); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, FileName)
+	intact, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, fileMode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(`{"seq":2,"event":"star`); err != nil { // the torn write
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// The API read serves the intact prefix; the torn line was never
+	// acknowledged to any reader.
+	page, err := Read(dir, 0, 0)
+	if err != nil || len(page.Commands) != 1 || page.Commands[0].Status != api.CommandCompleted || page.NextSeq != 1 {
+		t.Fatalf("torn read = %+v, %v", page, err)
+	}
+	// The next writer resumes: the torn bytes are gone, the seq counter
+	// never saw them, and what it appends parses.
+	second := openLog(t, dir, Policy{Now: c.tick})
+	next, err := second.Started(Start{Command: []string{"echo"}})
+	if err != nil || next != 2 {
+		t.Fatalf("resumed seq = %d, %v", next, err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The intact prefix is byte-for-byte whole, and exactly one complete
+	// line follows it: the torn bytes were truncated away, not spliced
+	// onto.
+	rest := strings.TrimPrefix(string(raw), string(intact))
+	if len(rest) == len(raw) || !strings.HasPrefix(rest, "{\"seq\":2,\"event\":\"started\"") ||
+		strings.Count(rest, "\n") != 1 || !strings.HasSuffix(rest, "\n") {
+		t.Fatalf("torn tail survived the repair:\n%s", raw)
+	}
+	page, err = Read(dir, 0, 0)
+	if err != nil || len(page.Commands) != 2 || page.Commands[1].Seq != 2 || page.Commands[1].Status != api.CommandUnfinished {
+		t.Fatalf("post-repair read = %+v, %v", page, err)
+	}
+}
+
+// A torn write can also land every byte of the record but the newline.
+// The record is complete, so it is kept and the separator restored; the
+// next append must not splice onto it (#568).
+func TestOpenRestoresTheSeparatorOfACompleteFinalLine(t *testing.T) {
+	dir := t.TempDir()
+	l := openLog(t, dir, Policy{})
+	seq, err := l.Started(Start{Command: []string{"make", "test"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Ended(seq, End{ExitCode: intp(0)}); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, FileName)
+	st, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY, fileMode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(st.Size() - 1); err != nil { // the newline is lost
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	page, err := Read(dir, 0, 0)
+	if err != nil || len(page.Commands) != 1 || page.Commands[0].Status != api.CommandCompleted {
+		t.Fatalf("separatorless read = %+v, %v", page, err)
+	}
+	second := openLog(t, dir, Policy{})
+	if _, err := second.Started(Start{Command: []string{"echo"}}); err != nil {
+		t.Fatal(err)
+	}
+	page, err = Read(dir, 0, 0)
+	if err != nil || len(page.Commands) != 2 || page.Commands[0].Status != api.CommandCompleted || page.Commands[1].Seq != 2 {
+		t.Fatalf("post-repair read = %+v, %v", page, err)
+	}
+}
+
+// An unparseable line the file goes on past is corruption, not a torn
+// tail, even when the file's last line lacks its newline (#568).
+func TestBadLineBeforeTheTailStaysCorrupt(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, FileName),
+		[]byte("{\"seq\":1,\"event\":\"started\"}\nnot json\n{\"seq\":2,\"event\":\"started\"}"), fileMode); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Read(dir, 0, 0); !errors.Is(err, ErrCorrupt) || !strings.Contains(err.Error(), "line 2") {
+		t.Fatalf("corrupt = %v", err)
+	}
+	if _, err := Open(dir, Policy{}); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("Open over corrupt = %v", err)
+	}
+	// Two bad lines in a row name the first: only one tail exists to drop.
+	dir = t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, FileName),
+		[]byte("{\"seq\":1,\"event\":\"started\"}\nnot json\nstill not json"), fileMode); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Read(dir, 0, 0); !errors.Is(err, ErrCorrupt) || !strings.Contains(err.Error(), "line 2") {
+		t.Fatalf("corrupt = %v", err)
+	}
+}
+
+// An empty log is no log's corruption: an empty file reads as an empty
+// page and opens as a fresh log (#568).
+func TestEmptyLogIsNotCorrupt(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, FileName), nil, fileMode); err != nil {
+		t.Fatal(err)
+	}
+	if page, err := Read(dir, 0, 0); err != nil || len(page.Commands) != 0 {
+		t.Fatalf("empty read = %+v, %v", page, err)
+	}
+	l := openLog(t, dir, Policy{})
+	if seq, err := l.Started(Start{Command: []string{"x"}}); err != nil || seq != 1 {
+		t.Fatalf("seq = %d, %v", seq, err)
+	}
+}
+
+// A commands.jsonl that cannot be read at all is an error, never a torn
+// tail to drop (#568).
+func TestUnreadableLogIsAnError(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, FileName), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Read(dir, 0, 0); err == nil || errors.Is(err, ErrNotFound) {
+		t.Fatalf("read over a directory = %v", err)
+	}
+	if _, err := Open(dir, Policy{}); err == nil || errors.Is(err, ErrNotFound) {
+		t.Fatalf("open over a directory = %v", err)
+	}
+}
+
+// A file holding nothing but a torn fragment is an empty log, not a
+// corrupt one (#568).
+func TestOpenOverOnlyATornFragment(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, FileName), []byte(`{"seq":1,"eve`), fileMode); err != nil {
+		t.Fatal(err)
+	}
+	l := openLog(t, dir, Policy{})
+	seq, err := l.Started(Start{Command: []string{"x"}})
+	if err != nil || seq != 1 {
+		t.Fatalf("seq = %d, %v", seq, err)
+	}
+	page, err := Read(dir, 0, 0)
+	if err != nil || len(page.Commands) != 1 || page.Commands[0].Seq != 1 {
+		t.Fatalf("page = %+v, %v", page, err)
+	}
+}
+
+// The repair reports what stopped it; a path that is not a file to open
+// for read and write is an error, not a silent skip (#568).
+func TestRepairTailReportsAnUnopenablePath(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, FileName), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := repairTail(filepath.Join(dir, FileName)); err == nil {
+		t.Fatal("repairTail over a directory succeeded")
+	}
+}
+
 func TestAppendFailsWhenTheDirectoryIsGone(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "missing")
 	l := openLog(t, dir, Policy{})
