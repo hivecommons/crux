@@ -454,8 +454,13 @@ What is not there yet:
   stronger OpenShell and Agent Substrate runtimes from
   [ADR-0026](https://github.com/hivecommons/hive/blob/v6/src/docs/adr/0026-sandbox-runtime-selection.md).
   OpenShell and Substrate enforce egress, but ADR-0026 measured
-  OpenShell slower than the Job runtime (cold 1.67×, warm 2.4×);
-  Substrate's latency is not yet measured. They stay opt-in, and Podman
+  OpenShell slower than the Job runtime (cold 1.67×, warm 2.4×).
+  Substrate's latency stays unmeasured by a recorded decision, not
+  pending work ([#548](https://github.com/hivecommons/crux/issues/548)):
+  no Agent Substrate deployment is available to measure against, so no
+  Substrate latency number is claimed and the qualified guidance that
+  follows is the standing answer; the measurement can be added when an
+  operator provides one. They stay opt-in, and Podman
   and the Job remain the recommended runtimes for isolation. Pick a
   stronger runtime only when your egress-enforcement needs justify the
   latency cost.
