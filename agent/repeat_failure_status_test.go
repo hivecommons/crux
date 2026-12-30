@@ -102,7 +102,7 @@ func TestRepeatFailureStatus_OffMeansOff(t *testing.T) {
 // agent on a backend that is not covered says so, and repeated failures that
 // still reach Hive raise the note, which clears after the window.
 func TestRepeatFailureStatus_NotCoveredRowAndNote(t *testing.T) {
-	m := rfStatusManager(t, "goose")
+	m := rfStatusManager(t, "gemini")
 	m.SetRepeatFailureEnabledResolver(func() bool { return true })
 	m.SetRepeatFailureConfigResolver(func() *config.RepeatFailureConfig { return &config.RepeatFailureConfig{Enabled: true} })
 	now := time.Now()
@@ -110,7 +110,7 @@ func TestRepeatFailureStatus_NotCoveredRowAndNote(t *testing.T) {
 	m.CollectRepeatFailures(now)
 	st := rfStatus(m)
 	if st.Check != RepeatFailureCheckNotCovered || st.Check.Message() != "repeat-failure check not available for this backend" {
-		t.Fatalf("goose (not covered): check = %q (%q)", st.Check, st.Check.Message())
+		t.Fatalf("gemini (not covered): check = %q (%q)", st.Check, st.Check.Message())
 	}
 	if st.Note != "" {
 		t.Fatalf("no failures yet: note = %q", st.Note)
@@ -172,7 +172,8 @@ func TestRepeatFailureStatus_OldShell(t *testing.T) {
 		{backend: "claude", major: 3, want: RepeatFailureCheckShellUnavailable},
 		{backend: "vllm", major: 3, want: RepeatFailureCheckShellUnavailable},
 		{backend: "aider", major: 3, want: RepeatFailureCheckShellUnavailable},
-		{backend: "goose", major: 3, want: RepeatFailureCheckNotCovered},
+		{backend: "goose", major: 3, want: RepeatFailureCheckShellUnavailable},
+		{backend: "gemini", major: 3, want: RepeatFailureCheckNotCovered},
 		{backend: "copilot", major: 3, want: RepeatFailureCheckOn},
 		{backend: "claude", major: 4, want: RepeatFailureCheckOn},
 		{backend: "claude", err: errors.New("no shell"), want: RepeatFailureCheckOn},
