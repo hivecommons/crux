@@ -20,7 +20,7 @@ The command-line reference is Hive's
 
 | Package | Role |
 |---|---|
-| `crux` | the public surface: `crux.Runtime` (`Definitions`, `Lifecycle`, `Observer`, `Kicker`), `crux.Process`, `crux.ProjectContext` |
+| `crux` | the public surface: `crux.Runtime` (eleven interface roles: `Lifecycle`, `Observer`, `Kicker`, `Definitions`, `Fleet`, `Credentials`, `Resumer`, `Supervisor`, `Restorer`, `Background`, `Authorizer`; their methods are in the README's CI-checked [role table](../README.md#1-cruxruntime-the-go-interface)), `crux.Process`, `crux.ProjectContext` |
 | `crux/agent` | the manager: tmux sessions, backends, restarts, kick delivery, the only place a process is touched |
 | `crux/config` | the configuration leaf: `config.AgentConfig` and the other YAML-shaped types, stdlib only |
 | `crux/cli` | the `crux` command: `run`, `ps`, `logs`, `kick`, `stop`, `serve`, `agy-turn` (the pane-side agy subprocess), and `--server` remote mode |
