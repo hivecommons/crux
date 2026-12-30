@@ -121,7 +121,7 @@ redeploy. It can only reduce authority and never turns the watchdog on.
 
 ### Agent blocked after failed starts
 
-A start that fails is classified into one of six classes. After 3
+A start that fails is classified into one of seven classes. After 3
 consecutive failures of the same class the agent is marked blocked
 (`blocked` in the `start_failure` state). A `kick` to a blocked agent in
 state `failed` is refused with
@@ -138,11 +138,15 @@ record.
 
 Not every class has a production call site yet. Recorded today:
 `credential-rejected` (bob key refused), `credential-missing` (bob and kiro
-with no API key) and `binary-missing` (CLI not found at launch).
-`login-required`, `backend-mismatch` and `no-output` are defined, with
-wording and tests, but nothing in the launch path classifies into them yet,
-so do not expect to see them on a live agent; the Action column is what to do
-if one is reported.
+with no API key), `binary-missing` (CLI not found at launch) and
+`endpoint-missing` (an inference-routable backend whose upstream endpoint
+cannot be resolved: a model gateway with no endpoint saved, or `vllm`/`llm-d`
+with `HIVE_VLLM_ENDPOINT`/`HIVE_LLMD_ENDPOINT` unset on the hive pod — the
+launch refusal records it once the embedding hive wires the endpoint
+checker). `login-required`, `backend-mismatch` and `no-output` are defined,
+with wording and tests, but nothing in the launch path classifies into them
+yet, so do not expect to see them on a live agent; the Action column is what
+to do if one is reported.
 
 | Start failure class | Meaning | Action |
 | --- | --- | --- |
@@ -151,6 +155,7 @@ if one is reported.
 | `credential-missing` | No credential is configured | Configure one, then restart |
 | `backend-mismatch` | `backend` and `launch_cmd` disagree, so the readiness probe watches for a prompt the launched binary never prints | Make them agree in the definition, then restart |
 | `binary-missing` | The backend's CLI is not on PATH | Install it or fix the server's PATH, then restart |
+| `endpoint-missing` | The backend is inference-routable by name but no upstream endpoint resolves for it: a model gateway with no endpoint saved, or `vllm`/`llm-d` with `HIVE_VLLM_ENDPOINT`/`HIVE_LLMD_ENDPOINT` unset on the hive pod | Configure the endpoint (the dashboard's Model Gateways tab, or the env var on the hive pod — an env-var endpoint also needs a pod restart), then restart |
 | `no-output` | No readiness marker and no diagnosis: not known why it did not start | Read `logs NAME`, then restart |
 
 Each failure records a backoff deadline from a ladder of 1m, 5m, 15m, 30m
