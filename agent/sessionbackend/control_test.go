@@ -8,6 +8,8 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -203,11 +205,13 @@ func TestSpawnPluk(t *testing.T) {
 		dir := shortDir(t)
 		bin := filepath.Join(dir, "it's pluk")
 		// Records its command line and environment, then acts as a watcher.
-		script := "#!/bin/sh\necho \"args:$*\"\necho \"rundir:$PLUK_RUN_DIR max:$PLUK_LOG_MAX_BYTES secret:$CRUX_SB_SECRET\"\ncat\n"
+		script := "#!/bin/sh\necho \"args:$*\"\necho \"rundir:$PLUK_RUN_DIR max:$PLUK_LOG_MAX_BYTES keep:$PLUK_LOG_KEEP_LINES format:$PLUK_LOG_FORMAT secret:$CRUX_SB_SECRET\"\ncat\n"
 		if err := os.WriteFile(bin, []byte(script), 0o700); err != nil {
 			t.Fatal(err)
 		}
 		t.Setenv("PLUK_LOG_MAX_BYTES", "12345")
+		t.Setenv("PLUK_LOG_KEEP_LINES", "67")
+		t.Setenv("PLUK_LOG_FORMAT", "json")
 		t.Setenv("CRUX_SB_SECRET", "leaked")
 		s, err := SpawnPluk(b, SpawnOptions{ID: "agent", Argv: []string{"sh", "-c", "echo first-line; sleep 30"}},
 			PlukOptions{RunDir: dir, CLI: "codex", Bin: bin, PatternsDir: "/p q"})
@@ -219,7 +223,7 @@ func TestSpawnPluk(t *testing.T) {
 		eventually(t, "the event log", func() bool { return strings.Contains(readFile(log), "first-line") })
 		for _, want := range []string{
 			"args:watch agent --cli=codex --include-raw --patterns-dir=/p q\n",
-			"rundir:" + dir + " max:12345 secret:\n",
+			"rundir:" + dir + " max:12345 keep:67 format:json secret:\n",
 		} {
 			if !strings.Contains(readFile(log), want) {
 				t.Errorf("log lacks %q: %q", want, readFile(log))
@@ -232,6 +236,45 @@ func TestSpawnPluk(t *testing.T) {
 			t.Errorf("info = %+v; want piped", r)
 		}
 	})
+}
+
+// plukWatchCommand must prefix every knob on plukWatchEnv onto the watcher's
+// scrubbed shell, and no other PLUK_* setting of the parent environment. The
+// expected names below pin the slice itself: extending the forwarding list is
+// a deliberate decision that reconciles with pluk's FORWARDED_WATCH_ENV
+// (src/attach.ts in hivecommons/pluk), which nothing derives or compares
+// (#570).
+func TestPlukWatchCommandEnv(t *testing.T) {
+	want := []string{"PLUK_LOG_MAX_BYTES", "PLUK_LOG_KEEP_LINES", "PLUK_LOG_FORMAT"}
+	if !reflect.DeepEqual(plukWatchEnv, want) {
+		t.Fatalf("plukWatchEnv = %v, want %v; extending it must update this test and pluk's FORWARDED_WATCH_ENV", plukWatchEnv, want)
+	}
+	for _, name := range plukWatchEnv {
+		t.Setenv(name, strings.ToLower(name)+"-value")
+	}
+	// Parent PLUK_* settings the watcher must not inherit: the two knobs pluk
+	// forwards to its own pipe-pane watcher, and one the list never named.
+	for _, name := range []string{"PLUK_CONTROL_CALL_TIMEOUT_MS", "PLUK_TMUX_QUERY_TIMEOUT_MS", "PLUK_SB_UNFORWARDED"} {
+		t.Setenv(name, "leaked")
+	}
+	cmd := plukWatchCommand(PlukOptions{RunDir: "/run dir", Bin: "/pluk bin", CLI: "codex"}, "agent", "/run dir/logs/agent.jsonl")
+	for _, name := range plukWatchEnv {
+		if want := name + "='" + strings.ToLower(name) + "-value'"; !strings.Contains(cmd, want) {
+			t.Errorf("watch command lacks %s: %s", want, cmd)
+		}
+	}
+	// Every other PLUK_* variable of the parent environment stays scrubbed.
+	// PLUK_RUN_DIR is forwarded from PlukOptions, not the parent, so the
+	// command carries it by design.
+	for _, kv := range os.Environ() {
+		name, _, _ := strings.Cut(kv, "=")
+		if !strings.HasPrefix(name, "PLUK_") || name == "PLUK_RUN_DIR" || slices.Contains(plukWatchEnv, name) {
+			continue
+		}
+		if strings.Contains(cmd, name+"=") {
+			t.Errorf("watch command forwards %s, which plukWatchEnv does not list: %s", name, cmd)
+		}
+	}
 }
 
 func TestSpawnPlukRefusals(t *testing.T) {

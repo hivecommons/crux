@@ -86,13 +86,29 @@ func SpawnPluk(b Backend, opts SpawnOptions, p PlukOptions) (Session, error) {
 	return SpawnControlled(b, opts, runDir)
 }
 
+// plukWatchEnv names the pluk knobs the watcher spawned by plukWatchCommand
+// inherits from this process: its shell runs scrubbed, so a knob the watcher
+// reads must be prefixed onto the command to reach it at all. This is the
+// crux-side pin of pluk's FORWARDED_WATCH_ENV (src/attach.ts in
+// hivecommons/pluk); nothing derives either list from the knobs pluk's watch
+// path actually reads, and the two already differ — pluk additionally
+// forwards PLUK_CONTROL_CALL_TIMEOUT_MS and PLUK_TMUX_QUERY_TIMEOUT_MS for
+// its pipe-pane watcher's capture polls, while this spawn passes the logging
+// knobs only. Extending it is a deliberate decision: change this slice and
+// TestPlukWatchCommandEnv together, reconciling with pluk's list (#570).
+var plukWatchEnv = []string{
+	"PLUK_LOG_MAX_BYTES",
+	"PLUK_LOG_KEEP_LINES",
+	"PLUK_LOG_FORMAT",
+}
+
 func plukWatchCommand(p PlukOptions, id, logFile string) string {
 	if p.CLI == "" {
 		p.CLI = "claude"
 	}
 	words := []string{"umask 077; PLUK_RUN_DIR=" + quote(p.RunDir)}
 	// The watcher's environment is scrubbed; pass its own settings along.
-	for _, name := range []string{"PLUK_LOG_MAX_BYTES", "PLUK_LOG_KEEP_LINES", "PLUK_LOG_FORMAT"} {
+	for _, name := range plukWatchEnv {
 		if v := os.Getenv(name); v != "" {
 			words = append(words, name+"="+quote(v))
 		}
