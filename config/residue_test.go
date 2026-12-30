@@ -84,8 +84,14 @@ func TestSandboxEnvAllowlist(t *testing.T) {
 	agent := &AgentConfig{Sandbox: &AgentSandboxOverride{EnvAllowlist: own}}
 	got := agent.SandboxEnvAllowlist(global)
 	got = append(got, "MUTATED")
+	if len(got) != 2 || got[0] != "OWN_A" || got[1] != "MUTATED" {
+		t.Fatalf("appending to the result gave %v, want [OWN_A MUTATED]", got)
+	}
 	if len(agent.Sandbox.EnvAllowlist) != 1 || agent.Sandbox.EnvAllowlist[0] != "OWN_A" {
 		t.Fatalf("mutating the result changed the agent's allowlist: %v", agent.Sandbox.EnvAllowlist)
+	}
+	if len(global.EnvAllowlist) != 2 || global.EnvAllowlist[0] != "HIVE_A" {
+		t.Fatalf("mutating the result changed the global allowlist: %v", global.EnvAllowlist)
 	}
 }
 
