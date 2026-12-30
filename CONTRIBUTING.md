@@ -52,7 +52,8 @@ Recorded v6 back-ports:
 2. Branch from `main`, keep the change to one concern, and add or update
    tests for the behaviour you change.
 3. Sign off every commit (`git commit -s`); the DCO check refuses unsigned
-   commits.
+   commits. Commit messages must not credit an AI tool (for example a
+   co-author line naming one); the ai-credit check refuses them.
 4. Start the PR title with an emoji: ✨ feature, 🐛 fix, 📖 docs, 🌱 chore,
    ⚠️ breaking. Say why the change is needed and how you checked it, and
    link the issue (`Fixes #n` or `Refs #n`).
