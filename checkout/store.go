@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -13,7 +14,12 @@ import (
 
 // store is the record layout: Dir/<id>.json per checkout and Dir/index.jsonl
 // as the append-only create/delete history.
-type store struct{ dir string }
+type store struct {
+	dir string
+	// openIndex opens index.jsonl for append; nil is os.OpenFile. The suite
+	// replaces it to reach the write-failure branch of appendIndex (crux#595).
+	openIndex func(name string, flag int, perm os.FileMode) (io.WriteCloser, error)
+}
 
 // indexEntry is one line of index.jsonl.
 type indexEntry struct {
@@ -95,7 +101,13 @@ func (st *store) appendIndex(entry indexEntry) error {
 	if err != nil {
 		return err
 	}
-	f, err := os.OpenFile(filepath.Join(st.dir, IndexName), os.O_APPEND|os.O_CREATE|os.O_WRONLY, recordMode)
+	open := st.openIndex
+	if open == nil {
+		open = func(name string, flag int, perm os.FileMode) (io.WriteCloser, error) {
+			return os.OpenFile(name, flag, perm)
+		}
+	}
+	f, err := open(filepath.Join(st.dir, IndexName), os.O_APPEND|os.O_CREATE|os.O_WRONLY, recordMode)
 	if err != nil {
 		return err
 	}

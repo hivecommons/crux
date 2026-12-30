@@ -507,9 +507,13 @@ func (s *Service) enforceCap(rec *Record) error {
 	return nil
 }
 
+// readRandom is newID's entropy source: crypto/rand.Read, replaceable so the
+// suite can reach the failure branch (crux#595).
+var readRandom = rand.Read
+
 func newID() (string, error) {
 	b := make([]byte, idRandomBytes)
-	if _, err := rand.Read(b); err != nil {
+	if _, err := readRandom(b); err != nil {
 		return "", err
 	}
 	return IDPrefix + hex.EncodeToString(b), nil
