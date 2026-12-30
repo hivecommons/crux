@@ -86,13 +86,29 @@ func SpawnPluk(b Backend, opts SpawnOptions, p PlukOptions) (Session, error) {
 	return SpawnControlled(b, opts, runDir)
 }
 
+// plukWatchEnv names the PLUK_* settings the spawned watcher inherits from
+// its otherwise scrubbed environment. It is this module's copy of pluk's
+// FORWARDED_WATCH_ENV (hivecommons/pluk, src/attach.ts): the logging knobs
+// plus the two timeout bounds the watcher's capture polls honor. Nothing
+// derives either list from the other, so keep them in sync by hand —
+// TestSpawnPlukWatchEnv pins this side. As in pluk, PLUK_CONTROL_TIMEOUT_MS
+// (the batch `watch` helper never spawns) and PLUK_STATE_FLUSH_MS (a test
+// knob that can drop a deferred verdict) stay unforwarded.
+var plukWatchEnv = []string{
+	"PLUK_LOG_MAX_BYTES",
+	"PLUK_LOG_KEEP_LINES",
+	"PLUK_LOG_FORMAT",
+	"PLUK_CONTROL_CALL_TIMEOUT_MS",
+	"PLUK_TMUX_QUERY_TIMEOUT_MS",
+}
+
 func plukWatchCommand(p PlukOptions, id, logFile string) string {
 	if p.CLI == "" {
 		p.CLI = "claude"
 	}
 	words := []string{"umask 077; PLUK_RUN_DIR=" + quote(p.RunDir)}
 	// The watcher's environment is scrubbed; pass its own settings along.
-	for _, name := range []string{"PLUK_LOG_MAX_BYTES", "PLUK_LOG_KEEP_LINES", "PLUK_LOG_FORMAT"} {
+	for _, name := range plukWatchEnv {
 		if v := os.Getenv(name); v != "" {
 			words = append(words, name+"="+quote(v))
 		}

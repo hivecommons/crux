@@ -1,10 +1,13 @@
 package agent
 
 import (
+	"bytes"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -259,5 +262,108 @@ func TestApplySessionEnv_InjectionRemovesInheritedGitHubTokensForPushAgents(t *t
 		if v, ok := env[k]; ok {
 			t.Errorf("%s=%q reaches a push-capable agent's pane under proxy injection", k, v)
 		}
+	}
+}
+
+// applySessionEnv must not discard a failed tmux set-environment (#579). A
+// failed removal leaves a credential in a session the design says must not
+// hold one; a failed set launches the pane's CLI without a credential it was
+// supposed to hold. Both were previously invisible — nothing in the launch
+// path verifies the session environment — so the resulting authentication
+// breakage was misdiagnosed as a backend or credential-minting problem.
+//
+// This drives the real applySessionEnv against a socket no server listens
+// on: every set-environment call errors (the cheapest deterministic failure;
+// only new-session cold-starts a server, so a client command on a dead socket
+// fails fast), and each failure must reach the log naming the agent, session
+// and variable. The GitHub-token removals are the security property behind
+// stripsInheritedGitHubTokens, so they must surface at Error; the inherited
+// credential removals and the sanctioned pair sets at Warn. No VALUE may ever
+// appear — pairs carry credentials.
+func TestApplySessionEnv_LogsSetEnvironmentFailures(t *testing.T) {
+	if !tmuxAvailable() {
+		t.Skip("tmux not available")
+	}
+	// A pair agentEnvPairs passes through verbatim, so the test can prove the
+	// logging never carries a value. The sentinel is not a secret.
+	const sentinel = "sentinel-never-a-secret-value"
+	t.Setenv("HIVE_ID", sentinel)
+
+	var logs bytes.Buffer
+	// ADVISORY cannot push, so stripsInheritedGitHubTokens holds: the GitHub
+	// token strip runs and its failures must be Errors.
+	m := NewManager(map[string]config.AgentConfig{
+		"leaker": {Backend: "claude", Mode: "ADVISORY"},
+	}, slog.New(slog.NewTextHandler(&logs, nil)), ProjectContext{ACMMLevel: 3})
+	m.mu.Lock()
+	agent := m.agents["leaker"]
+	agent.UID = 0
+	agent.tmuxSocket = fmt.Sprintf("hdead%d", os.Getpid())
+	agent.tmuxSession = "hive-dead"
+	m.mu.Unlock()
+
+	m.applySessionEnv(agent)
+
+	var errorLines, warnLines []string
+	for _, line := range strings.Split(logs.String(), "\n") {
+		switch {
+		case strings.Contains(line, "level=ERROR"):
+			errorLines = append(errorLines, line)
+		case strings.Contains(line, "level=WARN"):
+			warnLines = append(warnLines, line)
+		}
+	}
+
+	// Every GitHub token whose removal failed must be named by an Error line
+	// that also names the agent and session, so an operator reading the hive
+	// log can see which session may still hold a credential.
+	for _, k := range githubTokenEnvVars {
+		found := false
+		for _, line := range errorLines {
+			if strings.Contains(line, "variable="+k) &&
+				strings.Contains(line, "agent=leaker") &&
+				strings.Contains(line, "session=hive-dead") &&
+				strings.Contains(line, "GitHub token") &&
+				strings.Contains(line, "error=") {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("failed removal of %s must log at Error naming agent, session, variable and error, got %d error lines:\n%s", k, len(errorLines), logs.String())
+		}
+	}
+
+	// The inherited-credential removals and the sanctioned pair sets surface
+	// at Warn, each naming its variable. (Other Warn lines — the agentEnvPairs
+	// mode-file write, for instance — have no variable and are ignored.)
+	warnNames := func(action string) []string {
+		var names []string
+		for _, line := range warnLines {
+			if !strings.Contains(line, action) {
+				continue
+			}
+			for _, field := range strings.Fields(line) {
+				if v, ok := strings.CutPrefix(field, "variable="); ok {
+					names = append(names, v)
+				}
+			}
+		}
+		return names
+	}
+	if got := warnNames("removing inherited credential"); !slices.Contains(got, linearAPIKeyEnvVar) {
+		t.Errorf("a failed inherited-credential removal (at least %s) must log at Warn, warn variables: %v", linearAPIKeyEnvVar, got)
+	}
+	if got := warnNames("setting sanctioned pair"); !slices.Contains(got, "HIVE_AGENT") {
+		t.Errorf("a failed sanctioned-pair set (at least HIVE_AGENT) must log at Warn, warn variables: %v", got)
+	}
+
+	// Never a value: the sentinel pair value must not appear anywhere in the
+	// log, and no log record may carry a value= attribute.
+	if strings.Contains(logs.String(), sentinel) {
+		t.Errorf("the value of a sanctioned pair reached the log; set-environment failures must name variables only:\n%s", logs.String())
+	}
+	if strings.Contains(logs.String(), "value=") {
+		t.Errorf("a log record carries a value attribute; set-environment failures must name variables only:\n%s", logs.String())
 	}
 }

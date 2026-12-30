@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"os/user"
@@ -58,7 +59,10 @@ func (m *Manager) stripsInheritedGitHubTokens(agent *AgentProcess) bool {
 // launches inherits the populated set.
 func (m *Manager) applySessionEnv(agent *AgentProcess) {
 	for _, k := range credentialEnvVars() {
-		_ = m.tmuxCmd(agent, "set-environment", "-t", agent.tmuxSession, "-r", k).Run()
+		if err := m.tmuxCmd(agent, "set-environment", "-t", agent.tmuxSession, "-r", k).Run(); err != nil {
+			m.logSessionEnvFailure(slog.LevelWarn, agent,
+				"tmux set-environment failed removing inherited credential; it may remain in the agent's session", k, err)
+		}
 	}
 	// gh/git tokens: push-capable agents receive their per-agent SCOPED token
 	// as GITHUB_TOKEN from agentEnvPairs below; everyone else must see no
@@ -68,13 +72,46 @@ func (m *Manager) applySessionEnv(agent *AgentProcess) {
 	// hand the agent a real credential (#9586).
 	if m.stripsInheritedGitHubTokens(agent) {
 		for _, k := range githubTokenEnvVars {
-			_ = m.tmuxCmd(agent, "set-environment", "-t", agent.tmuxSession, "-r", k).Run()
+			if err := m.tmuxCmd(agent, "set-environment", "-t", agent.tmuxSession, "-r", k).Run(); err != nil {
+				// Error, not Warn: this removal is the security property
+				// "no agent may hold a usable GitHub credential in any env
+				// var" (see stripsInheritedGitHubTokens); a failure leaves
+				// the inherited token in place, and nothing verifies the
+				// session environment afterwards.
+				m.logSessionEnvFailure(slog.LevelError, agent,
+					"tmux set-environment failed removing inherited GitHub token; the credential may remain in the agent's session", k, err)
+			}
 		}
 	}
 	// Set per-session env vars via tmux set-environment (raw values, no shell quoting).
 	for _, p := range m.agentEnvPairs(agent) {
-		_ = m.tmuxCmd(agent, "set-environment", "-t", agent.tmuxSession, p.Key, p.Value).Run()
+		if err := m.tmuxCmd(agent, "set-environment", "-t", agent.tmuxSession, p.Key, p.Value).Run(); err != nil {
+			m.logSessionEnvFailure(slog.LevelWarn, agent,
+				"tmux set-environment failed setting sanctioned pair; the pane may launch without it (CLI may prompt for credentials)", p.Key, err)
+		}
 	}
+}
+
+// logSessionEnvFailure records one failed tmux set-environment from
+// applySessionEnv (#579). Both failure directions used to be silently
+// discarded: a failed removal left a credential in a session the design says
+// must not hold one — unobservable, because nothing in the launch path
+// verifies the session environment afterwards — and a failed set launched the
+// pane's CLI without a credential it was supposed to hold, surfacing later as
+// an authentication incident with no set-environment breadcrumb, typically
+// misdiagnosed as a backend or credential-minting problem. Only the variable
+// NAME is logged: sanctioned pairs carry credential values, which must never
+// reach the hive log.
+func (m *Manager) logSessionEnvFailure(level slog.Level, agent *AgentProcess, msg, name string, err error) {
+	if m.logger == nil {
+		return
+	}
+	attrs := []any{"agent", agent.Name, "session", agent.tmuxSession, "variable", name, "error", err}
+	if level == slog.LevelError {
+		m.logger.Error(msg, attrs...)
+		return
+	}
+	m.logger.Warn(msg, attrs...)
 }
 
 // tmuxBaseArgs returns the base tmux command args for an agent. When the agent
