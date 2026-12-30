@@ -99,7 +99,14 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+      # crux#571: without a cosign-release input the signer version rides
+      # the default baked into the pinned action commit and silently moves
+      # with every Dependabot bump of that pin. v3.1.5 is exactly what this
+      # v4.1.4 commit installs today; from here the signer moves only by a
+      # deliberate PR, like every other pin in this pipeline.
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.5
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -116,7 +123,12 @@ jobs:
           rm -f crux
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
-          version: "~> v2"
+          # crux#571: exact pin, not "~> v2" — the artifacts must be built
+          # by the goreleaser this commit chose, not whatever was newest
+          # when the tag happened to be cut. Keep in sync with ci.yml's
+          # goreleaser-check job, which validates .goreleaser.yaml with
+          # the same version.
+          version: v2.20.7
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
