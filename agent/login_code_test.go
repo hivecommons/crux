@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -57,13 +58,55 @@ func TestSubmitLoginCodeTypesCodeAndSubmitsOnce(t *testing.T) {
 	t.Cleanup(func() { tmuxSessionExists = origExists })
 
 	var typed []string
-	termSeams(m).sendLiteral = func(_ *AgentProcess, text string) { typed = append(typed, text) }
+	var enters int
+	ft := termSeams(m)
+	ft.sendLiteral = func(_ *AgentProcess, text string) { typed = append(typed, text) }
+	ft.sendKeys = func(_ *AgentProcess, keys ...string) {
+		if strings.Join(keys, ",") == "Enter" {
+			enters++
+		}
+	}
 
 	if err := m.SubmitLoginCode("scanner", "  4/0AVMBsJh-code  "); err != nil {
 		t.Fatalf("SubmitLoginCode: %v", err)
 	}
 	if len(typed) != 1 || typed[0] != "4/0AVMBsJh-code" {
 		t.Fatalf("typed = %q, want exactly the trimmed code once", typed)
+	}
+	if enters != 1 {
+		t.Fatalf("sent %d Enters, want exactly one", enters)
+	}
+}
+
+// The Enter that submits the code must not fail silently. The code is typed by
+// then, so a dropped error leaves the OAuth hand-off stuck at the CLI's prompt
+// while the dashboard answered 204 (#578) — exactly the window an agent restart
+// or tmux server death between the existence check and the send creates.
+func TestSubmitLoginCodeReportsFailedEnter(t *testing.T) {
+	m := NewManager(map[string]config.AgentConfig{
+		"scanner": {Backend: "agy"},
+	}, discardLogger(), ProjectContext{ACMMLevel: 5})
+
+	origExists := tmuxSessionExists
+	tmuxSessionExists = func(_ *Manager, _ *AgentProcess) (bool, error) { return true, nil }
+	t.Cleanup(func() { tmuxSessionExists = origExists })
+
+	var typed []string
+	ft := termSeams(m)
+	ft.sendLiteral = func(_ *AgentProcess, text string) { typed = append(typed, text) }
+	ft.sendKeysErr = func(_ *AgentProcess, keys ...string) error {
+		return errors.New("error connecting to /tmp/tmux-1000/default: No such file or directory")
+	}
+
+	err := m.SubmitLoginCode("scanner", "4/0AVMBsJh-code")
+	if err == nil {
+		t.Fatal("SubmitLoginCode returned nil after the submitting Enter failed — the operator sees 204 while the code sits typed but unsubmitted")
+	}
+	if len(typed) != 1 || typed[0] != "4/0AVMBsJh-code" {
+		t.Fatalf("typed = %q, want the code typed once before the failed Enter", typed)
+	}
+	if strings.Contains(err.Error(), "4/0AVMBsJh-code") {
+		t.Fatalf("the error leaks the authorization code: %v", err)
 	}
 }
 

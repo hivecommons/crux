@@ -89,7 +89,19 @@ func (m *Manager) SubmitLoginCode(name, code string) error {
 	}
 
 	m.tmuxSendLiteralForAgent(agent, code)
-	// One Enter, sent directly rather than through tmuxSendEntersForAgent.
-	_ = m.tmuxCmd(agent, "send-keys", "-t", agent.tmuxSession, "Enter").Run()
+	// A failed Enter is surfaced, not dropped. The code is already typed, so a
+	// silent failure leaves the OAuth hand-off stuck at the CLI's prompt while
+	// the dashboard answered 204 (#578). The session-existence check above and
+	// this send are separate tmux invocations, and an agent restart or tmux
+	// server death between them makes exactly this window. Logged as SendLiteral
+	// logs its failures — agent and session, never the code — and returned so
+	// the handler renders it to the operator.
+	if err := m.tmuxSendKeysForAgent(agent, "Enter"); err != nil {
+		if m.logger != nil {
+			m.logger.Warn("tmux send-keys failed; the authorization code was typed but not submitted",
+				"agent", agent.Name, "session", agent.tmuxSession, "error", err)
+		}
+		return fmt.Errorf("agent %s: the authorization code was typed but not submitted: %w", name, err)
+	}
 	return nil
 }
