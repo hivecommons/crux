@@ -291,10 +291,14 @@ func (s *ghosttySession) Hangup() error {
 	s.mu.Lock()
 	pipe := s.pipe
 	s.mu.Unlock()
-	// The command's own process group first: closing the terminal reaches
-	// only the foreground one.
+	// The command's whole process group, as the kernel signals a
+	// terminal's foreground one when it hangs up: pty.Start makes the
+	// command a session leader but never sets the slave's foreground
+	// group, so closing the master reaches nobody, and the leader alone
+	// would leave a foreground child running — and the command's HUP trap
+	// waiting on it — past the hangup.
 	if pid := s.cmd.Process.Pid; pid > 1 && !s.Exited() {
-		_ = syscall.Kill(pid, syscall.SIGHUP)
+		_ = syscall.Kill(-pid, syscall.SIGHUP)
 	}
 	s.release()
 	if pipe != nil {

@@ -252,15 +252,16 @@ func TestLibghosttyPaneFrame(t *testing.T) {
 	if f.CursorX != 3 || f.CursorY != 2 {
 		t.Errorf("small frame cursor = %d,%d, want 3,2", f.CursorX, f.CursorY)
 	}
-	// A selection highlights its span and reports the text under it.
+	// A selection highlights its span and reports the text under it. A
+	// Span includes both ends, so X0:1..X1:3 covers B through D.
 	f, err = s.Frame(FrameRequest{Select: &Span{X0: 1, Y0: 0, X1: 3, Y1: 0}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f.Selected != "BCDE" {
-		t.Errorf("selected = %q, want BCDE", f.Selected)
+	if f.Selected != "BCD" {
+		t.Errorf("selected = %q, want BCD", f.Selected)
 	}
-	for _, want := range []string{"\x1b[0;7mBCDE\x1b[0m", "\x1b[2G", "\x1b[5G"} {
+	for _, want := range []string{"\x1b[0;7mBCD\x1b[0m", "\x1b[2G", "\x1b[5G"} {
 		if !strings.Contains(f.Lines[0], want) {
 			t.Errorf("highlighted line = %q, lacks %q", f.Lines[0], want)
 		}
@@ -536,20 +537,27 @@ func TestLibghosttySpawnID(t *testing.T) {
 
 func TestLibghosttyScrollbackLimit(t *testing.T) {
 	b, _ := NewLibghostty()
-	s := asPane(t, spawnIdle(t, b, SpawnOptions{ID: "spawn-scroll", ScrollbackLines: 10, Argv: []string{"sh", "-c",
-		"i=0; while [ $i -lt 60 ]; do i=$((i+1)); printf 'S%02d\\n' $i; done; exec sleep 60"}}))
+	// libghostty-vt enforces the line limit at page granularity: pruning
+	// removes whole historical pages, so it overshoots below the limit and
+	// a limit under one page (about 192 rows at the default 120 columns)
+	// cannot bind at all. A limit well above a page, with output well past
+	// it, bounds the scrollback: 10000 rows in the 40-row default terminal
+	// would leave 9961 rows of history unbounded, and land at 769 with the
+	// limit — the oldest rows dropped, the newest kept.
+	s := asPane(t, spawnIdle(t, b, SpawnOptions{ID: "spawn-scroll", ScrollbackLines: 1000, Argv: []string{"sh", "-c",
+		"i=0; while [ $i -lt 10000 ]; do i=$((i+1)); printf 'S%05d\\n' $i; done; exec sleep 60"}}))
 	st, err := s.State()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.History > 10 {
-		t.Errorf("history = %d, want the 10-row limit", st.History)
+	if st.History > 1000 {
+		t.Errorf("history = %d, want the 1000-row limit", st.History)
 	}
 	out, _ := s.Capture()
-	if strings.Contains(out, "S01") {
+	if strings.Contains(out, "S00001") {
 		t.Error("scrollback past the limit was retained")
 	}
-	if !strings.Contains(out, "S60") {
+	if !strings.Contains(out, "S10000") {
 		t.Error("the visible screen lost the last rows")
 	}
 }
