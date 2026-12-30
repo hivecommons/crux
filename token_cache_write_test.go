@@ -3,6 +3,7 @@ package crux
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -113,5 +114,29 @@ func TestWriteAgentTokenCacheMissingDir(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "absent", "gh-token-scanner.cache")
 	if _, _, err := WriteAgentTokenCache(path, "tok", false); err == nil {
 		t.Fatal("want an error for a missing cache directory")
+	}
+}
+
+// TestWriteAgentTokenCacheWriteError: a full volume must surface as an
+// error out of the writer, not as a half-written cache the next reader
+// mistakes for a fresh token. /dev/full is the hermetic stand-in: open(2)
+// with O_WRONLY succeeds on the device node and the first write(2) fails
+// with ENOSPC — exactly the shape a pre-created cache on a full disk has,
+// including existed=true with a non-regular file reporting preCreated=false.
+// macOS does not ship /dev/full, so the darwin lanes skip this one
+// (test-skip-baseline-darwin.txt).
+func TestWriteAgentTokenCacheWriteError(t *testing.T) {
+	const devFull = "/dev/full"
+	probe, probeErr := os.OpenFile(devFull, os.O_WRONLY, 0)
+	if probeErr != nil {
+		t.Skipf("%s is not writable here, and the write-error arm needs it: %v", devFull, probeErr)
+	}
+	probe.Close()
+	existed, preCreated, err := WriteAgentTokenCache(devFull, "tok", false)
+	if err == nil || !strings.Contains(err.Error(), "writing agent token cache") {
+		t.Fatalf("WriteAgentTokenCache over %s = err %v, want the write error", devFull, err)
+	}
+	if !existed || preCreated {
+		t.Fatalf("existed=%v preCreated=%v, want true/false for the device node: a non-regular file exists but is not the entrypoint's", existed, preCreated)
 	}
 }

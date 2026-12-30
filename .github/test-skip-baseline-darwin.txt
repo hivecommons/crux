@@ -23,3 +23,4 @@ TestUserSessionWorkflowsCleanScriptRefusesAWriteWhileAway github.com/hivecommons
 TestUserSessionWorkflowsOwnScript github.com/hivecommons/crux/agent # the workspace scripts target the Linux image (GNU coreutils)
 TestUserSessionWorkspaceLockOnRealGit github.com/hivecommons/crux/agent # the workspace scripts target the Linux image (GNU coreutils)
 TestUserSessionWorktreeScriptsOnRealGit github.com/hivecommons/crux/agent # the workspace scripts target the Linux image (GNU coreutils)
+TestWriteAgentTokenCacheWriteError github.com/hivecommons/crux # needs /dev/full, whose write(2) fails with ENOSPC; macOS does not ship it
