@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/hivecommons/crux/config"
 )
 
 // Shared, content-addressed Python virtualenv cache for sandboxed kicks
@@ -43,10 +45,13 @@ const (
 	VenvProjectEnvironmentEnv = "UV_PROJECT_ENVIRONMENT"
 
 	// DefaultVenvCacheMaxEntries bounds the number of cached environments.
-	DefaultVenvCacheMaxEntries = 8
+	// The values live in crux/config (crux#550): the venv-cache YAML block
+	// resolves its defaults there without leaving the stdlib-only leaf, and
+	// these aliases keep the sandbox-side names working.
+	DefaultVenvCacheMaxEntries = config.DefaultSandboxVenvCacheMaxEntries
 	// DefaultVenvCacheMaxBytes bounds the total size of the cache. A typical
 	// Python venv is ~2.3 GiB; 16 GiB keeps roughly seven active repos.
-	DefaultVenvCacheMaxBytes int64 = 16 << 30
+	DefaultVenvCacheMaxBytes = config.DefaultSandboxVenvCacheMaxBytes
 	// retainedTranscriptsKeep is how many success transcripts per agent are
 	// kept after the workspace itself is torn down.
 	retainedTranscriptsKeep = 5

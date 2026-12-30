@@ -35,6 +35,13 @@ The command-line reference is Hive's
 | `crux/cmd/crux` | the binary |
 | the rest | observation and policy: `watchdog`, `trajectory`, `logscrub`, `proxy`, `sandbox`, `inference`, … |
 
+The `crux/config` row's "stdlib only" is enforced, not aspirational:
+`config/import_gate_test.go` fails the build when a non-test file in that
+package imports any other package of this module (#550). A dependency the
+leaf genuinely needs arrives as a hook the wider package installs at process
+start (`config.SetSecretFileReader`, plugged in by `crux/agent`), not as an
+import.
+
 ## Build
 
 ```sh

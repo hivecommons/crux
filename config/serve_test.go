@@ -46,6 +46,25 @@ func TestServeConfigValidateDefaultsAndFailsClosed(t *testing.T) {
 	}
 }
 
+// TestLoopbackHost carries the same table as api.TestLoopbackHost, so the
+// stdlib-only copy config validates a listen address with (crux#550) cannot
+// drift from the wire-side authority. A case added there belongs here too,
+// and vice versa.
+func TestLoopbackHost(t *testing.T) {
+	yes := []string{"127.0.0.1:1", "127.255.0.9:80", "[::1]:1", "::1", "localhost", "LOCALHOST:7777", "[::ffff:127.0.0.1]:1", "[::1%lo]:1", "127.0.0.1"}
+	for _, h := range yes {
+		if !loopbackHost(h) {
+			t.Errorf("loopbackHost(%q) = false, want true", h)
+		}
+	}
+	no := []string{"", ":7777", "0.0.0.0:7777", "[::]:7777", "10.0.0.5:7777", "192.168.1.1", "crux.example:7777", "localhost.example:1", "[::ffff:10.0.0.5]:1", "127.0.0.1.nip.io:1"}
+	for _, h := range no {
+		if loopbackHost(h) {
+			t.Errorf("loopbackHost(%q) = true, want false", h)
+		}
+	}
+}
+
 func TestDefaultServeSocketPrecedence(t *testing.T) {
 	t.Setenv(ServeSocketEnvVar, "/override/crux.sock")
 	if got := DefaultServeSocket(); got != "/override/crux.sock" {

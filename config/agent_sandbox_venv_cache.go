@@ -44,4 +44,14 @@ const (
 	// DefaultSandboxFailedWorkspaceRetentionS keeps a failed kick's workspace
 	// for two days: long enough to inspect, short enough to bound /data.
 	DefaultSandboxFailedWorkspaceRetentionS = 48 * 60 * 60
+	// DefaultSandboxVenvCacheMaxEntries bounds the number of cached venv
+	// environments when agent_sandbox.venv_cache sets no cap. The value is
+	// owned here, not in crux/sandbox, so the leaf stays stdlib-only
+	// (crux#550); sandbox.DefaultVenvCacheMaxEntries aliases it for existing
+	// callers.
+	DefaultSandboxVenvCacheMaxEntries = 8
+	// DefaultSandboxVenvCacheMaxBytes bounds the total size of the venv
+	// cache. A typical Python venv is ~2.3 GiB; 16 GiB keeps roughly seven
+	// active repos.
+	DefaultSandboxVenvCacheMaxBytes int64 = 16 << 30
 )

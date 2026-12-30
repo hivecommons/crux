@@ -2,10 +2,10 @@ package config
 
 import (
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
-
-	"github.com/hivecommons/crux/api"
+	"strings"
 )
 
 // Where `crux serve` listens and how a client finds it (Crux Stage 3,
@@ -85,10 +85,59 @@ func (c *ServeConfig) Validate() error {
 	if c.Listen != "" && c.Token == "" {
 		return fmt.Errorf("a TCP listener on %s needs a bearer token (--token or %s); refusing to serve the runtime unauthenticated", c.Listen, ServeTokenEnvVar)
 	}
-	if c.Listen != "" && !api.LoopbackHost(c.Listen) {
+	if c.Listen != "" && !loopbackHost(c.Listen) {
 		return fmt.Errorf("listen %s: a TCP listener must bind a loopback address (127.0.0.1, [::1] or localhost); the listener is plain http and the bearer token would cross the network in cleartext — put a TLS-terminating proxy in front for remote access", c.Listen)
 	}
 	return nil
+}
+
+// loopbackHost reports whether hostport (host:port, or a bare host) names
+// the loopback interface. It is this package's stdlib-only copy of
+// api.LoopbackHost (crux#550): config is the stdlib-only leaf
+// (docs/MODULE.md, enforced by import_gate_test.go), so it cannot import
+// crux/api for one host check. The two must stay in agreement — the table
+// test next to it carries api's TestLoopbackHost cases so a divergence
+// fails here, and api's own test carries the same table in the other
+// direction.
+func loopbackHost(hostport string) bool {
+	if ip, err := netip.ParseAddr(hostport); err == nil {
+		return ip.Unmap().IsLoopback()
+	}
+	host := hostport
+	if h, _, ok := splitHostPort(hostport); ok {
+		host = h
+	}
+	host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
+	if host == "" {
+		return false
+	}
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		return false
+	}
+	return ip.Unmap().IsLoopback()
+}
+
+// splitHostPort is net.SplitHostPort's shape without importing net, matching
+// the api package's helper of the same name.
+func splitHostPort(s string) (host, port string, ok bool) {
+	i := strings.LastIndex(s, ":")
+	if i < 0 || i == len(s)-1 {
+		return "", "", false
+	}
+	host, port = s[:i], s[i+1:]
+	for _, r := range port {
+		if r < '0' || r > '9' {
+			return "", "", false
+		}
+	}
+	if strings.HasPrefix(host, "[") != strings.HasSuffix(host, "]") {
+		return "", "", false
+	}
+	return host, port, true
 }
 
 // DefaultServeSocket is the socket path `crux serve` and the client agree on

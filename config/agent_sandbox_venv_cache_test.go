@@ -54,3 +54,38 @@ func TestSandboxVenvExtraKeyFiles(t *testing.T) {
 		})
 	}
 }
+
+// TestSandboxVenvCache pins the resolved venv-cache settings: the defaults
+// (owned here since crux#550 — sandbox.DefaultVenvCacheMaxEntries aliases
+// them, so a value change must be deliberate, in this package), the explicit
+// caps, the off switch, and the dir trim.
+func TestSandboxVenvCache(t *testing.T) {
+	var zero AgentSandboxConfig
+	enabled, dir, maxEntries, maxBytes := zero.SandboxVenvCache()
+	if !enabled || dir != "" || maxEntries != DefaultSandboxVenvCacheMaxEntries || maxBytes != DefaultSandboxVenvCacheMaxBytes {
+		t.Fatalf("no venv_cache block: enabled=%v dir=%q maxEntries=%d maxBytes=%d, want defaults (%d, %d)",
+			enabled, dir, maxEntries, maxBytes, DefaultSandboxVenvCacheMaxEntries, DefaultSandboxVenvCacheMaxBytes)
+	}
+	if DefaultSandboxVenvCacheMaxEntries != 8 || DefaultSandboxVenvCacheMaxBytes != 16<<30 {
+		t.Fatalf("venv-cache defaults moved: entries=%d bytes=%d — the values are pinned here so a change updates sandbox's aliases deliberately", DefaultSandboxVenvCacheMaxEntries, DefaultSandboxVenvCacheMaxBytes)
+	}
+
+	off := false
+	enabled, _, _, _ = AgentSandboxConfig{VenvCache: &SandboxVenvCacheConfig{Enabled: &off}}.SandboxVenvCache()
+	if enabled {
+		t.Fatal("venv_cache.enabled=false must disable the cache")
+	}
+
+	cfg := AgentSandboxConfig{VenvCache: &SandboxVenvCacheConfig{Dir: "  /mnt/cache  ", MaxEntries: 3, MaxBytes: 1 << 30}}
+	enabled, dir, maxEntries, maxBytes = cfg.SandboxVenvCache()
+	if !enabled || dir != "/mnt/cache" || maxEntries != 3 || maxBytes != 1<<30 {
+		t.Fatalf("explicit venv_cache: enabled=%v dir=%q maxEntries=%d maxBytes=%d", enabled, dir, maxEntries, maxBytes)
+	}
+
+	// Non-positive caps fall back to the defaults, not to zero.
+	cfg.VenvCache.MaxEntries, cfg.VenvCache.MaxBytes = 0, -1
+	_, _, maxEntries, maxBytes = cfg.SandboxVenvCache()
+	if maxEntries != DefaultSandboxVenvCacheMaxEntries || maxBytes != DefaultSandboxVenvCacheMaxBytes {
+		t.Fatalf("non-positive caps: maxEntries=%d maxBytes=%d, want the defaults", maxEntries, maxBytes)
+	}
+}
