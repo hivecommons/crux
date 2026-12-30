@@ -107,10 +107,13 @@ its EXIT trap, because there any EXIT trap turns a `set -e` expansion-error
 exit from 1 into 0 (hivecommons/crux#349). The same limit applies to
 `aider`, which sources that script from `~/.bashrc`. Crux reads the version
 of `/bin/bash`, the shell it sets as `SHELL` for these routes, and on such a
-host the rows of `claude`, the inference backends and `aider` report
+host the rows of every covered backend the BASH_ENV route records —
+currently `claude`, `codex`, `pi`, `opencode`, `aider` and the inference
+backends that follow `claude` — report
 "repeat-failure check not available on this shell" instead of on, with one
-warning in the log. Bash 4 or newer is a requirement of the check on darwin
-(the keep/drop decision of
+warning in the log. The Covered rows in the table below are the authority
+as more backends gain coverage. Bash 4 or newer is a requirement of the
+check on darwin (the keep/drop decision of
 [#501](https://github.com/hivecommons/crux/issues/501), taken 2026-12-29):
 building a bash-3.2-safe recording path was dropped as unsafe (#349), and
 because the route pins `/bin/bash` rather than resolving a newer bash on
@@ -158,7 +161,7 @@ row here differs from the code.
 | `copilot` | Hive reads `events.jsonl`: shell `tool.execution_complete` (`shellExecution.exitCode`) | Covered | real-run `events.jsonl` (`record.sh`), `copilot --version`: GitHub Copilot CLI 1.0.91 | shell `tool.execution_start` / `tool.execution_complete` | — |
 | `goose` | BASH_ENV (neutral) | Not covered: BASH_ENV route installed while the check is on, but no committed real-run harness evidence yet (C4) | None | n/a | [#474](https://github.com/hivecommons/crux/issues/474) |
 | `codex` | BASH_ENV (neutral) on `/bin/bash -lc`, with the marker kept out of the shell-snapshot environment (`shell_environment_policy.exclude`) | Covered | stub-provider harness `run.sh` (`codex exec`), `codex --version`: codex-cli 0.180.0 | safeguard unavailable | — |
-| `pi` | BASH_ENV (neutral) | Not covered: BASH_ENV route installed while the check is on, but no committed real-run harness evidence yet (C4) | None | n/a | [#474](https://github.com/hivecommons/crux/issues/474) |
+| `pi` | BASH_ENV (neutral) on `/bin/bash -c` (pi resolves `/bin/bash` itself, not `$SHELL`) | Covered | stub-provider harness `run.sh` (`pi -p`), `pi --version`: 1.12.0 | safeguard unavailable | — |
 | `bob` | BASH_ENV (neutral) with `SHELL=/bin/bash` (documented shell change: dash → bash) | Not covered: BASH_ENV route installed while the check is on, but no committed real-run harness evidence yet (C4) | None | n/a | [#474](https://github.com/hivecommons/crux/issues/474) |
 | `aider` | guarded `~/.bashrc` line (`aider_bashrc`) sourcing the BASH_ENV script, Hive-managed homes only, with `SHELL=/bin/bash`; the no-tty `/bin/sh -c` path reads no rc file and is not covered | Covered | interactive `/run` harness `run.py`, `aider --version`: aider 0.86.2 | safeguard unavailable | — |
 | `gemini` | BASH_ENV (neutral), unwraps the `{ …; }; __code=$?` wrapper | Not covered: BASH_ENV route installed while the check is on, but no committed real-run harness evidence yet (C4) | None | n/a | [#474](https://github.com/hivecommons/crux/issues/474) |

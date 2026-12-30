@@ -1,6 +1,7 @@
-// Package telemetry installs the OpenTelemetry SDK for the crux and
-// crux-session binaries (hivecommons/crux#19). The runtime records spans and kick metrics through
-// the OTel API alone; without a registered provider those are no-ops. Init
+// Package telemetry installs the OpenTelemetry SDK for binaries that record
+// through the OTel API alone (crux and crux-session, hivecommons/crux#19, and
+// Hive's apiproxy, hivecommons/hive#28159). Without a registered provider
+// those recordings are no-ops. Init
 // registers an OTLP/HTTP TracerProvider, MeterProvider and — since
 // hivecommons/crux#254 — LoggerProvider, but only when the standard
 // OTEL_EXPORTER_OTLP_* environment names an endpoint. With none set
@@ -78,14 +79,21 @@ var loggerProvider atomic.Pointer[sdklog.LoggerProvider]
 
 // Init registers the OTLP trace, metric and log pipelines named by the
 // environment and returns the function that flushes them. version becomes
-// service.version on the resource. On error nothing is registered, the
-// returned Shutdown is a no-op, and the caller keeps running with no-op
-// providers.
+// service.version on the resource, and the process identifies as the crux
+// service. On error nothing is registered, the returned Shutdown is a no-op,
+// and the caller keeps running with no-op providers.
 func Init(ctx context.Context, version string) (Shutdown, error) {
-	return initFromEnv(ctx, version, os.Getenv)
+	return initFromEnv(ctx, defaultServiceName, version, os.Getenv)
 }
 
-func initFromEnv(ctx context.Context, version string, getenv func(string) string) (Shutdown, error) {
+// InitFor is Init with the caller's service name: a binary other than crux
+// sharing this package (apiproxy) must not identify as "crux" on the
+// collector. OTEL_SERVICE_NAME still overrides service, as with Init.
+func InitFor(ctx context.Context, service, version string) (Shutdown, error) {
+	return initFromEnv(ctx, service, version, os.Getenv)
+}
+
+func initFromEnv(ctx context.Context, service, version string, getenv func(string) string) (Shutdown, error) {
 	// Drop any pipeline a previous Init registered before deciding whether
 	// this one has one, so an error path never leaves a stale bridge behind.
 	loggerProvider.Store(nil)
@@ -98,11 +106,11 @@ func initFromEnv(ctx context.Context, version string, getenv func(string) string
 		// module's dependency set; refuse rather than send protobuf-over-HTTP
 		// to a gRPC port.
 		if p := strings.TrimSpace(getenv(key)); p != "" && p != "http/protobuf" {
-			return noopShutdown, fmt.Errorf("%s=%q is not supported (crux exports OTLP over http/protobuf only)", key, p)
+			return noopShutdown, fmt.Errorf("%s=%q is not supported (OTLP is exported over http/protobuf only)", key, p)
 		}
 	}
 
-	res, err := newResource(ctx, version)
+	res, err := newResource(ctx, service, version)
 	if err != nil {
 		return noopShutdown, err
 	}
@@ -190,10 +198,10 @@ func exporterNone(v string) bool {
 	return strings.EqualFold(strings.TrimSpace(v), "none")
 }
 
-// newResource identifies this process. The crux defaults come first so
-// OTEL_SERVICE_NAME and OTEL_RESOURCE_ATTRIBUTES, applied after, override them.
-func newResource(ctx context.Context, version string) (*resource.Resource, error) {
-	attrs := []attribute.KeyValue{attribute.String("service.name", defaultServiceName)}
+// newResource identifies this process. The caller's service name comes first
+// so OTEL_SERVICE_NAME and OTEL_RESOURCE_ATTRIBUTES, applied after, override it.
+func newResource(ctx context.Context, service, version string) (*resource.Resource, error) {
+	attrs := []attribute.KeyValue{attribute.String("service.name", service)}
 	if v := strings.TrimSpace(version); v != "" {
 		attrs = append(attrs, attribute.String("service.version", v))
 	}
