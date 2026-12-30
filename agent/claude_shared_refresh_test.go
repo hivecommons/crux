@@ -444,7 +444,8 @@ func TestParseClaudeSharedRefreshLead(t *testing.T) {
 	// A non-positive duration is as useless as an unparseable one: a lead of
 	// zero would mark every credential due forever, a negative one past that.
 	for _, v := range []string{"nonsense", "0s", "-5m"} {
-		if got, err := parseClaudeSharedRefreshLead(v, 0); err == nil || got != 0 {
+		got, err := parseClaudeSharedRefreshLead(v, 0)
+		if err == nil || got != 0 {
 			t.Errorf("parseClaudeSharedRefreshLead(%q, 0) = (%v, %v), want (0, error)", v, got, err)
 		}
 		for _, want := range []string{ClaudeSharedRefreshLeadEnv, v, "positive Go duration"} {
@@ -487,7 +488,8 @@ func TestParseClaudeSharedRefreshInterval(t *testing.T) {
 		t.Errorf("env interval = (%v, %v), want (90s, nil)", got, err)
 	}
 	for _, v := range []string{"nonsense", "0s", "-1m"} {
-		if got, err := parseClaudeSharedRefreshInterval(v); err == nil || got != 0 {
+		got, err := parseClaudeSharedRefreshInterval(v)
+		if err == nil || got != 0 {
 			t.Errorf("parseClaudeSharedRefreshInterval(%q) = (%v, %v), want (0, error)", v, got, err)
 		}
 		for _, want := range []string{ClaudeSharedRefreshIntervalEnv, v, "positive Go duration"} {
