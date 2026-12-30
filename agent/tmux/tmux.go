@@ -1,8 +1,10 @@
-// Package tmux is the single place outside pkg/agent's own manager that may
+// Package tmux is the single place outside crux/agent's own manager that may
 // spawn the tmux binary (hivecommons/hive#13536, src/docs/design/crux.md).
-// Every Hive consumer that needs a tmux operation calls one of the functions
-// here; the Crux boundary ratchet in internal/testutil fails any other
-// package that names the "tmux" binary directly.
+// Every consumer that needs a tmux operation calls one of the functions
+// here; the Crux boundary ratchet in internal/testutil
+// (crux_boundary_ratchet_test.go, ported into this module by crux#645; it
+// exempts agent/tmuxcompat, which impersonates the binary rather than
+// spawning it) fails any other package that names the "tmux" binary directly.
 //
 // The surface is deliberately the operations callers use today. Add a
 // function when a call site moves behind the funnel, not ahead of one.
