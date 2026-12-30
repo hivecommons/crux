@@ -1,0 +1,111 @@
+name: Mutation baseline (advisory)
+
+# crux#542: mutation.yml mutates only the lines a pull request changes
+# (--diff), so the test corpus at rest on main is never measured and an
+# assertion-free test stays green until its production code is edited. This
+# lane runs gremlins WITHOUT --diff over one package per run, rotating weekly
+# through the top-level packages (./agent first), and reports LIVED / NOT
+# COVERED mutants as a running baseline on main. Advisory: it never fails.
+
+on:
+  schedule:
+    - cron: '0 4 * * 1'
+  workflow_dispatch:
+    inputs:
+      package:
+        description: 'Top-level package directory to mutate (default: weekly rotation, starting with agent)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mutation-baseline
+  cancel-in-progress: false
+
+jobs:
+  mutation-baseline:
+    name: mutation-baseline
+    runs-on: ubuntu-24.04
+    # Backstop only; the gremlins step carries its own, lower bound and is
+    # continue-on-error so the job concludes success (see mutation.yml).
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Install tmux
+        run: sudo apt-get update -q && sudo apt-get install -y -q tmux
+      - name: Install gremlins
+        run: go install github.com/go-gremlins/gremlins/cmd/gremlins@v0.6.0
+      - name: Pick package
+        id: pick
+        shell: bash
+        env:
+          INPUT_PACKAGE: ${{ inputs.package }}
+        run: |
+          set -euo pipefail
+          # Top-level directories holding non-test Go files; agent first so a
+          # fresh rotation starts where the known vacuous tests live.
+          pkgs=$(for d in */; do d=${d%/}
+            case "$d" in testdata|vendor|internal|examples|agent) continue;; esac
+            ls "$d"/*.go 2>/dev/null | grep -qv '_test\.go$' && echo "$d"
+          done | LC_ALL=C sort)
+          pkgs=$(printf 'agent\n%s\n' "$pkgs" | sed '/^$/d')
+          n=$(wc -l <<< "$pkgs")
+          pkg="$INPUT_PACKAGE"
+          if [ -z "$pkg" ]; then
+            # Anchored to Monday 2027-01-04 (first scheduled run), so index 0
+            # (agent) is picked first; before the anchor, stay on agent.
+            anchor=1799020800
+            week=$(( ( $(date -u +%s) - anchor ) / 604800 ))
+            [ "$week" -ge 0 ] || week=0
+            pkg=$(sed -n "$(( week % n + 1 ))p" <<< "$pkgs")
+          fi
+          if ! [[ "$pkg" =~ ^[A-Za-z0-9_-]+$ ]] || [ ! -d "$pkg" ]; then
+            echo "::error::invalid package input"; exit 1
+          fi
+          echo "package=$pkg" >> "$GITHUB_OUTPUT"
+      - name: Mutate package at rest
+        id: gremlins
+        timeout-minutes: 20
+        continue-on-error: true
+        shell: bash
+        env:
+          PKG: ${{ steps.pick.outputs.package }}
+        run: |
+          set -euo pipefail
+          export PATH="$(go env GOPATH)/bin:$PATH"
+          log="$RUNNER_TEMP/gremlins.log"
+          echo "$PKG" > "$RUNNER_TEMP/mutation.started"
+          # -short as in ci.yml; agent/panesignal needs the unshortened suite
+          # and is scored by mutation.yml when a PR touches it.
+          exclude=()
+          [ "$PKG" != agent ] || exclude=(--exclude-files '^panesignal/')
+          status=ok
+          (cd "$PKG" && GOFLAGS=-short gremlins unleash --workers 2 --timeout-coefficient 3 "${exclude[@]}") 2>&1 \
+            | tee "$log" || status="gremlins failed, not judged"
+          {
+            echo "### $PKG (corpus at rest on main): $status"
+            echo '```'
+            grep -E 'LIVED|NOT COVERED|Killed:|Lived:|Not covered:|efficacy|coverage' "$log" || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          [ "$status" = ok ] || exit 1
+          : > "$RUNNER_TEMP/mutation.finished"
+      - name: Report an unmeasured baseline
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          PKG: ${{ steps.pick.outputs.package }}
+        run: |
+          if [ ! -f "$RUNNER_TEMP/mutation.finished" ]; then
+            msg="mutation baseline not measured for ${PKG:-?} (20-minute step bound, or the step failed)"
+            echo "::warning title=Mutation baseline (advisory)::$msg"
+            echo "**$msg.** This job is advisory and concludes success." >> "$GITHUB_STEP_SUMMARY"
+          fi
