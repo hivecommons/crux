@@ -1,7 +1,6 @@
 package testutil
 
 import (
-	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -37,10 +36,11 @@ import (
 //     or a constant that feeds one). Every production tmux call belongs behind
 //     one of those two packages; hermetic tests that drive a real tmux are not
 //     the target. One literal shape is deliberately not counted: a constant
-//     declaration carrying an explicit type (`KindTmux Kind = "tmux"`) names a
-//     typed enum value — agent/sessionbackend's backend selector — never an
-//     argv[0] hoisted for exec.Command; an untyped `const bin = "tmux"` still
-//     counts.
+//     declaration whose explicit type is a named type (`KindTmux Kind = "tmux"`)
+//     names a typed enum value — agent/sessionbackend's backend selector —
+//     never an argv[0] hoisted for exec.Command. An untyped `const bin =
+//     "tmux"` and an explicitly string-typed `const tmuxCmd string = "tmux"`
+//     are both hoists and both count.
 //
 // Both are ratchets, not targets, and both are exact: a count above its
 // baseline fails, and so does a count BELOW it. When you remove a symbol or a
@@ -135,14 +135,14 @@ func TestCruxBoundaryRatchet(t *testing.T) {
 
 	var failures []string
 
-	for _, pkg := range sortedSetKeys(mapKeysOfSetsAsSet(m.symbols)) {
+	for _, pkg := range sortedSetKeys(mapKeysAsSet(m.symbols)) {
 		t.Logf("agent.<Symbol> references: %-24s %3d", pkg, len(m.symbols[pkg]))
 	}
-	for _, pkg := range sortedSetKeys(mapKeysOfSlicesAsSet(m.tmuxFiles)) {
+	for _, pkg := range sortedSetKeys(mapKeysAsSet(m.tmuxFiles)) {
 		t.Logf("tmux-invoking files:       %-24s %3d", pkg, len(m.tmuxFiles[pkg]))
 	}
 
-	for _, pkg := range sortedKeysUnion(cruxSymbolBaseline, mapKeysOfSetsAsSet(m.symbols)) {
+	for _, pkg := range sortedKeysUnion(cruxSymbolBaseline, mapKeysAsSet(m.symbols)) {
 		got := len(m.symbols[pkg])
 		want := cruxSymbolBaseline[pkg]
 		switch {
@@ -155,7 +155,7 @@ func TestCruxBoundaryRatchet(t *testing.T) {
 		}
 	}
 
-	for _, pkg := range sortedKeysUnion(cruxTmuxBaseline, mapKeysOfSlicesAsSet(m.tmuxFiles)) {
+	for _, pkg := range sortedKeysUnion(cruxTmuxBaseline, mapKeysAsSet(m.tmuxFiles)) {
 		files := m.tmuxFiles[pkg]
 		got := len(files)
 		want := cruxTmuxBaseline[pkg]
@@ -199,7 +199,7 @@ func measureCruxBoundary(t *testing.T) cruxMeasurement {
 		tmuxFiles: map[string][]string{},
 	}
 	fset := token.NewFileSet()
-	err := filepath.WalkDir(cruxBoundaryRoot, cruxRatchetWalk(cruxBoundaryRoot, func(path string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(cruxBoundaryRoot, ratchetWalk(cruxBoundaryRoot, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -242,34 +242,6 @@ func measureCruxBoundary(t *testing.T) cruxMeasurement {
 		t.Fatalf("walking %s: %v", cruxBoundaryRoot, err)
 	}
 	return m
-}
-
-// cruxRatchetWalk wraps the ratchet's WalkDirFunc. It skips directories whose
-// name starts with "." below root (.git; Go's own tooling ignores
-// dot-directories too), and it ignores an entry that disappears during the
-// walk, because a concurrently running test may delete its fixture at any
-// time. Any other error is returned. It is the same wrapper hive's ratchets
-// share (src/internal/testutil/ratchet_walk_test.go), inlined here so this
-// module stays self-contained.
-func cruxRatchetWalk(root string, fn fs.WalkDirFunc) fs.WalkDirFunc {
-	return func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			if path != root && errors.Is(err, fs.ErrNotExist) {
-				return nil
-			}
-			return err
-		}
-		if d.IsDir() && path != root && strings.HasPrefix(d.Name(), ".") {
-			return filepath.SkipDir
-		}
-		if err := fn(path, d, nil); err != nil {
-			if errors.Is(err, fs.ErrNotExist) {
-				return nil
-			}
-			return err
-		}
-		return nil
-	}
 }
 
 // cruxRelPath returns path relative to the module root.
@@ -335,11 +307,12 @@ func cruxSelectorsOf(file *ast.File, alias string) map[string]bool {
 // is exactly "tmux" — the argv[0] of every exec.Command / exec.LookPath call
 // that drives tmux, whether written inline or hoisted into a constant.
 // Comments and prose mentioning tmux do not count, and neither does a
-// constant declaration carrying an explicit type: `KindTmux Kind = "tmux"`
-// names a typed enum value (a backend selector), not a command name, while an
-// untyped `const bin = "tmux"` is exactly the hoist this detector exists to
-// catch. Struct tags never match: their literal is the whole tag
-// (`json:"tmux"`), not the bare word.
+// constant declaration whose explicit type is a named type: `KindTmux Kind =
+// "tmux"` names a typed enum value (a backend selector), not a command name.
+// An untyped `const bin = "tmux"` and a `const tmuxCmd string = "tmux"` hoist
+// are exactly what this detector exists to catch, so both count. Struct tags
+// never match: their literal is the whole tag (`json:"tmux"`), not the bare
+// word.
 func cruxInvokesTmux(file *ast.File) bool {
 	ignored := cruxTypedConstLiterals(file)
 	found := false
@@ -360,8 +333,11 @@ func cruxInvokesTmux(file *ast.File) bool {
 }
 
 // cruxTypedConstLiterals returns the string literals that are the values of
-// constant declarations carrying an explicit type (enum kinds). Such a
-// literal is a value of that type, never an argv[0].
+// constant declarations whose explicit type is a named type (enum kinds:
+// `KindTmux Kind = "tmux"`). Such a literal is a value of that type, never an
+// argv[0]. A constant hoisted with the predeclared string type (`const
+// tmuxCmd string = "tmux"`) is not exempt: it names the binary as plainly as
+// an untyped hoist, so it still counts.
 func cruxTypedConstLiterals(file *ast.File) map[*ast.BasicLit]bool {
 	ignored := map[*ast.BasicLit]bool{}
 	for _, decl := range file.Decls {
@@ -371,7 +347,7 @@ func cruxTypedConstLiterals(file *ast.File) map[*ast.BasicLit]bool {
 		}
 		for _, spec := range gen.Specs {
 			vs, ok := spec.(*ast.ValueSpec)
-			if !ok || vs.Type == nil {
+			if !ok || vs.Type == nil || cruxPredeclaredString(vs.Type) {
 				continue
 			}
 			for _, v := range vs.Values {
@@ -384,16 +360,23 @@ func cruxTypedConstLiterals(file *ast.File) map[*ast.BasicLit]bool {
 	return ignored
 }
 
-func mapKeysOfSetsAsSet(m map[string]map[string]bool) map[string]bool {
-	set := make(map[string]bool, len(m))
-	for k := range m {
-		set[k] = true
-	}
-	return set
+// cruxPredeclaredString reports whether typ is the predeclared string type
+// written plainly. A named type defined from string (`Kind`) or a selector
+// (`sessionbackend.Kind`) is an enum kind and stays exempt; the predeclared
+// type itself is the explicit-typed hoist the exemption must not cover.
+// Without type information this is a syntactic call: `type Cmd = string`
+// followed by `const c Cmd = "tmux"` would slip past it, a documented
+// limitation of the detector.
+func cruxPredeclaredString(typ ast.Expr) bool {
+	id, ok := typ.(*ast.Ident)
+	return ok && id.Name == "string"
 }
 
-func mapKeysOfSlicesAsSet(m map[string][]string) map[string]bool {
-	set := make(map[string]bool, len(m))
+// mapKeysAsSet returns the keys of any map as a set, so the baseline checks
+// can union baseline and measured package names without a helper per value
+// type.
+func mapKeysAsSet[K comparable, V any](m map[K]V) map[K]bool {
+	set := make(map[K]bool, len(m))
 	for k := range m {
 		set[k] = true
 	}
@@ -479,11 +462,22 @@ const bin = "tmux"
 `)) {
 		t.Fatal("hoisted \"tmux\" constant not detected")
 	}
+	if !cruxInvokesTmux(parse(`package x
+const tmuxCmd string = "tmux"
+`)) {
+		t.Fatal("explicitly string-typed \"tmux\" hoist not detected")
+	}
 	if cruxInvokesTmux(parse(`package x
 type Kind string
 const KindTmux Kind = "tmux"
 `)) {
 		t.Fatal("typed enum value must not count as an invocation (agent/sessionbackend's KindTmux)")
+	}
+	if cruxInvokesTmux(parse(`package x
+import "github.com/hivecommons/crux/agent/sessionbackend"
+const KindTmux sessionbackend.Kind = "tmux"
+`)) {
+		t.Fatal("selector-typed enum value must not count as an invocation")
 	}
 	if cruxInvokesTmux(parse(`package x
 // tmux is mentioned in a comment and in prose only.

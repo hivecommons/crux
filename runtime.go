@@ -3,7 +3,8 @@
 //
 // crux/agent is the runtime's implementation: the manager, kick files, engine
 // adapters and the tmux funnel. Consumers outside that tree (in this module
-// proxy, cli, runtime and their kin; in a host, the dashboard, the hub,
+// the six packages the ratchet baselines — proxy, cli, runtime, cruxtest,
+// paneclass and this package's own tests; in a host, the dashboard, the hub,
 // cmd/hive) are meant to program against the types in this package rather
 // than against *agent.Manager, so that they do not follow the runtime's
 // internals. The architecture ratchet in this module,
