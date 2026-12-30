@@ -1,0 +1,3 @@
+# Default dialect for sourced scripts without a shebang (e.g. the
+# repeat-failure bash_env.sh fixtures, which tests compare byte-for-byte).
+shell=bash
