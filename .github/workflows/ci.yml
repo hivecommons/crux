@@ -2,8 +2,9 @@ name: CI
 
 # Crux is developed here (hivecommons/hive#23890). This CI is the gate for
 # the module: it builds, vets, tests and serves on its own, with per-package
-# coverage floors, govulncheck, gosec, golangci-lint, action-pin resolution
-# and shellcheck over the bash gate scripts.
+# coverage floors, govulncheck, gosec, golangci-lint, action-pin resolution,
+# exact version pins on the tools the installer actions download, and
+# shellcheck over the bash gate scripts.
 
 on:
   push:
@@ -542,6 +543,25 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bash .github/scripts/check-action-pins.sh .github/workflows
 
+  tool-version-pins:
+    # crux#571: a SHA-pinned installer action can still download a floating
+    # tool — goreleaser-action's `version: "~> v2"` and cosign-installer with
+    # no `cosign-release` resolve the tool at run time, outside this
+    # repository's control. check-action-pins.sh cannot carry this check (it
+    # is a verbatim copy of hive's script and must not be forked), so this
+    # companion gate asserts the version inputs are exact vX.Y.Z pins.
+    name: installer tools version-pinned
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tool-version-pins gate self-test
+        run: bash .github/scripts/test-check-tool-version-pins.sh
+      - name: Check installer actions pin exact tool versions
+        run: bash .github/scripts/check-tool-version-pins.sh .github/workflows
+
   file-size-ratchet:
     # crux#20: no non-test .go file may grow past its line count in
     # .github/go-file-size-ratchet.txt, and no unlisted one may exceed 800
@@ -708,14 +728,17 @@ jobs:
             echo "::error file=.goreleaser.yaml::goreleaser has no template function named include, so the release step would fail. Use mustReadFile." >&2
             exit 1
           fi
+      # crux#571: exact pin, not "~> v2", and the same version as the
+      # release job — CI must validate .goreleaser.yaml with the goreleaser
+      # the release will actually run, not whichever v2.x was newest.
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
-          version: "~> v2"
+          version: v2.20.7
           args: check
       - name: Snapshot build (no publish, no docker, no sign)
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
-          version: "~> v2"
+          version: v2.20.7
           args: release --snapshot --clean --skip=publish,docker,sign,sbom
 
   docker-build:

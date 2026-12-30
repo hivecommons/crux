@@ -68,7 +68,9 @@ Recorded v6 back-ports:
    `.github/scripts/check-conditional-builds.sh` (a non-test `.go` file that
    no scored build compiles needs a justified entry in
    `.github/conditional-build-baseline.txt`),
-   golangci-lint, govulncheck, gosec, action-pin resolution, the Go
+   golangci-lint, govulncheck, gosec, action-pin resolution, exact version
+   pins on the tools the installer actions download
+   (`.github/scripts/check-tool-version-pins.sh`, #571), the Go
    file-size ratchet in `.github/go-file-size-ratchet.txt` (split a file
    rather than raising its entry), the mechanism genericity gates in
    `.github/scripts/check-neutral-vocabulary.sh` and
