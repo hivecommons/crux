@@ -431,29 +431,140 @@ func TestSharedClaudeRefresh_NothingToRefresh(t *testing.T) {
 	}
 }
 
-func TestClaudeSharedRefreshLead(t *testing.T) {
-	t.Setenv(ClaudeSharedRefreshLeadEnv, "")
-	if got := claudeSharedRefreshLead(0); got != 2*time.Hour {
-		t.Errorf("default lead = %v, want 2h (a quarter of the 8h lifetime)", got)
+func TestParseClaudeSharedRefreshLead(t *testing.T) {
+	if got, err := parseClaudeSharedRefreshLead("", 0); err != nil || got != 2*time.Hour {
+		t.Errorf("default lead = (%v, %v), want (2h, nil) (a quarter of the 8h lifetime)", got, err)
 	}
-	if got := claudeSharedRefreshLead(4 * time.Hour); got != time.Hour {
-		t.Errorf("lead for a 4h lifetime = %v, want 1h", got)
+	if got, err := parseClaudeSharedRefreshLead("", 4*time.Hour); err != nil || got != time.Hour {
+		t.Errorf("lead for a 4h lifetime = (%v, %v), want (1h, nil)", got, err)
 	}
-	t.Setenv(ClaudeSharedRefreshLeadEnv, "45m")
-	if got := claudeSharedRefreshLead(0); got != 45*time.Minute {
-		t.Errorf("env lead = %v, want 45m", got)
+	if got, err := parseClaudeSharedRefreshLead("45m", 0); err != nil || got != 45*time.Minute {
+		t.Errorf("env lead = (%v, %v), want (45m, nil)", got, err)
 	}
-	t.Setenv(ClaudeSharedRefreshLeadEnv, "nonsense")
-	if got := claudeSharedRefreshLead(0); got != 2*time.Hour {
-		t.Errorf("invalid env lead = %v, want the default", got)
+	// A non-positive duration is as useless as an unparseable one: a lead of
+	// zero would mark every credential due forever, a negative one past that.
+	for _, v := range []string{"nonsense", "0s", "-5m"} {
+		if got, err := parseClaudeSharedRefreshLead(v, 0); err == nil || got != 0 {
+			t.Errorf("parseClaudeSharedRefreshLead(%q, 0) = (%v, %v), want (0, error)", v, got, err)
+		}
+		for _, want := range []string{ClaudeSharedRefreshLeadEnv, v, "positive Go duration"} {
+			if err != nil && !strings.Contains(err.Error(), want) {
+				t.Errorf("parseClaudeSharedRefreshLead(%q) error %q does not name %q", v, err, want)
+			}
+		}
 	}
 }
 
-func TestClaudeSharedRefreshEnabled(t *testing.T) {
-	for v, want := range map[string]bool{"": true, "1": true, "true": true, "0": false, "false": false, "off": false, "OFF": false, "maybe": true} {
-		t.Setenv(ClaudeSharedRefreshEnv, v)
-		if got := claudeSharedRefreshEnabled(); got != want {
-			t.Errorf("%q: enabled = %v, want %v", v, got, want)
+func TestParseClaudeSharedRefreshEnabled(t *testing.T) {
+	for v, want := range map[string]bool{"": true, "1": true, "true": true, "True": true, "0": false, "false": false, "off": false, "OFF": false, "Off": false} {
+		on, err := parseClaudeSharedRefreshEnabled(v)
+		if err != nil || on != want {
+			t.Errorf("parseClaudeSharedRefreshEnabled(%q) = (%v, %v), want (%v, nil)", v, on, err, want)
 		}
+	}
+	// The kill switch is documented as "=off"; anything else an operator
+	// plausibly writes to mean "disabled" must be a loud rejection, not a
+	// silent ON (#621).
+	for _, v := range []string{"no", "disable", "of", "maybe"} {
+		on, err := parseClaudeSharedRefreshEnabled(v)
+		if err == nil || on != true {
+			t.Errorf("parseClaudeSharedRefreshEnabled(%q) = (%v, %v), want (true, error)", v, on, err)
+			continue
+		}
+		for _, want := range []string{ClaudeSharedRefreshEnv, v, "off"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("parseClaudeSharedRefreshEnabled(%q) error %q does not name %q", v, err, want)
+			}
+		}
+	}
+}
+
+func TestParseClaudeSharedRefreshInterval(t *testing.T) {
+	if got, err := parseClaudeSharedRefreshInterval(""); err != nil || got != defaultClaudeSharedRefreshInterval {
+		t.Errorf("default interval = (%v, %v), want (default, nil)", got, err)
+	}
+	if got, err := parseClaudeSharedRefreshInterval("90s"); err != nil || got != 90*time.Second {
+		t.Errorf("env interval = (%v, %v), want (90s, nil)", got, err)
+	}
+	for _, v := range []string{"nonsense", "0s", "-1m"} {
+		if got, err := parseClaudeSharedRefreshInterval(v); err == nil || got != 0 {
+			t.Errorf("parseClaudeSharedRefreshInterval(%q) = (%v, %v), want (0, error)", v, got, err)
+		}
+		for _, want := range []string{ClaudeSharedRefreshIntervalEnv, v, "positive Go duration"} {
+			if err != nil && !strings.Contains(err.Error(), want) {
+				t.Errorf("parseClaudeSharedRefreshInterval(%q) error %q does not name %q", v, err, want)
+			}
+		}
+	}
+}
+
+// The resolve helpers are what the watchdog and the refresh pass read: an
+// invalid value falls back to the default AND warns through the manager's
+// logger, once per distinct bad value — the resolvers run on every tick, so
+// an identical repeating WARN is what the repeated-error selfreport trips on
+// (#621, same contract as the start-failure pair).
+func TestResolveClaudeSharedRefreshTuningWarnsOncePerInvalidValue(t *testing.T) {
+	var buf bytes.Buffer
+	m := &Manager{logger: slog.New(slog.NewTextHandler(&buf, nil))}
+	t.Setenv(ClaudeSharedRefreshEnv, "no")
+	t.Setenv(ClaudeSharedRefreshIntervalEnv, "nonsense")
+	t.Setenv(ClaudeSharedRefreshLeadEnv, "soon")
+
+	if got := m.resolveClaudeSharedRefreshEnabled(); got != true {
+		t.Errorf("enabled = %v for an invalid kill-switch value, want the default (true)", got)
+	}
+	if got := m.resolveClaudeSharedRefreshInterval(); got != defaultClaudeSharedRefreshInterval {
+		t.Errorf("interval = %v for an invalid value, want the default", got)
+	}
+	if got := m.resolveClaudeSharedRefreshLead(0); got != 2*time.Hour {
+		t.Errorf("lead = %v for an invalid value, want the default", got)
+	}
+
+	out := buf.String()
+	for _, want := range []string{
+		"level=WARN",
+		ClaudeSharedRefreshEnv, "no",
+		ClaudeSharedRefreshIntervalEnv, "nonsense",
+		ClaudeSharedRefreshLeadEnv, "soon",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("WARN output %q does not name %q", out, want)
+		}
+	}
+
+	// Second read of the same bad values: the fallback still holds, the WARN
+	// does not repeat.
+	m.resolveClaudeSharedRefreshEnabled()
+	m.resolveClaudeSharedRefreshInterval()
+	m.resolveClaudeSharedRefreshLead(0)
+	if got := strings.Count(buf.String(), "level=WARN"); got != 3 {
+		t.Errorf("recorded %d WARNs after re-reading the same invalid values, want 3 (one per variable)", got)
+	}
+
+	// A DIFFERENT bad value is a different finding and warns again.
+	t.Setenv(ClaudeSharedRefreshEnv, "disable")
+	if got := m.resolveClaudeSharedRefreshEnabled(); got != true {
+		t.Errorf("enabled = %v for a second invalid value, want the default (true)", got)
+	}
+	if got := strings.Count(buf.String(), "level=WARN"); got != 4 {
+		t.Errorf("a new bad value did not warn again: %d WARNs total, want 4", got)
+	}
+}
+
+// A manager with no logger (tests, an embedder that passed none) must fall
+// back to the default without panicking on the rejection.
+func TestResolveClaudeSharedRefreshTuningNilLoggerStaysSilent(t *testing.T) {
+	m := &Manager{}
+	t.Setenv(ClaudeSharedRefreshEnv, "no")
+	t.Setenv(ClaudeSharedRefreshIntervalEnv, "nonsense")
+	t.Setenv(ClaudeSharedRefreshLeadEnv, "soon")
+	if got := m.resolveClaudeSharedRefreshEnabled(); got != true {
+		t.Errorf("enabled = %v, want the default (true)", got)
+	}
+	if got := m.resolveClaudeSharedRefreshInterval(); got != defaultClaudeSharedRefreshInterval {
+		t.Errorf("interval = %v, want the default", got)
+	}
+	if got := m.resolveClaudeSharedRefreshLead(0); got != 2*time.Hour {
+		t.Errorf("lead = %v, want the default", got)
 	}
 }

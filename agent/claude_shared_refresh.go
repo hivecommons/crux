@@ -2,6 +2,7 @@ package agent
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
@@ -135,47 +136,121 @@ type claudeSharedRefreshState struct {
 	writeErr        string
 }
 
-// claudeSharedRefreshEnabled reports whether the central refresh is on
-// (ClaudeSharedRefreshEnv unset or true).
-func claudeSharedRefreshEnabled() bool {
-	v := strings.TrimSpace(os.Getenv(ClaudeSharedRefreshEnv))
-	if v == "" {
-		return true
+// parseClaudeSharedRefreshEnabled parses an explicit ClaudeSharedRefreshEnv
+// value: empty keeps the refresh on, "off" (case-insensitive, the spelling
+// docs/credential-custody.md documents) and the false spellings
+// strconv.ParseBool accepts turn it off. Anything else is an error naming the
+// variable, the rejected value and the accepted shape (#621) — the #555
+// contract the other operator-facing knobs hold, so a typo like "no" cannot
+// silently mean ON while the operator believes the kill switch took effect.
+func parseClaudeSharedRefreshEnabled(v string) (bool, error) {
+	if v = strings.TrimSpace(v); v == "" {
+		return true, nil
 	}
 	if strings.EqualFold(v, "off") {
-		return false
+		return false, nil
 	}
 	on, err := strconv.ParseBool(v)
 	if err != nil {
+		return true, fmt.Errorf("%s must be %q or a Go boolean (for example %q or %q), got %q",
+			ClaudeSharedRefreshEnv, "off", "true", "false", v)
+	}
+	return on, nil
+}
+
+// parseClaudeSharedRefreshInterval parses an explicit
+// ClaudeSharedRefreshIntervalEnv value: empty keeps the default, a positive
+// Go duration overrides it, anything else is an error naming the variable,
+// the rejected value and the accepted shape (#621).
+func parseClaudeSharedRefreshInterval(v string) (time.Duration, error) {
+	if v = strings.TrimSpace(v); v == "" {
+		return defaultClaudeSharedRefreshInterval, nil
+	}
+	if d, err := time.ParseDuration(v); err == nil && d > 0 {
+		return d, nil
+	}
+	return 0, fmt.Errorf("%s must be a positive Go duration, for example %q, got %q",
+		ClaudeSharedRefreshIntervalEnv, "90s", v)
+}
+
+// parseClaudeSharedRefreshLead parses an explicit ClaudeSharedRefreshLeadEnv
+// value against the access-token lifetime the fallback needs: empty keeps the
+// default lead (a quarter of the lifetime, the measured 8h default when none
+// is known), a positive Go duration overrides it, anything else is an error
+// naming the variable, the rejected value and the accepted shape (#621).
+func parseClaudeSharedRefreshLead(v string, lifetime time.Duration) (time.Duration, error) {
+	if v = strings.TrimSpace(v); v == "" {
+		return claudeSharedRefreshDefaultLead(lifetime), nil
+	}
+	if d, err := time.ParseDuration(v); err == nil && d > 0 {
+		return d, nil
+	}
+	return 0, fmt.Errorf("%s must be a positive Go duration, for example %q, got %q",
+		ClaudeSharedRefreshLeadEnv, "2h", v)
+}
+
+// claudeSharedRefreshDefaultLead is the lead used when the env override is
+// unset: a quarter of the given access-token lifetime (zero lifetime means
+// the measured 8h default).
+func claudeSharedRefreshDefaultLead(lifetime time.Duration) time.Duration {
+	if lifetime <= 0 {
+		lifetime = claudeDefaultAccessTokenLifetime
+	}
+	return time.Duration(float64(lifetime) * (1 - claudeSharedRefreshAtFraction))
+}
+
+// resolveClaudeSharedRefreshEnabled reads ClaudeSharedRefreshEnv. An invalid
+// value keeps the default (on) — loudly: the first sight of a given bad value
+// WARNs through the manager's logger, so the operator who mistyped the kill
+// switch finds the rejection in the log instead of a silent ON (#621).
+func (m *Manager) resolveClaudeSharedRefreshEnabled() bool {
+	on, err := parseClaudeSharedRefreshEnabled(os.Getenv(ClaudeSharedRefreshEnv))
+	if err != nil {
+		m.warnInvalidClaudeSharedRefreshTuning(err)
 		return true
 	}
 	return on
 }
 
-// claudeSharedRefreshInterval resolves the check interval from
-// ClaudeSharedRefreshIntervalEnv, falling back to the default.
-func claudeSharedRefreshInterval() time.Duration {
-	if v := os.Getenv(ClaudeSharedRefreshIntervalEnv); v != "" {
-		if d, err := time.ParseDuration(v); err == nil && d > 0 {
-			return d
-		}
+// resolveClaudeSharedRefreshInterval reads ClaudeSharedRefreshIntervalEnv
+// with the same contract as resolveClaudeSharedRefreshEnabled: an invalid
+// value falls back to the default and WARNs once.
+func (m *Manager) resolveClaudeSharedRefreshInterval() time.Duration {
+	d, err := parseClaudeSharedRefreshInterval(os.Getenv(ClaudeSharedRefreshIntervalEnv))
+	if err != nil {
+		m.warnInvalidClaudeSharedRefreshTuning(err)
+		return defaultClaudeSharedRefreshInterval
 	}
-	return defaultClaudeSharedRefreshInterval
+	return d
 }
 
-// claudeSharedRefreshLead is how long before expiry the shared login is
-// refreshed: the env override when set and positive, otherwise a quarter of
-// the given access-token lifetime (zero lifetime means the default).
-func claudeSharedRefreshLead(lifetime time.Duration) time.Duration {
-	if v := os.Getenv(ClaudeSharedRefreshLeadEnv); v != "" {
-		if d, err := time.ParseDuration(v); err == nil && d > 0 {
-			return d
-		}
+// resolveClaudeSharedRefreshLead reads ClaudeSharedRefreshLeadEnv with the
+// same contract as resolveClaudeSharedRefreshEnabled: an invalid value falls
+// back to the default lead and WARNs once.
+func (m *Manager) resolveClaudeSharedRefreshLead(lifetime time.Duration) time.Duration {
+	d, err := parseClaudeSharedRefreshLead(os.Getenv(ClaudeSharedRefreshLeadEnv), lifetime)
+	if err != nil {
+		m.warnInvalidClaudeSharedRefreshTuning(err)
+		return claudeSharedRefreshDefaultLead(lifetime)
 	}
-	if lifetime <= 0 {
-		lifetime = claudeDefaultAccessTokenLifetime
+	return d
+}
+
+// warnInvalidClaudeSharedRefreshTuning emits the WARN for a rejected
+// shared-refresh tuning value, once per distinct message: the resolve helpers
+// run on every watchdog pass, and an identical WARN repeating there is
+// exactly what the repeated-error selfreport trips on (see
+// warnInvalidStartFailureTuning for the same reasoning). A nil logger (tests,
+// an embedder that passed none) stays silent rather than panic. Callers pass
+// a non-nil err.
+func (m *Manager) warnInvalidClaudeSharedRefreshTuning(err error) {
+	if m.logger == nil {
+		return
 	}
-	return time.Duration(float64(lifetime) * (1 - claudeSharedRefreshAtFraction))
+	if !m.claudeSharedRefreshTuningWarned.shouldWarn(err.Error()) {
+		return
+	}
+	m.logger.Warn("ignoring invalid shared Claude refresh tuning value; using the default", "error", err.Error())
 }
 
 // claudeSharedRefreshDue reports whether the shared credential should be
@@ -212,7 +287,7 @@ const (
 // the shared credential. Safe to call from any goroutine; concurrent passes
 // collapse to one request.
 func (m *Manager) refreshSharedClaudeCredential() claudeSharedRefreshOutcome {
-	if !claudeSharedRefreshEnabled() || m.claudeOperatorTokenMode() {
+	if !m.resolveClaudeSharedRefreshEnabled() || m.claudeOperatorTokenMode() {
 		return claudeSharedRefreshSkipped
 	}
 	target := sharedClaudeBridgeTarget()
@@ -226,7 +301,7 @@ func (m *Manager) refreshSharedClaudeCredential() claudeSharedRefreshOutcome {
 
 	st := &m.claudeSharedRefresh
 	st.mu.Lock()
-	lead := claudeSharedRefreshLead(st.lifetime)
+	lead := m.resolveClaudeSharedRefreshLead(st.lifetime)
 	if !claudeSharedRefreshDue(tok, now, lead) || st.inFlight ||
 		st.rejectedExpiresAt == tok.ExpiresAt ||
 		(st.failedExpiresAt == tok.ExpiresAt && now.Before(st.notBefore)) {

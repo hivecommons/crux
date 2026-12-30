@@ -145,17 +145,19 @@ func (m *Manager) warnInvalidStartFailureTuning(err error) {
 	m.logger.Warn("ignoring invalid start-failure tuning value; using the default", "error", err.Error())
 }
 
-// startFailureTuningWarned remembers which invalid tuning values have already
-// WARNed. Own mutex, NEVER m.mu: the resolve helpers run with m.mu held
-// inside markStartFailureLocked, and the state must stay reachable without
-// taking it. Zero value ready.
-type startFailureTuningWarned struct {
+// tuningValueWarned remembers which invalid tuning values have already WARNed,
+// per resolver family (the start-failure pair here, the shared-Claude-refresh
+// trio in claude_shared_refresh.go — each keeps its own instance). Own mutex,
+// NEVER m.mu: the resolve helpers run with m.mu held inside
+// markStartFailureLocked, and the state must stay reachable without taking
+// it. Zero value ready.
+type tuningValueWarned struct {
 	mu   sync.Mutex
 	seen map[string]bool
 }
 
 // shouldWarn reports whether msg is new: true on first sight, false after.
-func (s *startFailureTuningWarned) shouldWarn(msg string) bool {
+func (s *tuningValueWarned) shouldWarn(msg string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.seen[msg] {

@@ -618,7 +618,12 @@ type Manager struct {
 	// startFailureTuningWarned dedupes the invalid start-failure tuning env
 	// WARN (see start_failure.go). Own mutex, NEVER m.mu: the resolve helpers
 	// run with m.mu held inside markStartFailureLocked. Zero value ready.
-	startFailureTuningWarned startFailureTuningWarned
+	startFailureTuningWarned tuningValueWarned
+	// claudeSharedRefreshTuningWarned dedupes the invalid shared-Claude-refresh
+	// tuning env WARN (see claude_shared_refresh.go, #621). Own mutex, NEVER
+	// m.mu: the resolve helpers run on the watchdog's tickers. Zero value
+	// ready.
+	claudeSharedRefreshTuningWarned tuningValueWarned
 
 	// thrashMu guards thrash — its own mutex, NEVER m.mu: the breaker runs on
 	// the output-capture goroutines, and taking m.mu there risks startup

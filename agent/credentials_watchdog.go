@@ -238,7 +238,7 @@ func (m *Manager) StartCredentialWatchdog(ctx context.Context) {
 	// The loop wakes on any of its three tickers, so the shortest interval is
 	// the cadence Health judges its freshness against; the beat is recorded
 	// when a tick's work completes, so a wedged probe stops looking alive (#260).
-	m.loopBeats.track(loopCredentialWatchdog, min(credentialWatchdogInterval(), claudeBridgeInterval(), claudeSharedRefreshInterval()))
+	m.loopBeats.track(loopCredentialWatchdog, min(credentialWatchdogInterval(), claudeBridgeInterval(), m.resolveClaudeSharedRefreshInterval()))
 	m.logClaudeOperatorTokenModeOnce()
 	ticker := time.NewTicker(credentialWatchdogInterval())
 	defer ticker.Stop()
@@ -247,7 +247,7 @@ func (m *Manager) StartCredentialWatchdog(ctx context.Context) {
 	// The hive's own refresh of the shared Claude login, ahead of expiry, so
 	// the CLIs sharing that grant never refresh it concurrently
 	// (claude_shared_refresh.go, #18731). Gated like the bridge.
-	refreshTicker := time.NewTicker(claudeSharedRefreshInterval())
+	refreshTicker := time.NewTicker(m.resolveClaudeSharedRefreshInterval())
 	defer refreshTicker.Stop()
 	// Per-backend transition tracker so we log/audit on TRANSITIONS (usable ->
 	// unusable and back) rather than every tick — a standing condition would
