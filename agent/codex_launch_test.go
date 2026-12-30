@@ -31,7 +31,7 @@ func TestCodexLaunchCommandLine_Model(t *testing.T) {
 
 func TestCodexLaunchCommandLine_HubPathBypassesApprovalsAndSandbox(t *testing.T) {
 	got := codexLaunchCmd(t, "gpt-6-astra", "xhigh")
-	want := `codex --dangerously-bypass-approvals-and-sandbox -c features.daemon_auto_start=false --model gpt-6-astra -c model_reasoning_effort="xhigh"`
+	want := `codex --dangerously-bypass-approvals-and-sandbox -c features.daemon_auto_start=false -c 'shell_environment_policy.exclude=["__HIVE_RF_PID"]' --model gpt-6-astra -c model_reasoning_effort="xhigh"`
 	if got != want {
 		t.Errorf("codex hub launch = %q, want %q", got, want)
 	}
@@ -68,5 +68,19 @@ func TestCodexToolRulesLaunchCmd_MatchesBackendLaunchCmd(t *testing.T) {
 	want := backendLaunchCmd("codex", "gpt-6-astra", codexBackend, false, "xhigh")
 	if got != want {
 		t.Errorf("toolRulesToLaunchCmd(codex) = %q, want the backendLaunchCmd contract %q", got, want)
+	}
+}
+
+// TestCodexLaunchCommandLine_ExcludesRepeatFailureMarker pins the fix the
+// codex repeat-failure harness found (crux#516): Codex replays the marker its
+// shell-snapshot shell exported, so without the exclude no command is ever
+// recorded. Both unattended launch paths carry it.
+func TestCodexLaunchCommandLine_ExcludesRepeatFailureMarker(t *testing.T) {
+	want := ` -c 'shell_environment_policy.exclude=["` + repeatFailureMarkerEnv + `"]'`
+	if cmd := codexLaunchCmd(t, "gpt-6-astra", ""); !strings.Contains(cmd, want) {
+		t.Errorf("codex hub launch must exclude the repeat-failure marker; cmd: %q", cmd)
+	}
+	if cmd := codexUnattendedLaunchCmd("codex exec"); !strings.Contains(cmd, want) {
+		t.Errorf("codex exec launch must exclude the repeat-failure marker; cmd: %q", cmd)
 	}
 }

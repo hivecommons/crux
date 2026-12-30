@@ -178,8 +178,21 @@ func backendLaunchCmdWithBobSession(binary, model, backend string, isInference b
 // app-server, which needs `ps` that the container image does not ship.
 const codexNoDaemonConfig = "features.daemon_auto_start=false"
 
+// codexRepeatFailureMarkerConfig keeps the repeat-failure marker out of the
+// environment Codex gives each command. Codex 0.180.0 runs a command with the
+// environment its shell snapshot captured, and the snapshot shell, a bash -c
+// that reads BASH_ENV like any other, exported the marker with its own PID.
+// Every command then saw that dead shell's PID, took it for an outer recording
+// shell and recorded nothing (found by the codex harness,
+// testdata/repeat_failure/codex/run.sh, crux#516). With the marker excluded
+// each command's own shell is the first to set it again. Harmless when the
+// check is off: the variable is not set then. The override replaces an
+// `exclude` list in a config.toml, which Hive does not write.
+const codexRepeatFailureMarkerConfig = `shell_environment_policy.exclude=["` + repeatFailureMarkerEnv + `"]`
+
 func codexUnattendedLaunchCmd(binary string) string {
-	return binary + " --dangerously-bypass-approvals-and-sandbox -c " + codexNoDaemonConfig
+	return binary + " --dangerously-bypass-approvals-and-sandbox -c " + codexNoDaemonConfig +
+		" -c " + shellQuote(codexRepeatFailureMarkerConfig)
 }
 
 // codexEffortFlag renders the codex reasoning-effort config-key argument for

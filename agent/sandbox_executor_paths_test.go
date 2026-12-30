@@ -286,7 +286,7 @@ func TestSandboxCommand_BackendInvocations(t *testing.T) {
 		{"goose without model", configSnapshot{Backend: "goose"}, "goose run -s"},
 		{"goose with model", configSnapshot{Backend: "goose", Model: "gpt"}, "goose run -s --model 'gpt'"},
 		{"pi uses its own binary", configSnapshot{Backend: "pi"}, "pi"},
-		{"codex runs exec unattended", configSnapshot{Backend: "codex", Model: "gpt-5"}, "codex exec --dangerously-bypass-approvals-and-sandbox -c features.daemon_auto_start=false --model 'gpt-5'"},
+		{"codex runs exec unattended", configSnapshot{Backend: "codex", Model: "gpt-5"}, `codex exec --dangerously-bypass-approvals-and-sandbox -c features.daemon_auto_start=false -c 'shell_environment_policy.exclude=["__HIVE_RF_PID"]' --model 'gpt-5'`},
 		{"aider uses its own binary", configSnapshot{Backend: "aider"}, "aider"},
 		{"opencode uses its own binary", configSnapshot{Backend: "opencode"}, "opencode"},
 		{"litellm runs claude", configSnapshot{Backend: "litellm"}, "claude --dangerously-skip-permissions"},

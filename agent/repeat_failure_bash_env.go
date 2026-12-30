@@ -31,8 +31,12 @@ import (
 // marker variable is unset or holds the current shell's PID. The first `-c`
 // shell exports the marker with its own PID, so every nested `bash -c` sees a
 // foreign PID and records nothing, while a wrapper that ends in
-// `exec /bin/bash -c '<cmd>'` (Codex) keeps its PID across the exec and so
-// records `<cmd>` exactly once (the outer trap never fires across exec).
+// `exec /bin/bash -c '<cmd>'` (older Codex) keeps its PID across the exec and
+// so records `<cmd>` exactly once (the outer trap never fires across exec).
+// A CLI that captures its shell's exported environment once and replays it
+// into every command (Codex 0.180.0's shell snapshot) would replay a dead
+// shell's marker and silence every record; Codex's launch keeps the marker
+// out of that environment (codexRepeatFailureMarkerConfig, crux#516).
 //
 // The script is written for callers that start bash with `-euo pipefail` or
 // export SHELLOPTS: the only thing it leaves visible is the trap and the
