@@ -56,6 +56,9 @@ declare -A PKG_THRESHOLD=(
   [crux/kubejob]=90    # hive #6311
   [cmd/crux]=75        # main() is the one uncovered statement; run() is tested in-process (hive #13536, #14138)
   [crux/cli]=92        # residue is Main() and write-error branches (hive #13536)
+  [crux/keystore]=92   # crux #526: the secret-file write path's error branches (rename
+                       # failure, reseal failure, seal failure) are tested; the residue is
+                       # temp-file step failures only reachable through an injection seam.
   [crux/agent/sessionbackend]=76  # crux #274: scored on the worst of the untagged run (93.6%) and the
                                   # -tags libghostty run, whose denominator adds libghostty.go and
                                   # libghostty_pane.go — PTY/terminal error paths the conformance
