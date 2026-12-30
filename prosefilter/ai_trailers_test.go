@@ -1,7 +1,11 @@
 package prosefilter
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -57,6 +61,15 @@ func TestAITrailerMatcher(t *testing.T) {
 	if IsAIAttributionLine("Signed-off-by: Claude Code <noreply@anthropic.com>") {
 		t.Error("IsAIAttributionLine matched a Signed-off-by: only the lane and squash rules may")
 	}
+	// A sign-off followed by a blank line reaches the predicate with the
+	// newline a "find all" match drank (branchSignoffs); it is still a tool's
+	// sign-off, and a person's is still not (hivecommons/hive#28036).
+	if !IsAISignoffLine("Signed-off-by: Claude Code <noreply@anthropic.com>\n") {
+		t.Error("IsAISignoffLine refused a sign-off line that keeps its newline")
+	}
+	if IsAISignoffLine("Signed-off-by: Claude Dupont <claude.dupont@example.com>\n") {
+		t.Error("IsAISignoffLine matched a person's sign-off with its newline")
+	}
 }
 
 func TestStripAISignoffsKeepsPeople(t *testing.T) {
@@ -84,5 +97,98 @@ func TestStripAISignoffsKeepsPeople(t *testing.T) {
 	clean := "fix: b\n\nSigned-off-by: octo <123+octo@users.noreply.github.com>\n"
 	if got, n := StripAISignoffs(clean); n != 0 || got != clean {
 		t.Fatalf("a message with nothing to remove changed: %d, %q", n, got)
+	}
+}
+
+// creditLineTable is Hive's testdata/ai-credit-lines.txt. The shell copy of the
+// matcher and the tests that hold it to this one stay in the hive repository.
+var creditLineTable = filepath.Join("testdata", "ai-credit-lines.txt")
+
+// Every spelling in the shared table gets the verdict it names
+// (hivecommons/hive#28004).
+func TestAICreditLineTable(t *testing.T) {
+	data, err := os.ReadFile(creditLineTable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := 0
+	for _, row := range strings.Split(string(data), "\n") {
+		kind, line, ok := strings.Cut(row, "|")
+		if !ok || strings.HasPrefix(row, "#") {
+			continue
+		}
+		rows++
+		if got := IsAIAttributionLine(line); got != (kind == "tool") {
+			t.Errorf("IsAIAttributionLine(%q) = %v, the table says %s", line, got, kind)
+		}
+	}
+	if rows < 60 {
+		t.Fatalf("read only %d rows from the table", rows)
+	}
+}
+
+// The squash message's sign-off scan hands over a match that ends in the
+// blank lines after it.
+func TestAILinesMatchWithTrailingNewlines(t *testing.T) {
+	const tail = "\n\n"
+	if !IsAISignoffLine("Signed-off-by: Claude Opus 5.5 <noreply@anthropic.com>" + tail) {
+		t.Error("a tool's sign-off with trailing newlines did not match")
+	}
+	if !IsAIAttributionLine("Assisted-by: Claude" + tail) {
+		t.Error("a credit line with trailing newlines did not match")
+	}
+	if IsAISignoffLine("Signed-off-by: Claude Dupont <claude.dupont@example.com>" + tail) {
+		t.Error("a person's sign-off matched")
+	}
+}
+
+// The strip functions, not only the line predicate, remove every tool row of
+// the shared table and leave every person row: each row is the only credit in
+// its message, so a pre-check that skips the message fails here
+// (hivecommons/hive#28004).
+func TestAICreditLineTableStrips(t *testing.T) {
+	data, err := os.ReadFile(creditLineTable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const subject = "fix: a\n\nWhy."
+	rows := 0
+	for _, row := range strings.Split(string(data), "\n") {
+		kind, line, ok := strings.Cut(row, "|")
+		if !ok || strings.HasPrefix(row, "#") {
+			continue
+		}
+		rows++
+		in := subject + "\n\n" + line
+		want, removed := in, 0
+		if kind == "tool" {
+			want, removed = subject, 1
+		}
+		for name, strip := range map[string]func(string) (string, int){
+			"StripAIAttribution":   StripAIAttribution,
+			"StripLaneAttribution": StripLaneAttribution,
+		} {
+			if got, n := strip(in); got != want || n != removed {
+				t.Errorf("%s(%q) = %q, %d; want %q, %d", name, in, got, n, want, removed)
+			}
+		}
+		if got := len(AIAttributionLines(in)); got != removed {
+			t.Errorf("AIAttributionLines(%q) lists %d lines, want %d", in, got, removed)
+		}
+		body, err := json.Marshal(map[string]string{"body": in})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, st := StripAIAttributionJSON(body, Keys{"body": Prose})
+		var doc map[string]string
+		if err := json.Unmarshal(out, &doc); err != nil {
+			t.Fatal(err)
+		}
+		if doc["body"] != want || st.Attributions != removed {
+			t.Errorf("StripAIAttributionJSON(%q) = %q, %d; want %q, %d", in, doc["body"], st.Attributions, want, removed)
+		}
+	}
+	if rows < 60 {
+		t.Fatalf("read only %d rows from the table", rows)
 	}
 }
