@@ -95,6 +95,43 @@ func soleOutcome(t *testing.T, metric string, set attribute.Set) (string, bool) 
 	return attrs[0].Value.Emit(), true
 }
 
+// stateWriteFailures reads the dropped-state-write counter by the status
+// the write meant to record, failing if a point carries any label other
+// than status and error_class.
+func stateWriteFailures(t *testing.T, reader *sdkmetric.ManualReader) map[string]int64 {
+	t.Helper()
+	var rm metricdata.ResourceMetrics
+	if err := reader.Collect(context.Background(), &rm); err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	out := map[string]int64{}
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			if m.Name != runsStateWriteMetric {
+				continue
+			}
+			for _, dp := range m.Data.(metricdata.Sum[int64]).DataPoints {
+				var status string
+				hasClass := false
+				attrs := dp.Attributes.ToSlice()
+				for _, a := range attrs {
+					switch a.Key {
+					case attrStateWrite:
+						status = a.Value.Emit()
+					case attrErrorClass:
+						hasClass = true
+					}
+				}
+				if len(attrs) != 2 || status == "" || !hasClass {
+					t.Fatalf("%s attributes = %v, want exactly %s and %s", m.Name, attrs, attrStateWrite, attrErrorClass)
+				}
+				out[status] += dp.Value
+			}
+		}
+	}
+	return out
+}
+
 // testLogger returns the service's logger over a buffer an assertion can
 // read.
 func testLogger() (*slog.Logger, *bytes.Buffer) {

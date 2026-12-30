@@ -186,3 +186,41 @@ func TestReconcileSettlesRunningStepsToo(t *testing.T) {
 		t.Fatalf("steps after reconcile = %+v, %v", list, err)
 	}
 }
+
+// A restart whose link-back write fails still returns the new run — the
+// write is fail-open — but the loss is logged and counted, so an old
+// record missing its restarted_by back-reference is diagnosable
+// (hivecommons/crux#522).
+func TestUnsavedRestartLinkBackIsLoggedAndCounted(t *testing.T) {
+	reader := useTestRunMetrics(t)
+	f := newFixture(t, newFakeLauncher(func(_ context.Context, _ sandbox.LaunchSpec) (sandbox.Result, error) {
+		return sandbox.Result{Stdout: "again"}, nil
+	}))
+	req := api.ContainedRunRequest{WorkspacePath: f.workspace(), Command: []string{"make", "test"}, IdempotencyKey: "orig", Detach: true}
+	first := f.wait(f.start(req).ID)
+	// A directory where the old record's temp file goes fails the link-back.
+	if err := os.Mkdir(filepath.Join(f.svc.Store.Path(first.ID), runstate.RecordName+".tmp"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	logger, logbuf := testLogger()
+	f.svc.Logger = logger
+	again, created, err := f.svc.Restart(context.Background(), operator, first.ID, api.RunRestartRequest{Reason: "flaky", IdempotencyKey: "r1"})
+	if err != nil || !created || again.RestartedFrom != first.ID || again.Status != api.RunAccepted {
+		t.Fatalf("Restart = %+v created=%v err=%v", again, created, err)
+	}
+	want := `msg="crux runs: run state not saved" run=` + first.ID + " status=restarted_by error_class=other"
+	if !strings.Contains(logbuf.String(), want) {
+		t.Errorf("missing %q in: %s", want, logbuf.String())
+	}
+	if got := stateWriteFailures(t, reader); got["restarted_by"] != 1 || len(got) != 1 {
+		t.Errorf("state write failures = %v, want exactly one restarted_by", got)
+	}
+	// Fail-open: only the back-reference is missing; the old record keeps
+	// its terminal status and the new run its restarted_from link.
+	if old, err := f.svc.Get(first.ID); err != nil || old.RestartedBy != "" || old.Status != api.RunCompleted {
+		t.Fatalf("old record = %+v, %v", old, err)
+	}
+	if done := f.wait(again.ID); done.RestartedFrom != first.ID {
+		t.Fatalf("restarted run = %+v", done)
+	}
+}
