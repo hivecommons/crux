@@ -13,6 +13,9 @@ import (
 	"sync"
 	"time"
 
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
+
 	"github.com/hivecommons/crux/api"
 )
 
@@ -250,6 +253,13 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) (err 
 	if err != nil {
 		return err
 	}
+	// Join the callback server's span to the caller's trace
+	// (hivecommons/crux#599): inject the W3C trace context (traceparent,
+	// baggage) the registered propagator carries into the request headers,
+	// matching the server-side extraction from hivecommons/crux#239. A no-op
+	// without an active span or a registered propagator: the request is
+	// byte-for-byte what it was before.
+	otel.GetTextMapPropagator().Inject(req.Context(), propagation.HeaderCarrier(req.Header))
 	if in != nil {
 		req.Header.Set("Content-Type", ContentTypeJSON)
 	}

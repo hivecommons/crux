@@ -15,6 +15,8 @@ import (
 	"strings"
 	"time"
 
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
@@ -279,6 +281,12 @@ func (b *routerBridge) do(ctx context.Context, ref *substrateapi.ObjectRef, meth
 	if err != nil {
 		return nil, err
 	}
+	// Join the in-actor bridge's server span to the caller's trace
+	// (hivecommons/crux#599): inject the W3C trace context (traceparent,
+	// baggage) the registered propagator carries into the request headers.
+	// A no-op without an active span or a registered propagator: the request
+	// is byte-for-byte what it was before.
+	otel.GetTextMapPropagator().Inject(req.Context(), propagation.HeaderCarrier(req.Header))
 	resp, err := (&http.Client{Transport: transport}).Do(req)
 	if err != nil {
 		return nil, err

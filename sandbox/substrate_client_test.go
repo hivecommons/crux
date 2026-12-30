@@ -24,6 +24,10 @@ import (
 	"testing"
 	"time"
 
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
@@ -309,11 +313,12 @@ func TestGRPCControlAdapter(t *testing.T) {
 // connectRouter is a TLS server that accepts CONNECT like atenet-router and
 // then answers one bridge request over the tunnel.
 type connectRouter struct {
-	t        *testing.T
-	handler  http.Handler
-	refuse   bool
-	lastHdr  string
-	lastHost string
+	t           *testing.T
+	handler     http.Handler
+	refuse      bool
+	lastHdr     string
+	lastHost    string
+	innerHeader http.Header
 }
 
 func (r *connectRouter) ServeHTTP(w http.ResponseWriter, req *http.Request) {
@@ -342,6 +347,7 @@ func (r *connectRouter) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	if err != nil {
 		return
 	}
+	r.innerHeader = inner.Header.Clone()
 	rec := httptest.NewRecorder()
 	r.handler.ServeHTTP(rec, inner)
 	resp := rec.Result()
@@ -410,6 +416,62 @@ func TestRouterBridgeDrivesTheBridgeProtocol(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(filepath.Dir(local)); len(entries) != 1 {
 		t.Errorf("staging dirs left behind: %v", entries)
+	}
+}
+
+// The bridge request joins the in-actor bridge's server span to the caller's
+// trace: sent while a span is active, it carries the caller's traceparent
+// (hivecommons/crux#599), which the bridge's server-side extraction from
+// hivecommons/crux#239 turns into one trace across the process border.
+// Without an active span the request carries no traceparent, exactly as
+// before.
+func TestRouterBridgeInjectsTraceContext(t *testing.T) {
+	tp := sdktrace.NewTracerProvider()
+	prevTP := otel.GetTracerProvider()
+	otel.SetTracerProvider(tp)
+	prevProp := otel.GetTextMapPropagator()
+	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}, propagation.Baggage{}))
+	t.Cleanup(func() {
+		otel.SetTracerProvider(prevTP)
+		otel.SetTextMapPropagator(prevProp)
+		_ = tp.Shutdown(context.Background())
+	})
+
+	actorWS := filepath.Join(t.TempDir(), "actor-ws")
+	cr, b := newConnectRouter(t, &substratebridge.Handler{Workspace: actorWS})
+	ref := &substrateapi.ObjectRef{Atespace: "hive", Name: "hive-kick-deps-1"}
+	local := filepath.Join(t.TempDir(), "ws")
+	if err := os.MkdirAll(local, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(local, "file.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, span := tp.Tracer("test").Start(context.Background(), "bridge-caller")
+	if err := b.Push(ctx, ref, local); err != nil {
+		t.Fatalf("Push: %v", err)
+	}
+	span.End()
+
+	sc := trace.SpanContextFromContext(otel.GetTextMapPropagator().Extract(context.Background(), propagation.HeaderCarrier(cr.innerHeader)))
+	if !sc.IsValid() {
+		t.Fatalf("bridge request carried no traceparent: %v", cr.innerHeader)
+	}
+	if got := sc.TraceID(); got != span.SpanContext().TraceID() {
+		t.Errorf("injected trace ID = %s, want the caller's %s", got, span.SpanContext().TraceID())
+	}
+	if got := sc.SpanID(); got != span.SpanContext().SpanID() {
+		t.Errorf("injected span ID = %s, want the caller's %s", got, span.SpanContext().SpanID())
+	}
+
+	// Without an active span the request is byte-for-byte what it was: no
+	// traceparent header.
+	if err := b.Push(context.Background(), ref, local); err != nil {
+		t.Fatalf("Push: %v", err)
+	}
+	if got := cr.innerHeader.Get("traceparent"); got != "" {
+		t.Errorf("spanless request carries traceparent %q", got)
 	}
 }
 

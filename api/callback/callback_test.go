@@ -17,6 +17,11 @@ import (
 	"testing"
 	"time"
 
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/hivecommons/crux/api"
 )
 
@@ -717,6 +722,59 @@ func TestClientEmptyTokenFromWire(t *testing.T) {
 	c2, _ := NewClient(ts2.URL, "x")
 	if _, err := c2.RateLimit(context.Background()); !errors.Is(err, ErrUnavailable) {
 		t.Errorf("garbage body = %v", err)
+	}
+}
+
+// The client joins the callback server's span to the caller's trace: a
+// request sent while a span is active carries the caller's traceparent
+// (hivecommons/crux#599), which the server-side extraction from
+// hivecommons/crux#239 turns into one trace across the call. Without an
+// active span the request carries no traceparent, exactly as before.
+func TestClientInjectsCallerTraceContext(t *testing.T) {
+	tp := sdktrace.NewTracerProvider()
+	prevTP := otel.GetTracerProvider()
+	otel.SetTracerProvider(tp)
+	prevProp := otel.GetTextMapPropagator()
+	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}, propagation.Baggage{}))
+	t.Cleanup(func() {
+		otel.SetTracerProvider(prevTP)
+		otel.SetTextMapPropagator(prevProp)
+		_ = tp.Shutdown(context.Background())
+	})
+
+	hdrCh := make(chan http.Header, 2)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hdrCh <- r.Header.Clone()
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer ts.Close()
+	c, _ := NewClient(ts.URL, "x")
+
+	ctx, span := tp.Tracer("test").Start(context.Background(), "callback-caller")
+	if _, err := c.Health(ctx); err != nil {
+		t.Fatalf("Health: %v", err)
+	}
+	span.End()
+	hdr := <-hdrCh
+
+	sc := trace.SpanContextFromContext(otel.GetTextMapPropagator().Extract(context.Background(), propagation.HeaderCarrier(hdr)))
+	if !sc.IsValid() {
+		t.Fatalf("callback request carried no traceparent: %v", hdr)
+	}
+	if got := sc.TraceID(); got != span.SpanContext().TraceID() {
+		t.Errorf("injected trace ID = %s, want the caller's %s", got, span.SpanContext().TraceID())
+	}
+	if got := sc.SpanID(); got != span.SpanContext().SpanID() {
+		t.Errorf("injected span ID = %s, want the caller's %s", got, span.SpanContext().SpanID())
+	}
+
+	// Without an active span the request is byte-for-byte what it was: no
+	// traceparent header.
+	if _, err := c.Health(context.Background()); err != nil {
+		t.Fatalf("Health: %v", err)
+	}
+	if got := (<-hdrCh).Get("traceparent"); got != "" {
+		t.Errorf("spanless request carries traceparent %q", got)
 	}
 }
 
