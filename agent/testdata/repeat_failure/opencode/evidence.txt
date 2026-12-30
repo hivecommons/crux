@@ -1,0 +1,5 @@
+# opencode --version
+opencode v2.5.1
+# stub provider: one shell call, ls /nonexistent
+# records.jsonl written by Hive's BASH_ENV route: opencode run
+{"agent":"rf-harness","backend":"opencode","time":"2026-12-30T02:30:50+00:00","raw_command":"ls /nonexistent","exit_code":2,"failed":true,"route":"bash_env"}
