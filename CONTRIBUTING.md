@@ -76,9 +76,9 @@ Recorded v6 back-ports:
    `.github/scripts/check-mechanism-api.sh` (see "The mechanism contract"
    below), shellcheck over the bash gate scripts (`.github/scripts/*.sh`,
    `scripts/smoke.sh`, `forgejwt/testdata/forgejo-live.sh`,
-   `sandbox/substrateapi/generate.sh` and the four repeat-failure harness
-   scripts under `agent/testdata/repeat_failure/` (`copilot/record.sh`,
-   `muse/run.sh`, `omp/run.sh`, `openhands/run.sh`; `make lint-scripts`
+   `sandbox/substrateapi/generate.sh` and every repeat-failure harness
+   script matched by `agent/testdata/repeat_failure/*/*.sh` (a glob, so a new
+   harness's script is linted without editing a list; `make lint-scripts`
    runs it locally) and a
    `crux serve` smoke. The `go test` run also carries the README
    reference-drift checks (`readme_reference_test.go`): the factual tables

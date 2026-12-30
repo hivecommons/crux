@@ -1,0 +1,5 @@
+# pi --version
+1.12.0
+# stub provider: one bash call, ls /nonexistent
+# records.jsonl written by crux's BASH_ENV route: pi -p
+{"agent":"rf-harness","backend":"pi","time":"2026-12-30T03:01:16+00:00","raw_command":"ls /nonexistent","exit_code":2,"failed":true,"route":"bash_env"}
