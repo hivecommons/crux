@@ -108,8 +108,8 @@ exit from 1 into 0 (hivecommons/crux#349). The same limit applies to
 `aider`, which sources that script from `~/.bashrc`. Crux reads the version
 of `/bin/bash`, the shell it sets as `SHELL` for these routes, and on such a
 host the rows of every covered backend the BASH_ENV route records —
-currently `claude`, `goose`, `codex`, `pi`, `opencode`, `kilo`, `aider` and
-the inference backends that follow `claude` — report
+currently `claude`, `goose`, `codex`, `pi`, `opencode`, `kilo`, `gemini`,
+`aider` and the inference backends that follow `claude` — report
 "repeat-failure check not available on this shell" instead of on, with one
 warning in the log. The Covered rows in the table below are the authority
 as more backends gain coverage. Bash 4 or newer is a requirement of the
