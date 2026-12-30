@@ -7,28 +7,9 @@ import (
 )
 
 // The residue tests close the below-floor functions the gate baselined
-// (crux#595): Recorder.Methods and NewRingBuffer, which only other
-// packages' suites called.
-
-func TestRecorderMethods(t *testing.T) {
-	r := cruxtest.NewRecorder()
-	r.AgentHasValidCredential("a1")
-	r.RecordAudit("restart", "a1", nil)
-	r.AgentHasValidCredential("a2")
-	got := r.Methods()
-	want := []string{"AgentHasValidCredential", "RecordAudit", "AgentHasValidCredential"}
-	if len(got) != len(want) {
-		t.Fatalf("Methods() = %v, want %v", got, want)
-	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Fatalf("Methods() = %v, want %v", got, want)
-		}
-	}
-	if m := cruxtest.NewRecorder().Methods(); len(m) != 0 {
-		t.Errorf("Methods() on a fresh recorder = %v, want empty", m)
-	}
-}
+// (crux#595): NewRingBuffer, which only other packages' suites called.
+// Recorder.Methods is covered in recorder_test.go, with the Recorder's
+// other tests.
 
 func TestNewRingBuffer(t *testing.T) {
 	rb := cruxtest.NewRingBuffer(2)

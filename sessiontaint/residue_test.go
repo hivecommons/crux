@@ -7,23 +7,14 @@ import "testing"
 
 func TestRecoverQuietAbsorbsAPanic(t *testing.T) {
 	o := New(Options{Enabled: true})
-	before := func() uint64 {
-		o.mu.Lock()
-		defer o.mu.Unlock()
-		return o.panics
-	}()
-	if before != 0 {
+	if before := o.Stats().Panics; before != 0 {
 		t.Fatalf("panics starts at %d", before)
 	}
 	func() {
 		defer o.recoverQuiet()
 		panic("boom")
 	}()
-	if after := func() uint64 {
-		o.mu.Lock()
-		defer o.mu.Unlock()
-		return o.panics
-	}(); after != 1 {
+	if after := o.Stats().Panics; after != 1 {
 		t.Fatalf("panics after a recovered panic = %d, want 1", after)
 	}
 }

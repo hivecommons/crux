@@ -327,3 +327,25 @@ func TestRecorderState(t *testing.T) {
 		t.Fatal("Last missing")
 	}
 }
+
+// TestRecorderMethods pins the call order Methods reports: one entry per
+// recorded call, in order, and none on a fresh recorder (crux#595 residue).
+func TestRecorderMethods(t *testing.T) {
+	r := NewRecorder()
+	r.AgentHasValidCredential("a1")
+	r.RecordAudit("restart", "a1", nil)
+	r.AgentHasValidCredential("a2")
+	got := r.Methods()
+	want := []string{"AgentHasValidCredential", "RecordAudit", "AgentHasValidCredential"}
+	if len(got) != len(want) {
+		t.Fatalf("Methods() = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("Methods() = %v, want %v", got, want)
+		}
+	}
+	if m := NewRecorder().Methods(); len(m) != 0 {
+		t.Errorf("Methods() on a fresh recorder = %v, want empty", m)
+	}
+}

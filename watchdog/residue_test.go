@@ -3,7 +3,8 @@ package watchdog
 import "testing"
 
 // The residue tests close the below-floor branches the gate baselined
-// (crux#595): auditActionFor's acting arm, and audit's alerter-set arm.
+// (crux#595): auditActionFor's acting arm, and audit's nil-alerter arm
+// (the alerter-set arm is exercised alongside it).
 
 func TestAuditActionFor(t *testing.T) {
 	for _, tc := range []struct {
