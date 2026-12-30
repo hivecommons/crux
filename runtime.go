@@ -2,11 +2,13 @@
 // (hivecommons/hive#13536, src/docs/design/crux.md).
 //
 // crux/agent is the runtime's implementation: the manager, kick files, engine
-// adapters and the tmux funnel. Consumers outside that tree (the dashboard,
-// the hub, cmd/hive) are meant to program against the types in this package
-// rather than against *agent.Manager, so that they do not follow the
-// runtime's internals. The architecture ratchet in
-// internal/testutil/crux_boundary_ratchet_test.go counts the agent.<Symbol>
+// adapters and the tmux funnel. Consumers outside that tree (in this module
+// proxy, cli, runtime and their kin; in a host, the dashboard, the hub,
+// cmd/hive) are meant to program against the types in this package rather
+// than against *agent.Manager, so that they do not follow the runtime's
+// internals. The architecture ratchet in this module,
+// internal/testutil/crux_boundary_ratchet_test.go — ported from hive when
+// this repository stopped being a published copy — counts the agent.<Symbol>
 // references each consumer still makes; this package is how that number goes
 // down.
 //
