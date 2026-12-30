@@ -397,21 +397,28 @@ func TestBobTranscriptQuery_OverCapFailsFast(t *testing.T) {
 func TestBobTranscriptQuery_MatchesResolvedDirectory(t *testing.T) {
 	ms := bobTestStart.UnixMilli()
 	real := t.TempDir()
+	// t.TempDir() is not symlink-free on every platform: on macOS it lives
+	// under /var/folders, a symlink to /private/var/folders. bobshell records
+	// the resolved cwd, so every expectation below uses the resolved spelling.
+	resolved, err := filepath.EvalSymlinks(real)
+	if err != nil {
+		t.Fatal(err)
+	}
 	link := filepath.Join(t.TempDir(), "agents")
 	if err := os.Symlink(real, link); err != nil {
 		t.Fatal(err)
 	}
 	dirs := bobProjectDirs(link)
-	if !strings.Contains(dirs, "\n"+real) {
-		t.Fatalf("bobProjectDirs(%q) = %q, want the resolved %q too", link, dirs, real)
+	if !strings.Contains(dirs, "\n"+resolved) {
+		t.Fatalf("bobProjectDirs(%q) = %q, want the resolved %q too", link, dirs, resolved)
 	}
 	if got := bobProjectDirs(""); got != "" {
 		t.Errorf("bobProjectDirs(\"\") = %q, want empty", got)
 	}
-	if got := bobProjectDirs(real); got != filepath.Clean(real) {
-		t.Errorf("bobProjectDirs(real) = %q, want no extra spelling", got)
+	if got := bobProjectDirs(resolved); got != filepath.Clean(resolved) {
+		t.Errorf("bobProjectDirs(%q) = %q, want no extra spelling", resolved, got)
 	}
-	db := buildRealBobStore(t, []bobTestTask{{ID: "cur", Dir: real, At: ms + 1}},
+	db := buildRealBobStore(t, []bobTestTask{{ID: "cur", Dir: resolved, At: ms + 1}},
 		[]bobTestMessage{{ID: "m1", Task: "cur", Role: "user", Data: `{"role":"user","content":"hi"}`, At: ms + 2}})
 	ctx, cancel := context.WithTimeout(context.Background(), bobTranscriptQueryTimeout)
 	defer cancel()
