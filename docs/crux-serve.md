@@ -93,7 +93,7 @@ and [lane error codes and failure behavior](crux-lanes.md#bounds-and-failure-beh
 
 | Route | Body | Runtime method | Returns |
 |---|---|---|---|
-| `GET /v1/health` | | | `{"version":"v1","agents":N}` |
+| `GET /v1/health` | | | the health body (see `Health` in `crux/api/api.go`): `version`, `agents`, `build`, `started_at`, `uptime_seconds`, `tmux`, plus `background`, `background_loops`, `hive_callback`, `lanes`, `audit` when applicable; a degraded server answers `503` with the same body plus `error`/`code`, naming the cause (missing session program, disconnected lane broker, stale background loop) |
 | `GET /v1/agents` | | `Observer.AllStatuses` | `{"processes":[Process…]}`, sorted by name |
 | `POST /v1/agents` | `{"name":…, "definition":{…}}` | `Definitions.AddAgent` (when `definition` is present), `Lifecycle.Start` | `201 {"agent":…, "process":Process}`; `400` bad name, `409` the name already has a definition, `422` the runtime refused it |
 | `GET /v1/agents/{name}` | | `Observer.GetStatus` | `Process` |
