@@ -46,7 +46,7 @@ covers the serve API rather than the mechanisms and is parked with its
 engineering not started. The soak window (criterion 2) — two consecutive
 minor releases and 90 days from v0.5.0 (2026-12-14), whichever is
 longer — holds two minor releases, v0.6.0 and v0.7.0, with no breaking
-change recorded in either, but weeks of the 90 days, which cannot
+change recorded in either, but only weeks of the 90 days, which cannot
 complete before 2027-03-14. The genericity, API-ratchet and
 coverage-floor gates are green through the window with no
 mechanism-package exception open (criterion 3), and with this section
