@@ -42,8 +42,8 @@ import (
 // The shell copy of the lists below is bin/lib/ai-trailers.sh in the hive
 // repository (github.com/hivecommons/hive), read by the worker git hooks, the
 // relay's lent push and the pull request check; the parity test there,
-// TestShellAITrailerListMatchesGo in the frozen src/crux copy, fails when the
-// two disagree.
+// TestShellAITrailerTwinIsExhaustive in v6's src/crux copy, compares every list
+// and fails when the two disagree.
 
 // AIAttributionEnv is the operator switch for removing (or, at the egress
 // proxy, refusing) AI tool attribution in text an agent wrote itself. It is on
