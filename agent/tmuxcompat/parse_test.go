@@ -9,6 +9,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/hivecommons/crux/agent/sessionbackend"
 )
 
 var errClosedForTest = errors.New("no backend")
@@ -118,9 +120,14 @@ func TestKeyLen(t *testing.T) {
 }
 
 // TestMain lets the test binary stand in for the crux-tmux program, which
-// starts its server by running itself.
+// starts its server by running itself. A child spawned with the fake-server
+// env var serves on the test fake backend, so the server's serving path runs
+// in a default build too (TestServerMainServesAndExitsClean).
 func TestMain(m *testing.M) {
 	if len(os.Args) == 3 && os.Args[1] == serverArg {
+		if os.Getenv(fakeServerBackendEnv) == "1" {
+			newBackend = func() (sessionbackend.Backend, error) { return fakeBackend{}, nil }
+		}
 		os.Exit(Main(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 	}
 	os.Exit(m.Run())
