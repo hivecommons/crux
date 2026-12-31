@@ -223,7 +223,8 @@ A refused GitHub or Linear request normally carries its reason code in the
 `X-Hive-Proxy-Reason` header, so check `crux logs NAME` for what the agent
 received. Refusals of a destination or connection (`egress_policy`,
 `sni_refused`, `relay_target` and the destination classes `link-local`,
-`private`, `carrier-grade NAT`, `multicast`, `unspecified`) send no such header:
+`private`, `carrier-grade NAT`, `multicast`, `unspecified`, `benchmark`,
+`broadcast`, `reserved`, `documentation`) send no such header:
 read the response body if there is one, and the proxy log. A refused transparent
 TLS connection, or one refused after its `CONNECT` was accepted, is only closed.
 Most refusals with the header are 403s
@@ -267,8 +268,9 @@ counts every one by `reason`.
 | `egress_policy` | The destination is barred by the egress lists; the log line names `policy` and `pattern` | Change the list only if the destination is needed |
 | `sni_refused` | The TLS server name was refused; the log line gives `reason` | Fix the client or its proxy settings |
 | `link-local`, `private`, `carrier-grade NAT`, `multicast` | A plain HTTP forward or uninspected tunnel to an address that is not globally routable (link-local includes cloud instance metadata) | Change the client if it should not be calling that address. For a deliberate private egress, the operator can set `HIVE_PROXY_ALLOW_PRIVATE_FORWARD=true` and restart the proxy; this lifts the guard for every such address, metadata included |
+| `benchmark`, `broadcast`, `reserved`, `documentation` | The destination guard refused a plain HTTP forward or uninspected tunnel to a special-purpose address: `benchmark` is the RFC 2544 space (`198.18.0.0/15`), `broadcast` the limited broadcast address (`255.255.255.255`), `reserved` the rest of `240.0.0.0/4` plus the IETF protocol assignments (`192.0.0.0/24`), and `documentation` the doc ranges (`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`, `2001:db8::/32`) | As for the classes above: fix the client if it should not be calling that address; `HIVE_PROXY_ALLOW_PRIVATE_FORWARD=true` lifts this guard too |
 | `loopback` | The destination guard refused a plain forward or `CONNECT` to the proxy's own loopback — almost always a client that ignored `NO_PROXY` (agents are handed `NO_PROXY=127.0.0.1,localhost,::1`). It is logged at Debug and is the one destination class not counted in `crux.proxy.blocked.requests` | Fix the client's proxy settings so loopback bypasses the proxy |
-| `denied`, `unspecified` | No more specific code; `unspecified` is also the destination guard refusing an unspecified or unreadable address | Read the refusal text in the log |
+| `denied`, `unspecified` | No more specific code; `unspecified` is also the destination guard refusing an unspecified or unreadable address, or the IPv4 "this network" range (`0.0.0.0/8`) | Read the refusal text in the log |
 
 Requests can also be forwarded without credentials, so GitHub answers them 401
 and writes fail upstream. Two Warn lines name the cause:
