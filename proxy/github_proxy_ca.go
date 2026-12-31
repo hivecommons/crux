@@ -172,7 +172,7 @@ func loadOrGenerateCA(logger *slog.Logger) (tls.Certificate, *x509.Certificate, 
 	}
 
 	caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: x509Cert.Raw})
-	if err := os.WriteFile(CACertPath, caPEM, 0644); err != nil {
+	if err := os.WriteFile(CACertPath, caPEM, 0644); err != nil { // #nosec G306 -- the CA certificate is public by design; the private key below is 0600 inside its 0700 dir
 		return tls.Certificate{}, nil, fmt.Errorf("write CA cert to %s: %w", CACertPath, err)
 	}
 
@@ -188,7 +188,7 @@ func loadOrGenerateCA(logger *slog.Logger) (tls.Certificate, *x509.Certificate, 
 	if err := os.MkdirAll(filepath.Dir(caKeyPath), 0700); err != nil {
 		return tls.Certificate{}, nil, fmt.Errorf("create CA key directory: %w", err)
 	}
-	if err := os.Chmod(filepath.Dir(caKeyPath), 0700); err != nil {
+	if err := os.Chmod(filepath.Dir(caKeyPath), 0700); err != nil { // #nosec G302 -- 0700 on the CA key directory; G302 is a file-mode rule and this is the tightest dir mode
 		return tls.Certificate{}, nil, fmt.Errorf("restrict CA key directory: %w", err)
 	}
 	if err := os.WriteFile(caKeyPath, caKeyPEM, 0600); err != nil {

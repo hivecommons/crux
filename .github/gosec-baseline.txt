@@ -15,6 +15,18 @@
 # jitter, not a security-sensitive value. Remaining:
 # 259 findings, 0 HIGH, 217 MEDIUM, 42 LOW.
 #
+# The second burn-down batch (crux#662) removed 47 MEDIUM findings —
+# 22 x G301, 8 x G302 and 11 x G306 permission modes, plus the 6 findings
+# in proxy/push_signoff.go (2 x G401, 1 x G505, 3 x G110). The G301/G302/
+# G306 modes are the cross-uid sharing crux runs on: group-shared sandbox
+# workspaces and run state (0770 dirs, 0660 files), world-traversable agent
+# and registry dirs (0755, 0644), the deliberately world-writable agent
+# homes, public certificates, and 0700 chmods on directories that the
+# file-mode rules misread. The G401/G505 sites compute git's SHA-1 object
+# ids, and the G110s inflate streams already capped fail-closed at
+# maxPushSignoffBody. Each is suppressed with a justified, rule-specific
+# #nosec. Remaining: 212 findings, 0 HIGH, 170 MEDIUM, 42 LOW.
+#
 #   - fixing a finding (or suppressing it with a justified #nosec) removes
 #     its line — the gate prints the exact line to delete;
 #   - a finding an edit moves to a new line carries its entry with it —
@@ -66,9 +78,6 @@ G104 agent/manager_poll.go:542
 G104 agent/manager_restart.go:356
 G104 agent/manager_restart.go:622
 G104 agent/tui_menu.go:95
-G110 proxy/push_signoff.go:225
-G110 proxy/push_signoff.go:255
-G110 proxy/push_signoff.go:289
 G204 agent/agy_turn.go:205
 G204 agent/caveman_hook_repair.go:262
 G204 agent/claude_turn.go:221
@@ -108,36 +117,6 @@ G204 sandbox/sandbox.go:158
 G204 sandbox/substratebridge/bridge.go:262
 G204 sandbox/substratebridge/kick.go:126
 G204 sandbox/worktree.go:125
-G301 agent/jev_install.go:76
-G301 agent/manager_tmux.go:350
-G301 agent/manager_tokens.go:425
-G301 agent/sandbox_executor.go:649
-G301 agent/sandbox_review_pr.go:356
-G301 agent/sandbox_review_spool.go:62
-G301 agent/sandbox_run.go:226
-G301 agent/sandbox_workspace.go:127
-G301 agent/sandbox_workspace.go:29
-G301 agent/uidmap.go:168
-G301 agentlimits/agentlimits.go:342
-G301 agentlimits/agentlimits.go:365
-G301 claude/oauth.go:506
-G301 forgejwt/testdata/keylist/main.go:40
-G301 proxy/write_counters_store.go:245
-G301 runs/provision.go:45
-G301 sandbox/substratebridge/bridge.go:443
-G301 sandbox/venv_cache.go:151
-G301 sandbox/venv_cache.go:190
-G301 sandbox/venv_cache.go:232
-G301 sandbox/worktree.go:60
-G301 skillreg/store.go:347
-G302 agent/manager_homes.go:627
-G302 agent/manager_homes.go:631
-G302 agent/sandbox_review_spool.go:70
-G302 agent/sandbox_run.go:241
-G302 agent/sessionbackend/control.go:155
-G302 agent/usersession_publish.go:330
-G302 proxy/github_proxy_ca.go:191
-G302 sandbox/venv_cache.go:200
 G304 agent/agy_orchestrator_settings.go:54
 G304 agent/agy_turn.go:310
 G304 agent/authprobe.go:195
@@ -269,17 +248,3 @@ G304 token_cache_write.go:38
 G304 toolapprove/inbox.go:340
 G304 toolapprove/inbox_xprocess.go:59
 G304 upstreamproxy/upstreamproxy.go:144
-G306 agent/jev_install.go:79
-G306 agent/manager_uid_isolation.go:70
-G306 agent/sandbox_executor.go:662
-G306 agent/sandbox_run.go:235
-G306 agent/sandbox_run.go:274
-G306 agent/uidmap.go:176
-G306 forgejwt/testdata/keylist/main.go:43
-G306 proxy/github_proxy_ca.go:175
-G306 proxy/write_counters_store.go:249
-G306 runs/service.go:734
-G306 sandbox/venv_cache.go:239
-G401 proxy/push_signoff.go:223
-G401 proxy/push_signoff.go:306
-G505 proxy/push_signoff.go:7

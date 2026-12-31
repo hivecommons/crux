@@ -242,11 +242,11 @@ func mergeIntoFile(path string, pending DurableWriteCounts, now time.Time) error
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil { // #nosec G301 -- metrics dir under the pod-shared /data volume, read by uids other than the writer
 		return err
 	}
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+	if err := os.WriteFile(tmp, data, 0o644); err != nil { // #nosec G306 -- write counters are non-secret metrics read across uids
 		return err
 	}
 	return os.Rename(tmp, path)

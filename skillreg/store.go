@@ -344,7 +344,7 @@ func ensureDir(dir string) error {
 	if !os.IsNotExist(err) {
 		return err
 	}
-	return os.MkdirAll(dir, 0o755)
+	return os.MkdirAll(dir, 0o755) // #nosec G301 -- skills registry dir, read by agent uids other than the writer
 }
 
 // refuseSymlinkDir refuses a skills directory that is itself a symlink.

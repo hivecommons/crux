@@ -731,7 +731,7 @@ func classify(res sandbox.Result, err error, cancelled, timedOut bool) (status, 
 // returns the response copy, cut at max with the offset when it was.
 func (s *Service) persistOutput(id, name, raw string, max int64) (string, *int64) {
 	text := s.scrub(raw)
-	_ = os.WriteFile(filepath.Join(s.Store.Path(id), name), []byte(text), 0o660)
+	_ = os.WriteFile(filepath.Join(s.Store.Path(id), name), []byte(text), 0o660) // #nosec G306 -- run output is group-readable (0660) cross-uid state, scrubbed before the write
 	if int64(len(text)) <= max {
 		return text, nil
 	}

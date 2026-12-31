@@ -73,10 +73,10 @@ func jevSkillDir(home, codexHome, backend string) string {
 func installJevSkill(dir, userSpec string) error {
 	path := filepath.Join(dir, jev.SkillFile)
 	if userSpec == "" {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
+		if err := os.MkdirAll(dir, 0o755); err != nil { // #nosec G301 -- skill dir under the agent home, read by the agent's own uid (the su-exec branch below writes as that user)
 			return err
 		}
-		return os.WriteFile(path, jev.SkillMarkdown(), 0o644)
+		return os.WriteFile(path, jev.SkillMarkdown(), 0o644) // #nosec G306 -- SKILL.md is read by the agent's uid, which is not always the writer
 	}
 	if out, err := agentUserCommand("su-exec", userSpec, "mkdir", "-p", dir).CombinedOutput(); err != nil {
 		return fmt.Errorf("mkdir %s as %s: %w: %s", dir, userSpec, err, string(out))

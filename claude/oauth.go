@@ -503,7 +503,7 @@ func WriteCredentials(tokens *OAuthTokens, path string) error {
 		return ErrNoAccessToken
 	}
 	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o2775); err != nil {
+	if err := os.MkdirAll(dir, 0o2775); err != nil { // #nosec G301 -- credentials dir is setgid group-shared with every agent uid (see WriteCredentials above); each cred file itself is restricted
 		return fmt.Errorf("create credentials dir: %w", err)
 	}
 

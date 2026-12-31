@@ -26,7 +26,7 @@ func (e *SandboxExecutor) prepareWorkspace(ctx context.Context, spec *SandboxKic
 	if strings.TrimSpace(spec.WorkspaceDir) == "" {
 		return "", "", errors.New("sandbox workspace root is required")
 	}
-	if err := os.MkdirAll(spec.WorkspaceDir, 0o770); err != nil {
+	if err := os.MkdirAll(spec.WorkspaceDir, 0o770); err != nil { // #nosec G301 -- workspace root is group-shared with the sandbox uid that runs the kick
 		return "", "", err
 	}
 	if strings.TrimSpace(spec.Stage) != "" {
@@ -124,7 +124,7 @@ func (e *SandboxExecutor) prepareRunStageWorkspace(ctx context.Context, spec *Sa
 		if !os.IsNotExist(err) {
 			return "", "", err
 		}
-		if err := os.MkdirAll(filepath.Dir(source), 0o770); err != nil {
+		if err := os.MkdirAll(filepath.Dir(source), 0o770); err != nil { // #nosec G301 -- source repo dir is checked out for and read by the sandbox uid
 			return "", "", err
 		}
 		cloneArgs := append(append([]string{}, authArgs...), "clone", "--no-checkout", repoURL, source)

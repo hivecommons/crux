@@ -59,7 +59,7 @@ func (e *SandboxExecutor) openReviewSpool(manifestDir, agentName, workspace stri
 		return nil, nil
 	}
 	spool := filepath.Join(workspace, crux.SandboxReviewSpoolRelPath)
-	if err := os.MkdirAll(spool, 0o770); err != nil {
+	if err := os.MkdirAll(spool, 0o770); err != nil { // #nosec G301 -- spool is group-writable by design: sandbox uids drop requests here, and the relay only trusts the 0700 manifest dir below
 		return nil, fmt.Errorf("create review spool: %w", err)
 	}
 	// Owner-only: the relay trusts a manifest's agent name, so nothing but
@@ -67,7 +67,7 @@ func (e *SandboxExecutor) openReviewSpool(manifestDir, agentName, workspace stri
 	if err := os.MkdirAll(manifestDir, 0o700); err != nil {
 		return nil, fmt.Errorf("create review spool manifest dir: %w", err)
 	}
-	if err := os.Chmod(manifestDir, 0o700); err != nil {
+	if err := os.Chmod(manifestDir, 0o700); err != nil { // #nosec G302 -- 0700 on a directory (the trusted manifest dir); G302 is a file-mode rule and this is the tightest dir mode
 		return nil, fmt.Errorf("secure review spool manifest dir: %w", err)
 	}
 	// The run's spool key: the only thing that lets the relay tell this

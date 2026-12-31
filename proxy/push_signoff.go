@@ -4,7 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"compress/zlib"
-	"crypto/sha1"
+	"crypto/sha1" // #nosec G505 -- git object ids are SHA-1 in sha1 repos; this file reproduces git's own object hashing to type pack entries, not a security use
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
@@ -220,9 +220,9 @@ func parsePushCommits(body []byte) ([]pushCommit, error) {
 		var sha string
 		switch typ {
 		case 2, 3, 4:
-			h := sha1.New()
+			h := sha1.New() // #nosec G401 -- computes a git object id (SHA-1, the sha1-repo wire format), not a security primitive
 			fmt.Fprintf(h, "%s %d\x00", packTypeNames[typ], size)
-			if _, err := io.Copy(h, zr); err != nil {
+			if _, err := io.Copy(h, zr); err != nil { // #nosec G110 -- inflates one streamed object into the hash; the body is capped fail-closed at maxPushSignoffBody and the walk at maxPushPackObjects
 				return nil, fmt.Errorf("pack object %d: %w", i, err)
 			}
 			obj = &packTypeOnly[typ]
@@ -252,7 +252,7 @@ func parsePushCommits(body []byte) ([]pushCommit, error) {
 			switch {
 			case base != nil && base.typ != 0 && base.typ != packTypeCommit:
 				// Delta of a tree, blob or tag stays one; skip it.
-				if _, err := io.Copy(io.Discard, zr); err != nil {
+				if _, err := io.Copy(io.Discard, zr); err != nil { // #nosec G110 -- discards the rest of one object's zlib stream; the body is capped fail-closed at maxPushSignoffBody
 					return nil, fmt.Errorf("pack object %d: %w", i, err)
 				}
 				obj = &packTypeOnly[base.typ]
@@ -286,7 +286,7 @@ func parsePushCommits(body []byte) ([]pushCommit, error) {
 				if deltaLiteralStartsCommit(head[:n]) {
 					return nil, fmt.Errorf("pack object %d: deltified commit against a base outside the pack", i)
 				}
-				if _, err := io.Copy(io.Discard, zr); err != nil {
+				if _, err := io.Copy(io.Discard, zr); err != nil { // #nosec G110 -- discards the rest of one object's zlib stream; the body is capped fail-closed at maxPushSignoffBody
 					return nil, fmt.Errorf("pack object %d: %w", i, err)
 				}
 			}
@@ -303,7 +303,7 @@ func parsePushCommits(body []byte) ([]pushCommit, error) {
 }
 
 func hashPackObject(kind string, data []byte) string {
-	h := sha1.New()
+	h := sha1.New() // #nosec G401 -- computes a git object id (SHA-1, the sha1-repo wire format), not a security primitive
 	fmt.Fprintf(h, "%s %d\x00", kind, len(data))
 	h.Write(data)
 	return string(h.Sum(nil))

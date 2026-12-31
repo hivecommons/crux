@@ -624,11 +624,11 @@ func (m *Manager) ensureWorldWritable(root string) {
 		}
 		if d.IsDir() {
 			if info.Mode().Perm() != 0o777 {
-				_ = os.Chmod(path, 0o777)
+				_ = os.Chmod(path, 0o777) // #nosec G302 -- deliberate: agent home dirs are world-writable because agent uids are dynamically assigned; the symlink guard above is the protection
 			}
 		} else if info.Mode().IsRegular() {
 			if info.Mode().Perm() != 0o666 {
-				_ = os.Chmod(path, 0o666)
+				_ = os.Chmod(path, 0o666) // #nosec G302 -- deliberate: agent home files are world-writable because agent uids are dynamically assigned; the symlink guard above is the protection
 			}
 		}
 		return nil

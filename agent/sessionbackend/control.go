@@ -152,7 +152,7 @@ func privateDir(dir string) error {
 	if !info.IsDir() || !ok || int(st.Uid) != os.Geteuid() {
 		return fmt.Errorf("%s is not a directory owned by this user", dir)
 	}
-	return os.Chmod(dir, 0o700)
+	return os.Chmod(dir, 0o700) // #nosec G302 -- 0700 on a directory (the session socket dir); G302 is a file-mode rule and this is the tightest dir mode
 }
 
 // Close stops serving and removes the socket. The session keeps running.

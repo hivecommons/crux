@@ -353,7 +353,7 @@ func writeSandboxReviewPRFile(workspace string, f sandboxReviewPRFile) error {
 func writeWorkspaceFileConfined(workspace, rel string, data []byte) error {
 	// The workspace path itself is the hive's own choice; only what lies
 	// under it may be attacker-shaped.
-	if err := os.MkdirAll(workspace, 0o770); err != nil {
+	if err := os.MkdirAll(workspace, 0o770); err != nil { // #nosec G301 -- review workspace is group-shared with the sandbox uid that runs the kick
 		return err
 	}
 	root, err := os.OpenRoot(workspace)

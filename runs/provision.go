@@ -42,7 +42,7 @@ type GitProvisioner struct {
 // the environment is the service's and the repository must be public.
 func (p GitProvisioner) Provision(ctx context.Context, dir string, wt api.ContainedRunWorktree) (string, error) {
 	path := filepath.Join(dir, WorkspaceDirName)
-	if err := os.MkdirAll(dir, 0o770); err != nil {
+	if err := os.MkdirAll(dir, 0o770); err != nil { // #nosec G301 -- contained-run workspace is group-shared with the uid the run executes as
 		return "", err
 	}
 	run := p.Run

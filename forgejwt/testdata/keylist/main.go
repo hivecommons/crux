@@ -37,10 +37,10 @@ func main() {
 	}
 	write := func(rel string, doc []byte) {
 		path := filepath.Join(*out, rel)
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil { // #nosec G301 -- testdata output dir; the fixtures written below are public discovery/JWKS JSON
 			log.Fatal(err)
 		}
-		if err := os.WriteFile(path, doc, 0o644); err != nil {
+		if err := os.WriteFile(path, doc, 0o644); err != nil { // #nosec G306 -- public discovery/JWKS test fixtures, not secrets
 			log.Fatal(err)
 		}
 	}

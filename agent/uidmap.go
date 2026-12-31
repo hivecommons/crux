@@ -165,7 +165,7 @@ func (u *UIDMap) Save(path string) error {
 	u.mu.RLock()
 	defer u.mu.RUnlock()
 
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil { // #nosec G301 -- uid-map dir is read by every agent uid resolving names
 		return fmt.Errorf("create uid-map dir: %w", err)
 	}
 	data, err := json.MarshalIndent(u, "", "  ")
@@ -173,7 +173,7 @@ func (u *UIDMap) Save(path string) error {
 		return fmt.Errorf("marshal uid-map: %w", err)
 	}
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+	if err := os.WriteFile(tmp, data, 0o644); err != nil { // #nosec G306 -- uid map is pod-shared cross-uid state (name to uid), not a secret
 		return fmt.Errorf("write uid-map: %w", err)
 	}
 	return os.Rename(tmp, path)

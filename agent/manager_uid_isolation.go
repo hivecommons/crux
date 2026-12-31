@@ -67,7 +67,7 @@ func (m *Manager) publishRuntimeUIDIsolationMarker(name string) {
 		return
 	}
 	tmp := marker + ".tmp"
-	if err := os.WriteFile(tmp, []byte(expected+"\n"), 0o644); err != nil {
+	if err := os.WriteFile(tmp, []byte(expected+"\n"), 0o644); err != nil { // #nosec G306 -- readiness marker is pod-shared cross-uid state (revision:uid), not a secret
 		m.logger.Warn("could not publish runtime UID-isolation marker; agent launch will hold until the next boot's migration walk",
 			"agent", name, "uid", uid, "marker", marker, "error", err)
 		return

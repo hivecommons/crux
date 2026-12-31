@@ -646,7 +646,7 @@ func writeSandboxPrompt(workspace, message string) error {
 }
 
 func writeTranscript(path string, res sandbox.Result) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o770); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o770); err != nil { // #nosec G301 -- transcript dir is group-shared: the dashboard's job-terminal pane reads it under another uid
 		return err
 	}
 	var b strings.Builder
@@ -659,7 +659,7 @@ func writeTranscript(path string, res sandbox.Result) error {
 	b.WriteString("\n\n" + sandbox.TranscriptExitPrefix)
 	b.WriteString(strconv.Itoa(res.ExitCode))
 	b.WriteString("\n")
-	return os.WriteFile(path, []byte(b.String()), 0o660)
+	return os.WriteFile(path, []byte(b.String()), 0o660) // #nosec G306 -- transcript is group-readable (0660) run state for the dashboard's job-terminal pane, not a secret
 }
 
 // ErrSandboxRunReportedFailure wraps every publish-gate refusal so callers

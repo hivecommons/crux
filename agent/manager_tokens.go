@@ -422,7 +422,7 @@ func (m *Manager) issueAgentMintToken(agentName string, tier agentmode.TokenTier
 // App-token write path (temp file + chown + rename) so a partial write is never
 // left in place.
 func writeAgentCredFile(path, token string, agentUID int) error {
-	if err := os.MkdirAll(agentTokenCacheDir, 0o755); err != nil {
+	if err := os.MkdirAll(agentTokenCacheDir, 0o755); err != nil { // #nosec G301 -- token cache dir is traversed by every agent uid to reach its own 0600 cred file
 		return fmt.Errorf("creating agent token dir: %w", err)
 	}
 	tmpPath := path + ".tmp"

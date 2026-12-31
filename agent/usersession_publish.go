@@ -327,7 +327,7 @@ func (r *UserSessionRuntime) PushSessionBranch(ctx context.Context, id, repo str
 		return "", "", fmt.Errorf("creating the push directory: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(work) }()
-	if err := os.Chmod(work, 0o700); err != nil {
+	if err := os.Chmod(work, 0o700); err != nil { // #nosec G302 -- 0700 on the push work directory; G302 is a file-mode rule and this is the tightest dir mode
 		return "", "", fmt.Errorf("securing the push directory: %w", err)
 	}
 

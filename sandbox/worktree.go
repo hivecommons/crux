@@ -57,7 +57,7 @@ func (m WorktreeManager) Add(ctx context.Context, spec WorktreeSpec) (WorktreeRe
 		return WorktreeResult{}, fmt.Errorf("sandbox/worktree: runs.max_worktrees cap %d reached; refusing run stage %s/%s generation %d", max, spec.RunKey, spec.Stage, spec.Generation)
 	}
 	path := filepath.Join(root, safePathPart(spec.RunKey), safePathPart(spec.Stage)+"-"+strconv.FormatUint(spec.Generation, 10))
-	if err := os.MkdirAll(filepath.Dir(path), 0o770); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o770); err != nil { // #nosec G301 -- run-worktree dir is group-shared with the sandbox uid that works in it
 		return WorktreeResult{}, err
 	}
 	ref := strings.TrimSpace(spec.TargetRef)

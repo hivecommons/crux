@@ -223,7 +223,7 @@ func persistSandboxRun(workDir string, entry SandboxRunHistoryEntry) error {
 	sandboxRunPersistMu.Lock()
 	defer sandboxRunPersistMu.Unlock()
 	dir := crux.SandboxRunsDir(workDir)
-	if err := os.MkdirAll(dir, 0o770); err != nil {
+	if err := os.MkdirAll(dir, 0o770); err != nil { // #nosec G301 -- runs dir is group-shared: the dashboard reads run state under another uid
 		return err
 	}
 	last, err := json.Marshal(entry)
@@ -232,13 +232,13 @@ func persistSandboxRun(workDir string, entry SandboxRunHistoryEntry) error {
 	}
 	path := sandboxRunPath(workDir, entry.Agent)
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, last, 0o660); err != nil {
+	if err := os.WriteFile(tmp, last, 0o660); err != nil { // #nosec G306 -- last-run file is group-readable (0660) run state, not a secret
 		return err
 	}
 	if err := os.Rename(tmp, path); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(crux.SandboxRunHistoryPath(workDir), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o660)
+	f, err := os.OpenFile(crux.SandboxRunHistoryPath(workDir), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o660) // #nosec G302 -- run history is group-readable (0660) run state, not a secret
 	if err != nil {
 		return err
 	}
@@ -271,7 +271,7 @@ func compactSandboxRunHistory(path string, maxBytes int64, keep int) error {
 		return nil
 	}
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, []byte(strings.Join(lines[len(lines)-keep:], "")), 0o660); err != nil {
+	if err := os.WriteFile(tmp, []byte(strings.Join(lines[len(lines)-keep:], "")), 0o660); err != nil { // #nosec G306 -- compacted history keeps the group-readable 0660 run-state mode
 		return err
 	}
 	return os.Rename(tmp, path)

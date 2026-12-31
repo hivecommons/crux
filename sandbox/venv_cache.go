@@ -148,7 +148,7 @@ func PrepareVenv(workspace, cacheRoot, repo string, now time.Time, extraFiles ..
 		return "", false, nil
 	}
 	dir := filepath.Join(cacheRoot, key)
-	if err := os.MkdirAll(dir, 0o770); err != nil {
+	if err := os.MkdirAll(dir, 0o770); err != nil { // #nosec G301 -- venv cache entry is group-shared: the sandbox uid executes out of it
 		return "", false, fmt.Errorf("sandbox venv cache: create %s: %w", dir, err)
 	}
 	if now.IsZero() {
@@ -187,7 +187,7 @@ func excludeVenv(workspace string) {
 		return
 	}
 	infoDir := filepath.Join(gitDir, "info")
-	if err := os.MkdirAll(infoDir, 0o770); err != nil {
+	if err := os.MkdirAll(infoDir, 0o770); err != nil { // #nosec G301 -- .git/info under the group-shared workspace, written for the sandbox uid
 		return
 	}
 	path := filepath.Join(infoDir, "exclude")
@@ -197,7 +197,7 @@ func excludeVenv(workspace string) {
 			return
 		}
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o660)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o660) // #nosec G302 -- git exclude is workspace state shared with the sandbox uid, not a secret
 	if err != nil {
 		return
 	}
@@ -229,14 +229,14 @@ func RetainTranscript(root, agent, workspace string, keep int) (string, error) {
 		return "", err
 	}
 	dir := RetainedTranscriptDir(root)
-	if err := os.MkdirAll(dir, 0o770); err != nil {
+	if err := os.MkdirAll(dir, 0o770); err != nil { // #nosec G301 -- retained transcripts are group-shared for the dashboard's job-terminal pane
 		return "", err
 	}
 	stamp := retainedStamp(workspace, slug)
 	dst := filepath.Join(dir, slug+"-"+stamp+".log")
 	// #nosec G703 -- dst is the configured workspace root, a sanitized agent
 	// slug (AgentSlug) and a numeric unixnano stamp; no untrusted component.
-	if err := os.WriteFile(dst, data, 0o660); err != nil {
+	if err := os.WriteFile(dst, data, 0o660); err != nil { // #nosec G306 -- retained transcript is group-readable (0660) for the dashboard, not a secret
 		return "", err
 	}
 	pruneRetainedTranscripts(dir, slug, keep)

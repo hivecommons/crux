@@ -440,7 +440,7 @@ func Unpack(r io.Reader, dir string) error {
 		return fmt.Errorf("gzip: %w", err)
 	}
 	defer gz.Close()
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o755); err != nil { // #nosec G301 -- unpack target under the shared agent-workspace root, read by the sandbox side's own uid
 		return err
 	}
 	root, err := os.OpenRoot(dir)

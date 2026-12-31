@@ -339,7 +339,7 @@ func (c *Controller) delegate() (string, error) {
 // evacuate moves every process in base into base/LeafName.
 func (c *Controller) evacuate(base string) error {
 	leaf := filepath.Join(base, LeafName)
-	if err := os.Mkdir(leaf, 0o755); err != nil && !errors.Is(err, os.ErrExist) {
+	if err := os.Mkdir(leaf, 0o755); err != nil && !errors.Is(err, os.ErrExist) { // #nosec G301 -- cgroupfs interface dir; the kernel owns what the mode would protect
 		return fmt.Errorf("%w: create %s: %v", ErrUnavailable, leaf, err)
 	}
 	pids, err := readPids(filepath.Join(base, "cgroup.procs"))
@@ -362,7 +362,7 @@ func (c *Controller) Confine(agent string, roots []int, lim Limits) (string, err
 		return "", err
 	}
 	dir := filepath.Join(base, AgentPrefix+sanitize(agent))
-	if err := os.Mkdir(dir, 0o755); err != nil && !errors.Is(err, os.ErrExist) {
+	if err := os.Mkdir(dir, 0o755); err != nil && !errors.Is(err, os.ErrExist) { // #nosec G301 -- cgroupfs interface dir; the kernel owns what the mode would protect
 		return "", fmt.Errorf("create %s: %w", dir, err)
 	}
 	files := []struct {

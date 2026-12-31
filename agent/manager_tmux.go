@@ -347,7 +347,7 @@ func (m *Manager) ensureTmuxSession(agent *AgentProcess) error {
 	}
 
 	agentDir := m.workDir + "/" + agent.Name
-	if err := os.MkdirAll(agentDir, 0o755); err != nil {
+	if err := os.MkdirAll(agentDir, 0o755); err != nil { // #nosec G301 -- agent work dir; agent processes run as their own dynamically assigned uids and must traverse it
 		return fmt.Errorf("creating agent work dir %s: %w", agentDir, err)
 	}
 
