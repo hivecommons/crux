@@ -26,6 +26,7 @@ TestContributorBobKeyCompatibility github.com/hivecommons/crux/agent # bin/contr
 TestControlSocket github.com/hivecommons/crux/agent/sessionbackend # libghostty subtest skips without -tags libghostty; the tmux subtest runs, and the libghostty CI job runs both
 TestEnsureClaudeRemoteControlDefault_ReplacesForeignOwnedSettings github.com/hivecommons/crux/agent # fixture chown to a foreign uid requires root; CI runs unprivileged (owner check covered by TestUntrustedSharedClaudeSettingsReason)
 TestFixEntrySkipsEntriesOwnedByOtherUsers github.com/hivecommons/crux/agent # skip arm is unreachable when the runner user IS DevUID (the CI runner's uid); the arm runs on any other uid
+TestInheritedCredentialEnvVarsCoverSecretEnvContract github.com/hivecommons/crux/agent # src/internal/testutil/secret_env_contract.txt is a hive-tree file, absent from a standalone crux checkout (#232 class); the parity is hive's to keep
 TestLibghosttyParity github.com/hivecommons/crux/agent/sessionbackend # skips without -tags libghostty; the libghostty CI job runs it with the tag
 TestLibghosttySelection github.com/hivecommons/crux/agent/sessionbackend # skips without -tags libghostty; the libghostty CI job runs the shared conformance suite with the tag
 TestManagerCrashOnLibghostty github.com/hivecommons/crux/agent # needs a crux-tmux built with -tags libghostty on PATH; the libghostty CI job provides one and runs it
@@ -38,5 +39,6 @@ TestRepeatFailureBashEnv_Overhead github.com/hivecommons/crux/agent # benchmark-
 TestRefuseInAgentPaneChild github.com/hivecommons/crux/internal/testutil # helper child process for TestRefuseInAgentPaneExitsFromAMarkedShell; runs only when spawned with its env var
 TestSpawnPluk github.com/hivecommons/crux/agent/sessionbackend # libghostty subtest skips without -tags libghostty; the tmux subtest runs, and the libghostty CI job runs both
 TestSpawnPlukWatchEnv github.com/hivecommons/crux/agent/sessionbackend # libghostty subtest skips without -tags libghostty; the tmux subtest runs, and the libghostty CI job runs both
+TestUserSessionForbiddenCoversEveryKnownCredentialVar github.com/hivecommons/crux/agent # src/internal/testutil/secret_env_contract.txt is a hive-tree file, absent from a standalone crux checkout (#232 class); the parity is hive's to keep
 TestUserSessionVendorsMatchKnownBackends github.com/hivecommons/crux/agent # config/backends.conf is a hive-tree file, absent from a standalone crux checkout (#232 class)
 TestABChildTmuxDir github.com/hivecommons/crux/agent/sessionbackend # helper child process for TestABCrashChildKeepsParentTmuxDir; runs only when spawned with its env var
