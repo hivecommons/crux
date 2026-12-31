@@ -1,3 +1,6 @@
+// Ring-internal copy of src/internal/testutil/ratchet_walk_test.go
+// (hivecommons/hive#27627).
+
 package testutil
 
 import (

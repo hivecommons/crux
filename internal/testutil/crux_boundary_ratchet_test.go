@@ -360,14 +360,23 @@ func cruxTypedConstLiterals(file *ast.File) map[*ast.BasicLit]bool {
 	return ignored
 }
 
-// cruxPredeclaredString reports whether typ is the predeclared string type
-// written plainly. A named type defined from string (`Kind`) or a selector
-// (`sessionbackend.Kind`) is an enum kind and stays exempt; the predeclared
-// type itself is the explicit-typed hoist the exemption must not cover.
-// Without type information this is a syntactic call: `type Cmd = string`
-// followed by `const c Cmd = "tmux"` would slip past it, a documented
-// limitation of the detector.
+// cruxPredeclaredString reports whether typ is the predeclared string type,
+// plain or parenthesized — go/parser keeps a parenthesized type as an
+// *ast.ParenExpr, so `const tmuxCmd (string) = "tmux"` must unwrap to the
+// same hoist as the plainly written one. A named type defined from string
+// (`Kind`) or a selector (`sessionbackend.Kind`) is an enum kind and stays
+// exempt; the predeclared type itself is the explicit-typed hoist the
+// exemption must not cover. Without type information this is a syntactic
+// call: `type Cmd = string` followed by `const c Cmd = "tmux"` would slip
+// past it, a documented limitation of the detector.
 func cruxPredeclaredString(typ ast.Expr) bool {
+	for {
+		paren, ok := typ.(*ast.ParenExpr)
+		if !ok {
+			break
+		}
+		typ = paren.X
+	}
 	id, ok := typ.(*ast.Ident)
 	return ok && id.Name == "string"
 }
@@ -466,6 +475,11 @@ const bin = "tmux"
 const tmuxCmd string = "tmux"
 `)) {
 		t.Fatal("explicitly string-typed \"tmux\" hoist not detected")
+	}
+	if !cruxInvokesTmux(parse(`package x
+const tmuxCmd (string) = "tmux"
+`)) {
+		t.Fatal("parenthesized string-typed \"tmux\" hoist not detected")
 	}
 	if cruxInvokesTmux(parse(`package x
 type Kind string
