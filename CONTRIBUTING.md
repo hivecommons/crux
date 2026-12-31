@@ -186,6 +186,13 @@ silently replacing a change made here (the #357 class), so check those
 before closing them. A deliberate hand port that takes v6's side of a file
 can trip it; the row asks for a look, not for a revert.
 
+A `v6-ahead` row can also name a change the commit-level sync can never
+list: the sync's window is `--no-merges`, so a v6 change that landed only
+through a merge commit (a v5 -> v6 forward-merge's hand resolution) reaches
+the record through this report alone. Such a row closes the same way —
+port it, or put a commit on `main` carrying its `Hive-Commit:` line that
+says why nothing ports.
+
 ## Releases
 
 Before tagging, do the two steps the v1.0 stability bar counts on
