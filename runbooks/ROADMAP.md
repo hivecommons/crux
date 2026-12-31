@@ -953,10 +953,10 @@ project's endorsement recorded in this same document: all four
 mechanisms shipped as root packages, the genericity checks were adopted
 (crux#225), and the v0 stability bar and its CI ratchet landed (crux#251).
 Outside the roadmap, the work services (RFC #114) shipped as CLI commands
-and serve routes, and five tagged releases have gone out since the split
-(v0.2.0 on 2026-10-29 through v0.6.0 on 2026-12-23; v0.7.0's changelog
-section is recorded ahead of its tag, per the release procedure's
-ordering). A gate whose trigger condition — an unrecorded soak — has no
+and serve routes, and six tagged releases have gone out since the split
+(v0.2.0 on 2026-10-29 through v0.7.0 on 2026-12-31 — the first cut under
+the restored procedure, its changelog section recorded ahead of its tag
+per the release procedure's ordering). A gate whose trigger condition — an unrecorded soak — has no
 definition of done anyone can check binds nothing real.
 
 New public contract is now gated by what replaced the soak: the admission
