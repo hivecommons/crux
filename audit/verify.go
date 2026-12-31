@@ -48,7 +48,7 @@ func (r Report) OK() bool { return len(r.Problems) == 0 }
 // number and every link between records. It returns an error only when the
 // file cannot be read; a broken chain is reported through Report.Problems.
 func Verify(path string) (Report, error) {
-	f, err := os.Open(path) // #nosec G304 -- path is the hive's own audit journal; the content is only hash-chain verified
+	f, err := os.Open(path) // #nosec G304 -- path is this process's own audit journal; the content is only hash-chain verified
 	if err != nil {
 		return Report{}, fmt.Errorf("audit: open journal: %w", err)
 	}

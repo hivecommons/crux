@@ -56,7 +56,7 @@ func WithAnchoredStart() Option {
 
 // VerifyWith is Verify with options.
 func VerifyWith(path string, opts ...Option) (Report, error) {
-	f, err := os.Open(path) // #nosec G304 -- path is the hive's own audit journal; the content is only hash-chain verified
+	f, err := os.Open(path) // #nosec G304 -- path is this process's own audit journal; the content is only hash-chain verified
 	if err != nil {
 		return Report{}, fmt.Errorf("audit: open journal: %w", err)
 	}
@@ -112,7 +112,7 @@ func decodeObject(data []byte) (map[string]any, error) {
 
 // headRecord returns the newest row of path read with the hash under field.
 func headRecord(path, field string) (Record, error) {
-	f, err := os.Open(path) // #nosec G304 -- path is the hive's own audit journal; only the newest record is decoded
+	f, err := os.Open(path) // #nosec G304 -- path is this process's own audit journal; only the newest record is decoded
 	if errors.Is(err, os.ErrNotExist) {
 		return Record{}, ErrEmpty
 	}
