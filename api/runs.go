@@ -107,10 +107,17 @@ type ContainedRunRequest struct {
 	EnvAllowlist  []string              `json:"env_allowlist,omitempty"`
 	// Network is RunNetworkNone (default) or RunNetworkRestricted.
 	Network string `json:"network,omitempty"`
-	// TimeoutMs bounds the command; zero uses the server default.
+	// TimeoutMs bounds the command; zero uses the server's runs-config
+	// default (`default_timeout_ms`, 10 minutes out of the box), and a
+	// value over its cap (`max_timeout_ms`, 2 hours out of the box) is
+	// refused with 400 naming the cap.
 	TimeoutMs int64 `json:"timeout_ms,omitempty"`
 	// MaxOutputBytes caps each of stdout and stderr in the response; zero
-	// uses the server default. The full output is kept as an artifact.
+	// uses the server's runs-config default
+	// (`default_max_output_bytes`, 1 MiB out of the box), and a value
+	// over its cap (`max_output_bytes_cap`, 64 MiB out of the box) is
+	// refused with 400 naming the cap. The full output is kept as an
+	// artifact.
 	MaxOutputBytes int64 `json:"max_output_bytes,omitempty"`
 	// Profile is RunProfileExperiment (default) or RunProfileAgent.
 	Profile string `json:"profile,omitempty"`

@@ -114,6 +114,34 @@ What each flag does:
   everything of that form. `network_restricted: true` is the operator's
   assertion that a podman network named `restricted` exists; without it a
   run that asks for `network: "restricted"` is refused.
+
+  The load is strict — an unknown key is a configuration error, so the
+  table below is the whole schema (CI re-derives it from `runs.Config`;
+  every top-level key the file accepts is a row here, and the `job`
+  block's own keys are delegated below):
+
+| Key | Default | Meaning |
+|---|---|---|
+| `backend` | `podman` | Rootless Podman on the host, or `job` for a Kubernetes Job. |
+| `image` | — (required) | The container image every contained run executes in. |
+| `podman_binary` | `podman` | Overrides the podman executable (for tests). |
+| `job` | — | Kubernetes Job settings when `backend` is `job` (required then). The same block as the agent sandbox's `sandbox.job`; every key it accepts is in the Nested key index of [`agent-definitions.md`](agent-definitions.md). |
+| `job_network` | `none` | How a `job` pod reaches the network: `none` has the launcher create a per-run deny-all NetworkPolicy before the Job and refuse the run if it cannot; `host` runs the pod with hostNetwork; `default` leaves the pod on the cluster network. Only `none` lets the backend claim the network `none` capability on its own — and only as far as the cluster's CNI enforces NetworkPolicy. |
+| `job_network_policy` | `false` | The operator's assertion that a NetworkPolicy of their own in the Job namespace already denies egress for pods labelled `app.kubernetes.io/managed-by=hive-kubejob`. It lets a `job_network` of `host` or `default` still claim network `none`. |
+| `network_restricted` | `false` | The operator's assertion that a podman network named `restricted` exists; without it a run that asks for `network: "restricted"` is refused. |
+| `repo_allowlist` | `[]` | Repository URL prefixes the ad-hoc worktree form of S2 may clone. Empty refuses every worktree request. |
+| `workspace_roots` | `[]` | Host directories a plain `workspace_path` request may lie under. Empty refuses every `workspace_path` request. |
+| `default_timeout_ms` | `600000` (10 minutes) | The timeout a request's `timeout_ms` of zero takes. |
+| `max_timeout_ms` | `7200000` (2 hours) | The ceiling on a request's `timeout_ms`; a larger ask is refused with 400 naming the cap. |
+| `default_max_output_bytes` | `1048576` (1 MiB) | The per-stream output bound a request's `max_output_bytes` of zero takes. |
+| `max_output_bytes_cap` | `67108864` (64 MiB) | The ceiling on a request's `max_output_bytes`; a larger ask is refused with 400 naming the cap. The full output is kept as an artifact regardless. |
+
+  Validation on load: `image` must be set; `default_timeout_ms` must not
+  exceed `max_timeout_ms`; `default_max_output_bytes` must not exceed
+  `max_output_bytes_cap`; `job_network` must be `none`, `host` or
+  `default` (and a `job` backend needs a `job` block);
+  `workspace_roots` entries must be absolute; `repo_allowlist` entries
+  must be canonical repository URLs.
 - `--lanes-config PATH` — the durable lane broker and, with it, project
   principal credentials (section 3). Needs a NATS JetStream endpoint.
 - `--operator-name NAME` — the principal name the control token maps to
@@ -263,6 +291,13 @@ Response (wire shape; the synchronous call returns the finished record,
   credentials (names like `GITHUB_TOKEN` are refused in `env_allowlist`
   outright) and time/output bounds. Required dependencies must already be
   in the configured image; the profile fetches nothing.
+- `timeout_ms` and `max_output_bytes` are bounded server-side, and zero
+  is a real choice: it takes the runs config's `default_timeout_ms`
+  (10 minutes) and `default_max_output_bytes` (1 MiB per stream). A value
+  over the server's caps — `max_timeout_ms` (2 hours) and
+  `max_output_bytes_cap` (64 MiB) — is refused with 400 naming the cap,
+  not run weakened. The example request's `timeout_ms: 600000` is the
+  default, spelled out; omitting it does the same.
 - `worktree: {"repo": "...", "commit": "..."}` is the one-shot form: the
   service clones into a fresh workspace under the run's directory, runs,
   and leaves it to the TTL. It is gated by the runs config's
