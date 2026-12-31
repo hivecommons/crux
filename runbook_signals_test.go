@@ -223,3 +223,35 @@ func TestRunbookListsEveryWatchdogAlert(t *testing.T) {
 		}
 	}
 }
+
+// TestRunbookListsEveryBackgroundLoop keeps the `background` row of
+// runbooks/agent-not-working.md complete: the row enumerates the server's
+// background loops and reads as exhaustive, so a loop missing from it is one
+// an operator cannot map from a stale-loop 503 (`background loop <name>
+// stale`) to what losing it means (#680). Names are the backgroundLoops
+// slice in serve/families.go, the loops startBackground starts and Health
+// reports; the slice is the source, so a loop added there goes red here
+// until the runbook follows.
+func TestRunbookListsEveryBackgroundLoop(t *testing.T) {
+	runbook, err := os.ReadFile(filepath.Join("runbooks", "agent-not-working.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := os.ReadFile(filepath.Join("serve", "families.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	decl := regexp.MustCompile(`(?s)var backgroundLoops = \[\]string\{(.*?)\}`).FindSubmatch(src)
+	if decl == nil {
+		t.Fatal("backgroundLoops not found in serve/families.go; the pattern no longer matches the source")
+	}
+	names := regexp.MustCompile(`"([A-Za-z]+)"`).FindAllSubmatch(decl[1], -1)
+	if len(names) == 0 {
+		t.Fatal("no background loop names found in backgroundLoops; the pattern no longer matches the source")
+	}
+	for _, m := range names {
+		if loop := string(m[1]); !strings.Contains(string(runbook), "`"+loop+"`") {
+			t.Errorf("background loop %q is not named in the `background` row of runbooks/agent-not-working.md", loop)
+		}
+	}
+}
