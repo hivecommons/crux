@@ -168,8 +168,8 @@ func TestHealForeignCodexConfig_SymlinkedConfigNotSalvaged(t *testing.T) {
 	if got := m.healForeignCodexConfig(agent, dir, "hive-scout"); got != nil {
 		t.Errorf("a symlinked config.toml must salvage nothing, got %q", got)
 	}
-	if _, err := os.Lstat(cfgPath); err != nil {
-		t.Errorf("the foreign symlink must still be removed: %v", err)
+	if _, err := os.Lstat(cfgPath); !os.IsNotExist(err) {
+		t.Errorf("the foreign symlink must be removed so codex can start clean, lstat err = %v", err)
 	}
 	if content, err := os.ReadFile(victim); err != nil || string(content) != secret {
 		t.Errorf("the link target must be untouched, content=%q err=%v", content, err)
