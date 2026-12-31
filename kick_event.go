@@ -65,7 +65,8 @@ type KickEvent struct {
 }
 
 // KickObserverRegistry is the optional runtime surface for fan-out kick
-// observers. The in-process runtime (*agent.Manager) implements it; callers
+// observers. The in-process runtime (*agent.Manager) and the sidecar runtime
+// (*api/client.Runtime, which leaves KickID empty) implement it; callers
 // type-assert a crux.Runtime to it.
 type KickObserverRegistry interface {
 	// AddKickObserver registers fn for every kick event and returns a

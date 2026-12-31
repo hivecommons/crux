@@ -16,10 +16,11 @@ const kickEventDropped = "kick-dropped"
 // kick-log-archived and kick-dropped) with the same agent, event and detail,
 // in emission order, on the observer's own goroutine.
 //
-// A runtime without the fan-out registry (the sidecar client) has only the
-// single slot: fn is installed with SetKickObserver, replacing any observer
-// already there, and the remover is a no-op so it never clears another
-// consumer's observer.
+// Both shipped runtimes, the in-process *agent.Manager and the sidecar
+// *api/client.Runtime, carry the fan-out registry (crux#683). A runtime
+// without it has only the single slot: fn is installed with SetKickObserver,
+// replacing any observer already there, and the remover is a no-op so it
+// never clears another consumer's observer.
 func AddLegacyKickObserver(rt Runtime, fn func(agentName, event, detail string)) (remove func()) {
 	if rt == nil || fn == nil {
 		return func() {}

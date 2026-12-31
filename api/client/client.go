@@ -60,6 +60,7 @@ type Runtime struct {
 	mu            sync.Mutex
 	kickObserver  func(agentName, event, detail string)
 	eventObserver func(api.Event)
+	kickObservers kickObserverSet
 	cancelEvents  context.CancelFunc
 	eventsDone    chan struct{}
 	retry         time.Duration
@@ -334,7 +335,8 @@ func (r *Runtime) ReadKickLog(name, id string) (string, error) {
 // SetKickObserver subscribes to the server's event stream and relays the
 // kick relay events (api.EventKick) to fn; nil unsubscribes. The stream
 // reconnects after a drop until unsubscribed. SetEventObserver shares the
-// same stream.
+// same stream, as do the fan-out observers of AddKickObserver, which this
+// single slot never replaces.
 func (r *Runtime) SetKickObserver(fn func(agentName, event, detail string)) {
 	r.mu.Lock()
 	r.kickObserver = fn
@@ -357,7 +359,7 @@ func (r *Runtime) SetEventObserver(fn func(api.Event)) {
 // and stops it when the last observer is cleared.
 func (r *Runtime) syncStream() {
 	r.mu.Lock()
-	want := r.kickObserver != nil || r.eventObserver != nil
+	want := r.kickObserver != nil || r.eventObserver != nil || r.kickObservers.len() > 0
 	running := r.cancelEvents != nil
 	var cancel context.CancelFunc
 	var done chan struct{}
@@ -405,6 +407,9 @@ func (r *Runtime) dispatch(ev api.Event) {
 	r.mu.Unlock()
 	if ev.Type == api.EventKick && kick != nil {
 		kick(ev.Agent, ev.State, ev.Detail)
+	}
+	if ev.Type == api.EventKick {
+		r.emitKickEvent(ev)
 	}
 	if all != nil {
 		all(ev)
