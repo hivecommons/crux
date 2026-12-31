@@ -29,11 +29,11 @@ const (
 	// IBM Cloud API key for a short-lived access token (JWT). This host is the
 	// same across watsonx regions (only the ml.cloud.ibm.com data-plane host is
 	// regional), so it is a constant rather than derived from the gateway URL.
-	IAMTokenURL = "https://iam.cloud.ibm.com/identity/token"
+	IAMTokenURL = "https://iam.cloud.ibm.com/identity/token" // #nosec G101 -- well-known public OAuth endpoint URL, not a credential
 
 	// iamAPIKeyGrantType is the OAuth grant type that exchanges an IBM Cloud API
 	// key for an IAM access token.
-	iamAPIKeyGrantType = "urn:ibm:params:oauth:grant-type:apikey"
+	iamAPIKeyGrantType = "urn:ibm:params:oauth:grant-type:apikey" // #nosec G101 -- OAuth grant-type URN, not a credential
 
 	// iamTokenRequestTimeout bounds the token-exchange HTTP call. The IAM
 	// endpoint is fast; this is generous headroom, not a tuned value.

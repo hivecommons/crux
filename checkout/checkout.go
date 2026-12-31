@@ -61,7 +61,7 @@ const (
 	TokenUser = "x-access-token"
 	// tokenEnvVar carries Config.Token into the git child process for the
 	// credential helper to read; it is set on that process only.
-	tokenEnvVar = "CRUX_CHECKOUT_GIT_TOKEN"
+	tokenEnvVar = "CRUX_CHECKOUT_GIT_TOKEN" // #nosec G101 -- env var name, not a secret value
 	// DefaultMaxCheckouts bounds live worktrees under Dir.
 	DefaultMaxCheckouts = 64
 	// MaxOwnerLen bounds the owner identifier.

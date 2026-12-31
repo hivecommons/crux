@@ -13,7 +13,7 @@ import (
 // method names, so the liveness report joins Health's Background list by name.
 const (
 	loopAgentTokenRefresh         = "StartAgentTokenRefresh"
-	loopCredentialWatchdog        = "StartCredentialWatchdog"
+	loopCredentialWatchdog        = "StartCredentialWatchdog" // #nosec G101 -- background loop name, not a credential
 	loopCopilotSessionRefresh     = "StartCopilotSessionRefresh"
 	loopTranscriptActivityRefresh = "StartTranscriptActivityRefresh"
 	loopRepeatFailureMonitor      = "StartRepeatFailureMonitor"

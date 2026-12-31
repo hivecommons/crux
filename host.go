@@ -52,7 +52,7 @@ func (r PRResult) IsDuplicate() bool {
 // it (and exports the path to the agent as HIVE_AGENT_TOKEN_CACHE). The
 // constant lives in this package so both sides agree on it without the runtime
 // importing the forge client.
-const DefaultAgentTokenCacheDir = "/var/run/hive-metrics/agent-tokens"
+const DefaultAgentTokenCacheDir = "/var/run/hive-metrics/agent-tokens" // #nosec G101 -- token cache directory path, not a credential
 
 // AgentTokenCachePath is the per-agent token cache file under dir.
 func AgentTokenCachePath(dir, agentName string) string {

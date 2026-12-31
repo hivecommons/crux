@@ -242,7 +242,7 @@ var inferenceJitter = func(n time.Duration) time.Duration {
 	if n <= 0 {
 		return 0
 	}
-	return time.Duration(rand.Int64N(int64(n) + 1))
+	return time.Duration(rand.Int64N(int64(n) + 1)) // #nosec G404 -- retry-backoff jitter, not a security-sensitive value
 }
 
 // inferenceSleep waits d or until ctx ends. A variable so tests need not wait.

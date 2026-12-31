@@ -37,6 +37,10 @@ func TestSeqGap(t *testing.T) {
 		{"contiguous", 5, 8, 3, 0},
 		{"wrapped", 2, 8, 4, 2},
 		{"buffer restarted below seq", 10, 3, 3, 0},
+		// A negative count cannot happen from a real read (the reader returns
+		// what it got); pinned here because SeqGap's uint64(got) conversions
+		// rely on it wrapping huge and taking the zero branch.
+		{"negative count", 5, 8, -1, 0},
 	}
 	for _, c := range cases {
 		if got := SeqGap(c.seq, c.next, c.got); got != c.want {

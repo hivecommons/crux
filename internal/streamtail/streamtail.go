@@ -30,10 +30,10 @@ func FreshGap(prev, cur []string) (fresh []string, lost bool) {
 // and any it did not return were overwritten before the read. 0 when nothing
 // was skipped or the buffer restarted below seq.
 func SeqGap(seq, next uint64, got int) uint64 {
-	if next <= seq || next-seq <= uint64(got) {
+	if next <= seq || next-seq <= uint64(got) { // #nosec G115 -- got is a returned-line count, non-negative by contract; a negative would wrap huge and take this zero branch anyway
 		return 0
 	}
-	return next - seq - uint64(got)
+	return next - seq - uint64(got) // #nosec G115 -- got is non-negative here: a negative wrapped huge and returned above
 }
 
 func equalLines(a, b []string) bool {

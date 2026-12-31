@@ -28,7 +28,7 @@ const (
 
 	// TokenURL is the Claude OAuth token endpoint, on the same host
 	// as the hosted code callback page.
-	TokenURL = "https://platform.claude.com/v1/oauth/token"
+	TokenURL = "https://platform.claude.com/v1/oauth/token" // #nosec G101 -- well-known public OAuth endpoint URL, not a credential
 
 	// ClientID is the public Claude Code OAuth client identifier (UUID).
 	ClientID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
@@ -37,7 +37,7 @@ const (
 	DefaultScopes = "org:create_api_key user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload"
 
 	// CredentialsPath is where Claude Code stores its credentials on the pod.
-	CredentialsPath = "/data/home/.claude/.credentials.json"
+	CredentialsPath = "/data/home/.claude/.credentials.json" // #nosec G101 -- path to the credentials file, not a credential
 
 	// PKCEVerifierLength is the byte length of the PKCE code verifier (produces 43-char base64url).
 	PKCEVerifierLength = 32

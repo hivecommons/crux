@@ -24,7 +24,7 @@ const (
 	// a value of "0" does NOT disable the watchdog (use the parse-failure path
 	// only for overrides) — disabling is intentionally not offered so the
 	// safety net cannot be silently turned off.
-	CredentialWatchdogIntervalEnv = "HIVE_CREDENTIAL_WATCHDOG_INTERVAL"
+	CredentialWatchdogIntervalEnv = "HIVE_CREDENTIAL_WATCHDOG_INTERVAL" // #nosec G101 -- env var name, not a secret value
 
 	// defaultClaudeBridgeInterval is how often the watchdog checks each
 	// per-agent Claude credential link for a token refresh that replaced it

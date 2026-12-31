@@ -79,7 +79,7 @@ const substrateCertsHint = "upgrade to Kubernetes ≥ 1.37, where certificates.k
 // substrateKubeTokenPath is the projected Kubernetes ServiceAccount token
 // the kube client authenticates with. A variable so tests pin the
 // environment instead of inheriting the runner's (CI itself runs in Pods).
-var substrateKubeTokenPath = "/var/run/secrets/kubernetes.io/serviceaccount/token"
+var substrateKubeTokenPath = "/var/run/secrets/kubernetes.io/serviceaccount/token" // #nosec G101 -- path of the projected ServiceAccount token file, not a credential
 
 // substrateInCluster reports whether hive runs in a Pod wired for Substrate:
 // both the Kubernetes ServiceAccount token and hive's projected Substrate

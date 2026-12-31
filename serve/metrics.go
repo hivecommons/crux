@@ -46,7 +46,7 @@ const (
 // reason attribute stays bounded.
 const (
 	rejectProjectForbidden  = "project_forbidden"
-	rejectNoTokenConfigured = "no_token_configured"
+	rejectNoTokenConfigured = "no_token_configured" // #nosec G101 -- rejection-reason label, not a credential
 	rejectInvalidToken      = "missing_or_invalid_token"
 )
 

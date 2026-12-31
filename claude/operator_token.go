@@ -9,11 +9,11 @@ const (
 	// OperatorTokenEnvVar holds an operator-generated long-lived token
 	// (`claude setup-token`). When set, every claude-backend agent runs on it
 	// through CLAUDE_CODE_OAUTH_TOKEN instead of the dashboard sign-in.
-	OperatorTokenEnvVar = "HIVE_CLAUDE_OAUTH_TOKEN"
+	OperatorTokenEnvVar = "HIVE_CLAUDE_OAUTH_TOKEN" // #nosec G101 -- env var name, not a secret value
 
 	// OperatorTokenFileEnvVar names a file holding the same token, for
 	// deployments that mount it as a secret rather than an env var.
-	OperatorTokenFileEnvVar = "HIVE_CLAUDE_OAUTH_TOKEN_FILE"
+	OperatorTokenFileEnvVar = "HIVE_CLAUDE_OAUTH_TOKEN_FILE" // #nosec G101 -- env var naming a secret file, not a secret value
 )
 
 // OperatorTokenFile is the mounted Secret key read when neither variable is

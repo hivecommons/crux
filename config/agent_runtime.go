@@ -914,7 +914,7 @@ func (c *InferenceAuthConfig) ResolveAPIKey(defaultEnv string) string {
 const (
 	// DefaultLiteLLMAPIKeyEnv is the env var consulted for the LiteLLM API
 	// key when api_key_env is not set in hive.yaml.
-	DefaultLiteLLMAPIKeyEnv = "HIVE_LITELLM_API_KEY"
+	DefaultLiteLLMAPIKeyEnv = "HIVE_LITELLM_API_KEY" // #nosec G101 -- env var name, not a secret value
 	// DefaultLiteLLMAPIKeyFile is the key file consulted when api_key_file
 	// is not set. Matches the /secrets volume used for k8s Secret mounts.
 	DefaultLiteLLMAPIKeyFile = "/secrets/litellm_api_key"
@@ -946,16 +946,16 @@ const (
 	// `process.env.BOBSHELL_API_KEY`. This is the name injected INTO the
 	// agent's environment, distinct from the hive-side variable below that
 	// an operator sets on the hive pod.
-	BobAPIKeyEnvVar = "BOBSHELL_API_KEY"
+	BobAPIKeyEnvVar = "BOBSHELL_API_KEY" // #nosec G101 -- env var name, not a secret value
 
 	// BobV2APIKeyEnvVar is the renamed env var bobshell 2.x reads for the
 	// default `provider:"harness"` path. Verified in dist/bob.js 2.0.4:
 	// `t.apiKey??process.env.BOB_API_KEY`.
-	BobV2APIKeyEnvVar = "BOB_API_KEY"
+	BobV2APIKeyEnvVar = "BOB_API_KEY" // #nosec G101 -- env var name, not a secret value
 
 	// DefaultBobAPIKeyEnv is the hive-side env var consulted for the bob API
 	// key when governor.bob.api_key_env is not set in hive.yaml.
-	DefaultBobAPIKeyEnv = "HIVE_BOB_API_KEY"
+	DefaultBobAPIKeyEnv = "HIVE_BOB_API_KEY" // #nosec G101 -- env var name, not a secret value
 
 	// DefaultBobAPIKeyFile is the key file consulted when api_key_file is not
 	// set. Matches the read-only /secrets volume used for k8s Secret mounts.

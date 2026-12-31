@@ -21,7 +21,7 @@ import (
 // unchanged; nothing on the launch path mutates them.
 var (
 	sharedCopilotConfigPath    = "/data/home/.copilot/config.json"
-	sharedClaudeCredentialPath = "/data/home/.claude/.credentials.json"
+	sharedClaudeCredentialPath = "/data/home/.claude/.credentials.json" // #nosec G101 -- path to the credentials file, not a credential
 )
 
 // CopilotUserTokenPath is where the dashboard's device-flow login persists

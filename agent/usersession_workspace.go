@@ -117,7 +117,7 @@ const (
 	// place, so a half-finished clone is never mistaken for a workspace.
 	userSessionWorkspaceCloningSuffix = ".cloning"
 	// userSessionWorkspaceCredPrefix prefixes the one-shot credential file.
-	userSessionWorkspaceCredPrefix = ".hive-git-credentials-"
+	userSessionWorkspaceCredPrefix = ".hive-git-credentials-" // #nosec G101 -- one-shot credential filename prefix, not a credential
 	userSessionWorkspaceCredMode   = 0o600
 	// userSessionSpekDefaultBinary is the spektacular executable name resolved
 	// through PATH when the spec names none (config.DefaultSpektacularBinary).

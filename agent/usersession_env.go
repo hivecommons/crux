@@ -19,7 +19,7 @@ import (
 const (
 	// userSessionEnvPassthroughEnv lists extra env var names (comma separated)
 	// copied from the hive process into sessions.
-	userSessionEnvPassthroughEnv = "HIVE_SESSIONS_ENV_PASSTHROUGH"
+	userSessionEnvPassthroughEnv = "HIVE_SESSIONS_ENV_PASSTHROUGH" // #nosec G101 -- env var name, not a secret value
 	// userSessionDefaultTerm is the TERM sessions run with; ttyd/xterm.js
 	// speaks xterm-256color.
 	userSessionDefaultTerm = "xterm-256color"

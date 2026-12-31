@@ -52,7 +52,7 @@ var DefaultProtectedPaths = []string{
 // It is deliberately NOT in credentialEnvPrefixes: that list strips INHERITED
 // credentials from the push environment, whereas this value is supplied by the
 // broker itself after that filter runs.
-const pushTokenEnvVar = "HIVE_PUSH_TOKEN"
+const pushTokenEnvVar = "HIVE_PUSH_TOKEN" // #nosec G101 -- env var name, not a secret value
 
 // pushCredentialHelper is a git credential helper that echoes the token from
 // the environment. Only the variable NAME appears here, so nothing secret

@@ -350,7 +350,7 @@ func (p *GitHubProxy) rewriteGitHubAuth(req *http.Request, agentName string) {
 // bounded to the configured fleet, and the map's cap backstops them.
 const (
 	authNoSourceWarnKey = "auth injection: no token source; agent="
-	authNoTokenWarnKey  = "auth injection: no hub-held token; agent="
+	authNoTokenWarnKey  = "auth injection: no hub-held token; agent=" // #nosec G101 -- log-warning key naming the missing token, not a credential
 )
 
 // logAuthInjectionWarn emits one of rewriteGitHubAuth's

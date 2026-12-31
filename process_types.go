@@ -55,9 +55,9 @@ const (
 	// StartFailureCredentialRejected: a credential was presented and the server
 	// refused it — bob's "Invalid or expired API Key", a 401. Also terminal
 	// until a human replaces the credential.
-	StartFailureCredentialRejected StartFailureClass = "credential-rejected"
+	StartFailureCredentialRejected StartFailureClass = "credential-rejected" // #nosec G101 -- failure-class label, not a credential
 	// StartFailureCredentialMissing: no credential is configured at all.
-	StartFailureCredentialMissing StartFailureClass = "credential-missing"
+	StartFailureCredentialMissing StartFailureClass = "credential-missing" // #nosec G101 -- failure-class label, not a credential
 	// StartFailureBackendMismatch: the agent is launched as one CLI and
 	// health-checked as another, because backend and launch_cmd disagree
 	// (#5921's root cause 1). Relaunching cannot converge — the readiness probe

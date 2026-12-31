@@ -95,7 +95,7 @@ const (
 	// TokenEnvVar is the bearer token hive requires and the runtime presents.
 	// Optional on the socket (the file mode is the credential), required
 	// for TCP.
-	TokenEnvVar = "CRUX_HIVE_TOKEN"
+	TokenEnvVar = "CRUX_HIVE_TOKEN" // #nosec G101 -- env var name, not a secret value
 	// ListenEnvVar is an optional loopback TCP address hive also serves on
 	// (the k8s sidecar-container option, where the containers share the
 	// pod's network namespace). It always requires TokenEnvVar and is

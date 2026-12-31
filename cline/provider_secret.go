@@ -9,7 +9,7 @@ import (
 )
 
 const (
-	ProviderSecretEnv      = "HIVE_CLINE_PROVIDERS_B64"
+	ProviderSecretEnv      = "HIVE_CLINE_PROVIDERS_B64" // #nosec G101 -- env var name, not a secret value
 	maxProviderSecretBytes = 1 << 20
 )
 

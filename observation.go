@@ -26,13 +26,13 @@ const (
 	CopilotTokenSourceDurableFile = "a dashboard Copilot login persisted at " + CopilotUserTokenPath
 	// CopilotTokenSourceCLIConfig: an in-agent `/login` the reconciler promoted
 	// out of the shared Copilot CLI config.
-	CopilotTokenSourceCLIConfig = "an in-agent /login promoted from the shared Copilot CLI config"
+	CopilotTokenSourceCLIConfig = "an in-agent /login promoted from the shared Copilot CLI config" // #nosec G101 -- human-readable token provenance label, not a credential
 )
 
 // CopilotUserTokenPath is where the dashboard's device-flow login persists
 // the Copilot OAuth token; injected into agents as COPILOT_GITHUB_TOKEN.
 // Dashboard: Copilot auth status and login.
-const CopilotUserTokenPath = "/data/copilot-user-token"
+const CopilotUserTokenPath = "/data/copilot-user-token" // #nosec G101 -- path to the token file, not a credential
 
 // GitHubTokenLogin resolves the GitHub login that owns token via GET /user, or
 // "" on any failure. Short-timeout, one call. Dashboard: the model-discovery

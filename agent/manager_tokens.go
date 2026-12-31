@@ -108,7 +108,7 @@ func (m *Manager) ActivateCopilotToken(token string) error {
 // whatever identity sits in the shared config.json — which is why a stale
 // value here can defeat a perfectly good recovery /login (see
 // propagateCopilotToken).
-const copilotTokenEnvVar = "COPILOT_GITHUB_TOKEN"
+const copilotTokenEnvVar = "COPILOT_GITHUB_TOKEN" // #nosec G101 -- env var name, not a secret value
 
 // copilotTokenRefreshTmuxArgs returns the ONE tmux invocation that puts the
 // hive's current Copilot token into session's environment.
@@ -451,7 +451,7 @@ const (
 	// AgentTokenRefreshIntervalEnv overrides the refresh interval with a Go
 	// duration string (e.g. "30m"). Invalid or non-positive values fall back
 	// to the default.
-	AgentTokenRefreshIntervalEnv = "HIVE_AGENT_TOKEN_REFRESH_INTERVAL"
+	AgentTokenRefreshIntervalEnv = "HIVE_AGENT_TOKEN_REFRESH_INTERVAL" // #nosec G101 -- env var name, not a secret value
 	// agentTokenRefreshMaxRetries bounds the quick retries after a failed
 	// refresh; once spent, the agent waits for the next regular tick.
 	agentTokenRefreshMaxRetries = 5

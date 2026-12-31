@@ -51,7 +51,7 @@ const (
 	SubstrateDefaultAtespace = "hive"
 	// SubstrateDefaultTokenFile is the projected ServiceAccount token
 	// (audience api.ate-system.svc) the Control API authenticates.
-	SubstrateDefaultTokenFile = "/var/run/secrets/ate/token"
+	SubstrateDefaultTokenFile = "/var/run/secrets/ate/token" // #nosec G101 -- path of the projected ServiceAccount token file, not a credential
 	// SubstrateDefaultCAFile is the servicedns ClusterTrustBundle projection
 	// the Control API serving certificate chains to.
 	SubstrateDefaultCAFile = "/var/run/secrets/ate/ca.crt"

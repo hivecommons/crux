@@ -42,7 +42,7 @@ const (
 	ClassRestartStorm             = "restart_storm"
 	ClassKickFailedRepeatedly     = "kick_failed_repeatedly"
 	ClassDataDiskPressure         = "data_disk_pressure"
-	ClassGitHubAppTokenMintFailed = "github_app_token_mint_failed"
+	ClassGitHubAppTokenMintFailed = "github_app_token_mint_failed" // #nosec G101 -- condition-class label, not a credential
 	ClassGitHubAppNotInstalled    = "github_app_not_installed"
 	// ClassForgeUnreachable: a per-agent token mint failed at the transport
 	// layer (dial timeout, connection refused, context deadline) — the GitHub

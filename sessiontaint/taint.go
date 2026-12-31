@@ -37,7 +37,7 @@ const (
 	// LabelCredentialedResponse: a response fetched with a brokered
 	// credential from a host the operator lists as sensitive. The origin is
 	// the host.
-	LabelCredentialedResponse Label = "credentialed-response"
+	LabelCredentialedResponse Label = "credentialed-response" // #nosec G101 -- taint label, not a credential
 	// LabelUnknown: state could not be established. Only fail-closed rules
 	// use it, so it matters from the enforcement phases on.
 	LabelUnknown Label = "unknown"
@@ -106,7 +106,7 @@ const (
 const (
 	RuleSecretPublicWrite = "taint.secret.public-write"
 	RulePrivateAudience   = "taint.private.audience"
-	RuleCredPublicWrite   = "taint.cred.public-write"
+	RuleCredPublicWrite   = "taint.cred.public-write" // #nosec G101 -- taint rule name, not a credential
 	RuleUnknownAnyWrite   = "taint.unknown.any-write"
 )
 

@@ -6,6 +6,13 @@
 # carry, so new code cannot add one; the backlog itself is burned down in
 # crux#662.
 #
+# The first burn-down batch (crux#662) removed all 43 HIGH findings —
+# 40 x G101, 2 x G115 and 1 x G404 — every one a false positive on a
+# credential-shaped *name* (env var names, token file paths, redaction
+# regexes, labels) rather than a secret value, each suppressed with a
+# justified #nosec or annotated with its non-negative contract. Remaining:
+# 259 findings, 0 HIGH, 217 MEDIUM, 42 LOW.
+#
 #   - fixing a finding (or suppressing it with a justified #nosec) removes
 #     its line — the gate prints the exact line to delete;
 #   - a finding an edit moves to a new line carries its entry with it —
@@ -15,46 +22,6 @@
 #
 # One "<rule> <path>:<line>" entry per line, sorted; blank lines and lines
 # starting with # are ignored.
-G101 agent/credentials_watchdog.go:27
-G101 agent/loop_heartbeats.go:16
-G101 agent/manager_credentials.go:24
-G101 agent/manager_tokens.go:111
-G101 agent/manager_tokens.go:454
-G101 agent/usersession_env.go:22
-G101 agent/usersession_workspace.go:120
-G101 api/callback/callback.go:98
-G101 checkout/checkout.go:64
-G101 claude/oauth.go:31
-G101 claude/oauth.go:40
-G101 claude/operator_token.go:12
-G101 claude/operator_token.go:16
-G101 cline/provider_secret.go:12
-G101 conditions.go:45
-G101 config/agent_runtime.go:917
-G101 config/agent_runtime.go:949
-G101 config/agent_runtime.go:954
-G101 config/agent_runtime.go:958
-G101 host.go:55
-G101 kubejob/kubejob.go:53
-G101 logscrub/handler.go:13
-G101 logscrub/handler.go:15
-G101 logscrub/handler.go:18
-G101 logscrub/handler.go:19
-G101 logscrub/handler.go:20
-G101 logscrub/handler.go:21
-G101 observation.go:29
-G101 observation.go:35
-G101 process_types.go:58
-G101 process_types.go:60
-G101 proxy/github_proxy_policy.go:353
-G101 pushbroker/pushbroker.go:55
-G101 sandbox/substrate.go:54
-G101 sandbox/substrate_preflight_cluster.go:82
-G101 serve/metrics.go:49
-G101 sessiontaint/taint.go:109
-G101 sessiontaint/taint.go:40
-G101 watsonx/iam.go:32
-G101 watsonx/iam.go:36
 G104 agent/claude_first_run.go:215
 G104 agent/claude_first_run.go:272
 G104 agent/claude_permission_dialog.go:89
@@ -100,8 +67,6 @@ G104 agent/tui_menu.go:95
 G110 proxy/push_signoff.go:225
 G110 proxy/push_signoff.go:255
 G110 proxy/push_signoff.go:289
-G115 internal/streamtail/streamtail.go:33
-G115 internal/streamtail/streamtail.go:36
 G204 agent/agy_turn.go:205
 G204 agent/caveman_hook_repair.go:262
 G204 agent/claude_turn.go:221
@@ -315,5 +280,4 @@ G306 runs/service.go:734
 G306 sandbox/venv_cache.go:239
 G401 proxy/push_signoff.go:223
 G401 proxy/push_signoff.go:306
-G404 proxy/inference_resilience.go:245
 G505 proxy/push_signoff.go:7

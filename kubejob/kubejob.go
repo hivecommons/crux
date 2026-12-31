@@ -50,7 +50,7 @@ const (
 	DefaultAPIServer = "https://kubernetes.default.svc"
 	// DefaultTokenPath and DefaultCAPath are the projected ServiceAccount
 	// credentials kubelet mounts into every pod.
-	DefaultTokenPath     = "/var/run/secrets/kubernetes.io/serviceaccount/token"
+	DefaultTokenPath     = "/var/run/secrets/kubernetes.io/serviceaccount/token" // #nosec G101 -- path of the projected ServiceAccount token file, not a credential
 	DefaultCAPath        = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
 	DefaultNamespacePath = "/var/run/secrets/kubernetes.io/serviceaccount/namespace"
 
