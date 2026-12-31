@@ -15,10 +15,10 @@ const (
 	apiKeyPattern            = `(^|[^A-Za-z0-9._-])(sk-[A-Za-z0-9._\-]{6,})` // #nosec G101 -- regex that finds API keys in logs so they can be redacted, not a credential
 	slackWebhookURLPattern   = `https://hooks\.slack\.com/services/[A-Za-z0-9][A-Za-z0-9/_-]+`
 	discordWebhookURLPattern = `https://discord(?:app)?\.com/api/webhooks/[0-9]+/[A-Za-z0-9_-]+`
-	slackTokenPattern        = `xox[abpors]-[A-Za-z0-9-]{10,}` // #nosec G101 -- regex that finds Slack tokens in logs so they can be redacted, not a credential
-	slackAppTokenPattern     = `xapp-[A-Za-z0-9-]{10,}` // #nosec G101 -- regex that finds Slack app tokens in logs so they can be redacted, not a credential
+	slackTokenPattern        = `xox[abpors]-[A-Za-z0-9-]{10,}`                                                                                               // #nosec G101 -- regex that finds Slack tokens in logs so they can be redacted, not a credential
+	slackAppTokenPattern     = `xapp-[A-Za-z0-9-]{10,}`                                                                                                      // #nosec G101 -- regex that finds Slack app tokens in logs so they can be redacted, not a credential
 	bearerTokenPattern       = `(?i)\bBearer\s+(?:[A-Za-z0-9._~+/=-]{16,}\b|%[A-Za-z]|\$[A-Za-z_][A-Za-z0-9_]*|\$\{[A-Za-z_][A-Za-z0-9_]*\}|\{\{[^\n]*\}\})` // #nosec G101 -- regex that finds bearer tokens in logs so they can be redacted, not a credential
-	bearerPlaceholderPattern = `(?i)^\bBearer\s+(?:%[A-Za-z]|\$[A-Za-z_][A-Za-z0-9_]*|\$\{[A-Za-z_][A-Za-z0-9_]*\}|\{\{[^\n]*\}\})$` // #nosec G101 -- regex that finds templated bearer placeholders in logs, not a credential
+	bearerPlaceholderPattern = `(?i)^\bBearer\s+(?:%[A-Za-z]|\$[A-Za-z_][A-Za-z0-9_]*|\$\{[A-Za-z_][A-Za-z0-9_]*\}|\{\{[^\n]*\}\})$`                         // #nosec G101 -- regex that finds templated bearer placeholders in logs, not a credential
 	// basicAuthPattern matches an `Authorization: Basic <base64>` header value,
 	// including the JSON and `key=value` spellings a log line carries it in.
 	// The header name is required: a bare "Basic" followed by a word is prose.
