@@ -7,10 +7,12 @@
 # crux#662.
 #
 # The first burn-down batch (crux#662) removed all 43 HIGH findings —
-# 40 x G101, 2 x G115 and 1 x G404 — every one a false positive on a
-# credential-shaped *name* (env var names, token file paths, redaction
+# 40 x G101, 2 x G115 and 1 x G404. The 40 G101s are false positives on
+# a credential-shaped *name* (env var names, token file paths, redaction
 # regexes, labels) rather than a secret value, each suppressed with a
-# justified #nosec or annotated with its non-negative contract. Remaining:
+# justified #nosec; the 2 G115s are integer conversions whose callers
+# pass a non-negative count by contract, and the 1 G404 is retry-backoff
+# jitter, not a security-sensitive value. Remaining:
 # 259 findings, 0 HIGH, 217 MEDIUM, 42 LOW.
 #
 #   - fixing a finding (or suppressing it with a justified #nosec) removes
