@@ -153,17 +153,22 @@ rewrite_module_paths "$WORK/crux"
 
 # --- last-touch maps ---------------------------------------------------------
 #
-# One git log pass per side (the same walk the sync uses to list v6
-# src/crux commits), keeping the first — newest — commit seen per path.
-# %ct (committer date, unix) compares; %cd (short) displays. awk reads the
-# 40-hex sha by length and character class: interval expressions ({40})
-# are not portable across awk implementations.
+# One git log pass per side, keeping the first — newest — commit seen per
+# path. %ct (committer date, unix) compares; %cd (short) displays. awk
+# reads the 40-hex sha by length and character class: interval expressions
+# ({40}) are not portable across awk implementations.
 #
 # --name-only lists no paths for a merge commit, so a v6 change that lands
-# through a merge would leave the path's last-touch where it was and could
-# read as "v6 stood still" in the --since verdicts. Not reachable today —
-# both histories are squash-merged, so no merge commits exist — noted for
-# the day that changes: the walk would then need --diff-merges=first-parent.
+# through a merge is invisible to a plain walk: a path only such a commit
+# touched (a v5 -> v6 forward-merge's hand resolution) has no last-touch
+# at all and rows as `unknown`, and a path it changed on top of an older
+# commit reads as "v6 stood still" in the --since verdicts. The v6-side
+# walk therefore passes --diff-merges=first-parent, so a merge lists the
+# paths it changed against its first parent. This repository's own history
+# is squash-merged (no merge commits), so the crux-side walk needs nothing.
+# The sync's commit window stays --no-merges (it ports commits, not
+# contents), which is why this report is the only guard that rows a
+# merge-delivered v6 change at all.
 
 touch_map() { # touch_map <repo> <ref> [<pathspec>...] > map.tsv
   local repo="$1" ref="$2"
@@ -182,7 +187,7 @@ done < <(touch_map "$CRUX" HEAD)
 while IFS=$'\t' read -r path sha ts day; do
   mapped="$(rewrite_v6_path "$path")"
   V_SHA["$mapped"]="$sha" V_TS["$mapped"]="$ts" V_DAY["$mapped"]="$day"
-done < <(touch_map "$HIVE" "$REF" -- "$V6_DIR")
+done < <(touch_map "$HIVE" "$REF" --diff-merges=first-parent -- "$V6_DIR")
 
 # --- the previous report's rows, if any --------------------------------------
 #

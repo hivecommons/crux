@@ -7,9 +7,9 @@
 # On the real trees the report only ever succeeds, so every failure branch
 # (a v6-ahead / crux-ahead / v6-only row, the path and module rewrites,
 # crux-only files staying off the rows, the silent-revert alarm, the
-# v6-caught-up and port-adopted resolutions, a missing or unparsable
-# previous report, usage errors) would otherwise run for the first time on
-# the day it matters.
+# v6-caught-up and port-adopted resolutions, a v6 change that lands only
+# through a merge commit, a missing or unparsable previous report, usage
+# errors) would otherwise run for the first time on the day it matters.
 #
 # Usage: bash .github/scripts/test-v6-drift-report.sh
 #   (from anywhere; the script under test takes repo paths, so the cases
@@ -141,7 +141,52 @@ assert_exit 0 "$rc" "v6 catching up is not an alarm"
 assert_contains "$out" 'left the rows: v6 moved' "names the resolved path"
 assert_not_contains "$out" '## Possible silent reverts' "no alarm section"
 
-# --- scenario C: a missing or unparsable previous report -------------------
+# --- scenario C: a v6 change that lands only through a merge commit ---------
+
+HIVE3="$TMP/hive3"
+CRUX3="$TMP/crux3"
+mkrepo "$HIVE3"
+mkrepo "$CRUX3"
+
+mkdir -p "$HIVE3/src/crux"
+printf 'base\n' >"$HIVE3/src/crux/other.go"
+commit "$HIVE3" '2026-12-01T10:00:00' 'v6 base'
+
+# A side branch v6 later merges; it adds its own file.
+v6_branch="$(git -C "$HIVE3" symbolic-ref --short HEAD)"
+git -C "$HIVE3" checkout -q -b side
+printf 'side\n' >"$HIVE3/src/crux/side.go"
+commit "$HIVE3" '2026-12-02T10:00:00' 'v6 side branch'
+git -C "$HIVE3" checkout -q "$v6_branch"
+
+printf 'crux decided\n' >"$CRUX3/m.go"
+commit "$CRUX3" '2026-12-03T10:00:00' 'crux decides'
+
+# The merge's hand resolution creates src/crux/m.go inside the merge
+# commit, absent from both parents (the v5 -> v6 forward-merge shape that
+# left three `unknown` rows in crux#659): --name-only lists no paths for a
+# merge, and history simplification hides the ancestors, so a walk without
+# --diff-merges=first-parent leaves the path with no v6 last-touch at all.
+git -C "$HIVE3" merge --no-commit --no-ff side
+printf 'merged\n' >"$HIVE3/src/crux/m.go"
+commit "$HIVE3" '2026-12-04T10:00:00' 'merge side (hand-resolved)'
+
+echo "case: a v6 change that lands only through a merge commit still rows its direction"
+run "$CRUX3" "$HIVE3" HEAD
+assert_exit 0 "$rc" "merge-delivered divergence alone is not an error"
+assert_contains "$out" '| `m.go` | v6-ahead |' "the merge-delivered change rows as v6-ahead, not unknown"
+assert_contains "$out" '| `side.go` | v6-only |' "the merged side branch's own file rows as v6-only"
+assert_not_contains "$out" '| unknown |' "no row is left directionless"
+
+echo "case: a merge-delivered change older than crux's rows as crux-ahead"
+printf 'crux ahead\n' >"$CRUX3/m.go"
+commit "$CRUX3" '2026-12-05T10:00:00' 'crux decides after the merge'
+run "$CRUX3" "$HIVE3" HEAD
+assert_exit 0 "$rc" "crux-ahead divergence alone is not an error"
+assert_contains "$out" '| `m.go` | crux-ahead |' "rows as crux-ahead, not unknown"
+assert_not_contains "$out" '| unknown |' "no row is left directionless"
+
+# --- scenario D: a missing or unparsable previous report -------------------
 
 echo "case: a missing previous report is a first run, not an error"
 run --since "$TMP/does-not-exist.md" "$CRUX" "$HIVE" HEAD
@@ -157,7 +202,7 @@ assert_exit 0 "$rc" "prose --since file is tolerated"
 assert_contains "$out" '## New since the last report' "every row reads as new"
 assert_contains "$out" '| `x.go` | crux-ahead |' "the fresh row is reported"
 
-# --- scenario D: usage and environment errors -------------------------------
+# --- scenario E: usage and environment errors -------------------------------
 
 echo "case: usage errors"
 run
