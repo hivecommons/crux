@@ -9,6 +9,9 @@ This covers what the Manager does with sessions: agents on the shared socket,
 agents with a uid and socket of their own, dashboard user sessions, the web
 terminal's attach, and pluk's `pipe-pane`.
 
+The uids, groups and directories dashboard user sessions run with are in
+[dashboard user sessions](dashboard-user-sessions.md).
+
 ## Turning it on
 
 1. Build the program and put it on the PATH of the Manager and of every uid

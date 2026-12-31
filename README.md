@@ -539,6 +539,7 @@ You get one from `agent.AsRuntime(agent.NewManager(...))`. See
 [`docs/MODULE.md`](docs/MODULE.md) for a full example. The [session layer research](docs/session-layer-research.md) records the tmux
 requirements, measured overhead and candidate alternatives; [tmux history retention](docs/tmux-history-retention.md) records what the retained scrollback costs at 50 sessions and why the default is 20000 rows.
 [`docs/crux-tmux.md`](docs/crux-tmux.md) describes running the sessions on libghostty instead of tmux (`CRUX_SESSION_BACKEND=libghostty`).
+[`docs/dashboard-user-sessions.md`](docs/dashboard-user-sessions.md) lists the uid range, groups and directories a host provisions for dashboard user sessions (`HIVE_SESSION_UID_BASE`, `HIVE_SESSIONS_GID`, `HIVE_SESSIONS_*`).
 
 ### 2. The wire API
 
