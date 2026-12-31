@@ -55,6 +55,18 @@ What a lower limit changes for consumers:
 | Pluk transcript (`pipe-pane -o`) | not history | None; the pipe receives every byte regardless of the limit. |
 | CLI transcript kick logs (`HIVE_KICK_LOG_SOURCE=transcript`) | not history | None. |
 
+## Kick-log archive settings
+
+The per-kick archive written by `archiveKickLogLocked` is configured by three environment variables on the hive process. Each is read once when the Manager starts.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `HIVE_KICK_LOG_DIR` | `/data/logs/kicks` | Root directory for per-kick archives. Each agent gets its own subdirectory. Unset or empty uses the default. |
+| `HIVE_KICK_LOG_RETENTION` | `10` | Number of archived kick logs kept per agent; the oldest are pruned first. `0` disables archiving entirely: no files are written and nothing is pruned. |
+| `HIVE_KICK_LOG_MAX_BYTES` | `67108864` (64 MiB) | Per-agent cap on the total size of that agent's archived kick logs. When the total exceeds the cap, the oldest archives are pruned until it fits. The newest archive is always kept, even if it alone exceeds the cap. |
+
+A value that is not an integer, or is negative, is silently ignored and the default applies. For `HIVE_KICK_LOG_RETENTION`, `0` is a valid value and turns archiving off; for `HIVE_KICK_LOG_MAX_BYTES`, the value must be positive. Archive directories are created owner-only (`0700`) and files are `0600`, because raw pane content may hold secrets.
+
 ## Recommendation and decision
 
 Decision taken by hive: set `defaultTmuxHistoryLimit` to 20000 and keep `HIVE_TMUX_HISTORY_LIMIT` as the override.
