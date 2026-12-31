@@ -778,7 +778,9 @@ consumes this repository directly as a Go module.
 CI here is the gate for this code: build, vet, `go test -short -race`,
 per-package coverage floors
 ([`.github/scripts/coverage-floors.sh`](.github/scripts/coverage-floors.sh)),
-golangci-lint, govulncheck, gosec (advisory), action-pin resolution, the Go
+golangci-lint, govulncheck, the gosec ratchet (a finding
+[`.github/gosec-baseline.txt`](.github/gosec-baseline.txt) does not carry
+fails the lane), action-pin resolution, the Go
 file-size ratchet, a `crux serve` smoke and a goreleaser snapshot. The test
 run also re-derives this README's factual tables from the code (the role
 table, Commands table, backend list, serve flags and the paths it names),

@@ -538,11 +538,14 @@ jobs:
         run: govulncheck ./...
 
   gosec:
-    # Mirrors hive's go-security-analysis.yml gosec job, including its
-    # deliberately NON-BLOCKING status: the same pre-existing backlog hive is
-    # triaging under hive #4903 exists in this tree, and flipping this to
-    # blocking is the last step of that issue, in hive. Findings are visible in
-    # the log on every PR; do not delete the step to make the summary clean.
+    # crux#661: this job used to carry continue-on-error: true on its scan,
+    # justified by hivecommons/hive#4903 — closed 2026-08-30 without the
+    # promised flip, so the lane could never fail and nothing tracked the
+    # backlog. It is now a ratchet: check-gosec-ratchet.sh diffs the finding
+    # set against .github/gosec-baseline.txt (the 302 findings main carried
+    # at 4f5d7a5 when the ratchet landed) and fails on any finding the
+    # baseline does not carry. Fixing a finding removes its baseline line;
+    # burning the frozen backlog down is tracked in crux#662.
     name: gosec (insecure patterns)
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -557,9 +560,17 @@ jobs:
       # x/tools that does not compile under current Go.
       - name: Install gosec
         run: GOTOOLCHAIN=local go install github.com/securego/gosec/v2/cmd/gosec@v2.29.0
+      - name: Ratchet gate self-test
+        run: bash .github/scripts/test-check-gosec-ratchet.sh
+      # -no-fail: gosec exits 1 whenever it reports any finding, and the tree
+      # carries a baselined backlog — the ratchet gate below owns the verdict.
+      # The golint format gives one "<file>:<line>:<col>: … (Rule:G###, …)"
+      # line per finding, which the gate parses without a JSON tool; gosec
+      # v2.29.0 has no -baseline flag, hence the wrapper script.
       - name: Scan
-        continue-on-error: true
-        run: gosec -exclude-generated ./...
+        run: gosec -no-fail -exclude-generated -fmt golint -out gosec-report.txt ./...
+      - name: Check findings against the ratchet baseline
+        run: bash .github/scripts/check-gosec-ratchet.sh gosec-report.txt
 
   action-pins:
     # Mirrors hive's action-pins job: every `uses:` must be a 40-hex SHA that

@@ -74,7 +74,12 @@ Recorded v6 back-ports:
    `.github/scripts/check-conditional-builds.sh` (a non-test `.go` file that
    no scored build compiles needs a justified entry in
    `.github/conditional-build-baseline.txt`),
-   golangci-lint, govulncheck, gosec, action-pin resolution, exact version
+   golangci-lint, govulncheck, the gosec ratchet
+   (`.github/scripts/check-gosec-ratchet.sh` fails on any gosec finding
+   `.github/gosec-baseline.txt` does not carry — fix a finding rather than
+   baselining it; the frozen backlog is burned down in
+   [#662](https://github.com/hivecommons/crux/issues/662)), action-pin
+   resolution, exact version
    pins on the tools the installer actions download
    (`.github/scripts/check-tool-version-pins.sh`, #571), the Go
    file-size ratchet in `.github/go-file-size-ratchet.txt` (split a file
