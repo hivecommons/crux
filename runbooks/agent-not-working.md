@@ -119,6 +119,21 @@ making things worse, set `HIVE_WATCHDOG_PAUSE=1` (also `true`, `yes`, `on`)
 on the deployment: heal drops to observe at the next config resolve, with no
 redeploy. It can only reduce authority and never turns the watchdog on.
 
+### Watchdog dashboard alerts
+
+The watchdog raises one dashboard system alert per agent per fault. Each id is
+the prefix below followed by the agent name, for example
+`watchdog-crashloop-scout`. The reconciler clears each one itself when its
+condition ends. Clearing it by hand does not fix the agent, and the next
+transition raises it again.
+
+| Alert id prefix | Meaning | Read first | How it clears |
+| --- | --- | --- | --- |
+| `watchdog-crashloop-` | Error. In `heal` mode the agent failed `crash_loop_after` (default 5) restarts in a row, climbing the backoff ladder (default 1m, 2m, 4m, 8m, 16m). The watchdog paused it (trigger `watchdog-crashloop`) and stopped restarting it. | `watchdog: crash loop, escalating to pause` (`failures`, `class`), then the `watchdog: liveness transition` lines before it, which give the pane class and its `reason`. Look the class up in the pane class table above. Read `crux logs NAME` for the crash. | Fix the cause, then resume the agent from the dashboard or with `POST /v1/agents/NAME/resume`. The alert and the crash-loop latch clear only after the agent has been `ready` without a break for `healthy_reset` (default 30m). Until then the watchdog does not restart the agent again. If it dies after the resume, it stays down and the alert stays raised, so watch the agent through that window. `HIVE_WATCHDOG_PAUSE` or a move to `observe` resets the counter but leaves the alert raised. |
+| `watchdog-wedged-restart-` | Error. A watchdog restart has run longer than the restart timeout (90s) and has not returned. No other restart is started on top of it. | `watchdog: restart wedged` (`timeout`), and `crux.watchdog.restarts` with `outcome=wedged_timeout` ([signals](signals.md)). If several agents show it, the restart path is at fault, not the agents. | Clears when that restart returns, whether it worked (`watchdog: restart completed`) or failed (`watchdog: restart failed`). If it never returns, stop and start the agent by hand ([Nudge or restart one agent](#nudge-or-restart-one-agent)). If restarts are making things worse, set `HIVE_WATCHDOG_PAUSE=1`. |
+| `watchdog-auth-` | Error. The Authenticated condition went False: the pane shows a login screen (`PaneShowsLogin`), the agent's credential probe found no credential (`CredentialMissing`), or the provider probe failed (`ProbeFailed`). The reason is in brackets in the message. The watchdog never restarts an agent for this. | `watchdog: agent credential failure` (`backend`, `reason`, `detail`), then the `auth-required` row of the pane class table. To pick the fix by the snapshot's `BackendAuth` status, see [backend-auth-recovery.md](backend-auth-recovery.md). | Re-authenticate the backend. The alert clears as soon as the condition leaves False, including when the login screen is still showing but the credential works again. |
+| `watchdog-producing-` | Warning. The agent is up but has shown no production for longer than `no_production_for` (default 6h, longer for an agent with a long cadence) while at least one item is queued for it. The message names the age, the threshold and the queued items. | `watchdog: agent not producing` (`detail`), the agent's last kick in `crux ps`, and `crux logs NAME` for what it is doing with the work. | Clears when Producing goes back to True: the agent produces something, its queue empties, or the governor stops kicking it. A queue that cannot be read gives Unknown, which leaves the alert raised. |
+
 ### A shared-pool agent was evicted
 
 On a runtime wired with a shared agent session pool

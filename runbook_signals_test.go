@@ -191,3 +191,35 @@ func TestRunbookListsEveryAuthInjectionWarn(t *testing.T) {
 		}
 	}
 }
+
+// TestRunbookListsEveryWatchdogAlert keeps the watchdog alert table in
+// runbooks/agent-not-working.md complete: each alert id the reconciler raises
+// on the dashboard needs a row that tells an operator what to read and how it
+// clears. Ids are built in watchdog/alert_ids.go as alertPrefix + "<kind>-".
+func TestRunbookListsEveryWatchdogAlert(t *testing.T) {
+	runbook, err := os.ReadFile(filepath.Join("runbooks", "agent-not-working.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids, err := os.ReadFile(filepath.Join("watchdog", "alert_ids.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	consts, err := os.ReadFile(filepath.Join("watchdog", "reconciler.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefix := regexp.MustCompile(`(?m)^\s*alertPrefix\s*=\s*"([a-z-]+)"`).FindSubmatch(consts)
+	if prefix == nil {
+		t.Fatal("alertPrefix not found in watchdog/reconciler.go; the pattern no longer matches the source")
+	}
+	kinds := regexp.MustCompile(`alertPrefix \+ "([a-z-]+)"`).FindAllSubmatch(ids, -1)
+	if len(kinds) == 0 {
+		t.Fatal("no alert ids found in watchdog/alert_ids.go; the pattern no longer matches the source")
+	}
+	for _, m := range kinds {
+		if id := string(prefix[1]) + string(m[1]); !strings.Contains(string(runbook), "| `"+id+"` |") {
+			t.Errorf("watchdog alert %q has no row in the watchdog alert table of runbooks/agent-not-working.md", id)
+		}
+	}
+}
