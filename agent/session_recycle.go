@@ -61,7 +61,7 @@ func procTreeRSSMB(root string, rootPid int) int {
 // comm field is parenthesised and may itself contain spaces or parens, so
 // the fields are taken from after the LAST ')'.
 func procPPID(statPath string) (int, bool) {
-	data, err := os.ReadFile(statPath)
+	data, err := os.ReadFile(statPath) // #nosec G304 -- statPath is a /proc/<pid>/stat path built from a readdir'd pid; the content is only parsed for the ppid
 	if err != nil {
 		return 0, false
 	}
@@ -84,7 +84,7 @@ func procPPID(statPath string) (int, bool) {
 // procVmRSSKB reads the VmRSS line of /proc/<pid>/status; 0 when absent
 // (kernel threads, or a process that exited between readdir and read).
 func procVmRSSKB(statusPath string) int {
-	data, err := os.ReadFile(statusPath)
+	data, err := os.ReadFile(statusPath) // #nosec G304 -- statusPath is a /proc/<pid>/status path built from a readdir'd pid; the content is only parsed for VmRSS
 	if err != nil {
 		return 0
 	}

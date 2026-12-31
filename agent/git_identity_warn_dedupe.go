@@ -20,7 +20,7 @@ type strayGitIdentityWarned struct {
 // first sight and whenever the file content changed since the last warning.
 func (s *strayGitIdentityWarned) shouldWarn(agentName, path string) bool {
 	var sum [sha256.Size]byte
-	if data, err := os.ReadFile(path); err == nil {
+	if data, err := os.ReadFile(path); err == nil { // #nosec G304 -- the file is only hashed to dedupe the identity warning; its content never leaves the digest
 		sum = sha256.Sum256(data)
 	}
 	key := agentName + "\x00" + path

@@ -141,7 +141,7 @@ func Resolve(cfg Config, getenv func(string) string) (*Selector, error) {
 
 // loadRoots returns the system roots plus the PEM certificates in path.
 func loadRoots(path string) (*x509.CertPool, error) {
-	pem, err := os.ReadFile(path)
+	pem, err := os.ReadFile(path) // #nosec G304 -- path is the operator-configured ca_file; the PEM is only parsed into a root pool
 	if err != nil {
 		return nil, fmt.Errorf("upstream proxy ca_file: %w", err)
 	}

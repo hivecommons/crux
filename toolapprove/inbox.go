@@ -337,7 +337,7 @@ func (i *Inbox) persistLocked() error {
 	if err := os.Rename(tmpName, i.path); err != nil {
 		return fmt.Errorf("rename inbox into place: %w", err)
 	}
-	if d, err := os.Open(dir); err == nil {
+	if d, err := os.Open(dir); err == nil { // #nosec G304 -- dir is the directory of the inbox file just renamed into place; opened only to fsync
 		_ = d.Sync()
 		_ = d.Close()
 	}

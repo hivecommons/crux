@@ -66,7 +66,7 @@ func readSandboxAgentLogTail(workspace, kickID string) string {
 	if err != nil || !fi.Mode().IsRegular() {
 		return ""
 	}
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0) // #nosec G304 -- O_NOFOLLOW read of the agent's own log, already checked regular; a planted symlink fails with ELOOP
 	if err != nil {
 		return ""
 	}

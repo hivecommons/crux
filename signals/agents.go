@@ -100,7 +100,7 @@ func (s *AgentOutcomes) Load(agent string) (SavedOutcome, error) {
 	if err != nil {
 		return SavedOutcome{}, err
 	}
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- path is the signals package's own saved-outcome file; the JSON is only decoded into an outcome
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return SavedOutcome{}, ErrNotFound

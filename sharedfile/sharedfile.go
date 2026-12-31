@@ -151,7 +151,7 @@ func createTemp(target string) (*os.File, string, error) {
 			return nil, "", err
 		}
 		tmp := target + "." + hex.EncodeToString(b[:]) + ".tmp"
-		f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+		f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600) // #nosec G304 -- O_EXCL|O_NOFOLLOW create of a random-suffixed temp name beside the package's own target
 		if errors.Is(err, fs.ErrExist) {
 			continue
 		}
@@ -204,7 +204,7 @@ func fill(f *os.File, data []byte, mode fs.FileMode, prev os.FileInfo, opts Opti
 
 // syncDir makes the rename durable; best-effort, like every writer before it.
 func syncDir(dir string) {
-	d, err := os.Open(dir)
+	d, err := os.Open(dir) // #nosec G304 -- dir is the directory of the file the package itself just renamed; opened only to fsync
 	if err != nil {
 		return
 	}
@@ -215,7 +215,7 @@ func syncDir(dir string) {
 // openRegularNoFollow opens path without following a symlink and confirms the
 // opened file is regular. ErrNotRegular for a symlink or any other kind.
 func openRegularNoFollow(path string, flag int) (*os.File, os.FileInfo, error) {
-	f, err := os.OpenFile(path, flag|syscall.O_NOFOLLOW, 0)
+	f, err := os.OpenFile(path, flag|syscall.O_NOFOLLOW, 0) // #nosec G304 -- openRegularNoFollow adds O_NOFOLLOW and rejects non-regular files; the flag join is the package's own seam
 	if err != nil {
 		var pe *fs.PathError
 		if errors.As(err, &pe) && (errors.Is(pe.Err, syscall.ELOOP) || errors.Is(pe.Err, syscall.EMLINK)) {

@@ -447,7 +447,7 @@ func readKickLogDir(dir string) ([]KickLogInfo, error) {
 // kickLogHeaderSource reads the source: line out of an archive's header,
 // returning "" when the file cannot be read or the header has none.
 func kickLogHeaderSource(path string) string {
-	f, err := os.Open(path)
+	f, err := os.Open(path) // #nosec G304 -- path names an archive in the hive's own kick-log directory; only the header's source line is extracted
 	if err != nil {
 		return ""
 	}
@@ -514,7 +514,7 @@ func (m *Manager) ReadKickLog(name, id string) (string, error) {
 	if !validKickLogID(id) {
 		return "", fmt.Errorf("invalid kick log id %q", id)
 	}
-	data, err := os.ReadFile(filepath.Join(dir, id))
+	data, err := os.ReadFile(filepath.Join(dir, id)) // #nosec G304 -- id is validated by validKickLogID before the join and dir is the agent's own kick-log directory; the content is only parsed
 	if err != nil {
 		if os.IsNotExist(err) {
 			return "", fmt.Errorf("kick log %s not found for agent %s", id, name)

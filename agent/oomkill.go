@@ -22,7 +22,7 @@ var cgroupOOMKillFiles = []string{
 // readable file in files, and false when none exposes it.
 func readCgroupOOMKills(files []string) (int, bool) {
 	for _, path := range files {
-		f, err := os.Open(path)
+		f, err := os.Open(path) // #nosec G304 -- paths are the process's own cgroup memory.events files; the content is only parsed for a count
 		if err != nil {
 			continue
 		}

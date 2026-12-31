@@ -223,7 +223,7 @@ func readKey(path string) (*rsa.PrivateKey, error) {
 // readKeyFile reads the raw key file. The mode check and the read use the
 // same open file, so the checked file is the one read.
 func readKeyFile(path string) ([]byte, error) {
-	f, err := os.Open(path)
+	f, err := os.Open(path) // #nosec G304 -- path is the operator-configured signing key; the mode check and the read share the opened file
 	if err != nil {
 		return nil, fmt.Errorf("forgejwt: signing key: %w", err)
 	}

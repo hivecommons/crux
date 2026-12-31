@@ -12,7 +12,7 @@ func Check() []string { return check("/proc/self/status", syscall.Statfs) }
 
 // check is Check with the status path and statfs call injectable for tests.
 func check(statusPath string, statfs func(string, *syscall.Statfs_t) error) []string {
-	f, err := os.Open(statusPath)
+	f, err := os.Open(statusPath) // #nosec G304 -- statusPath is /proc/self/status (test-injectable); the content is only scanned for posture fields
 	if err != nil {
 		return []string{"cannot read /proc/self/status: " + err.Error()}
 	}

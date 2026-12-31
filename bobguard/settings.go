@@ -281,7 +281,7 @@ func InstallWorkspace(dir, binary string, denied []string) error {
 	}
 	target := filepath.Join(dir, workspaceDirName, settingsFileName)
 	settings := map[string]any{}
-	data, err := os.ReadFile(target)
+	data, err := os.ReadFile(target) // #nosec G304 -- target is the bob settings file under the agent's own workspace dir the manager built; the JSON is unmarshalled into a fixed shape
 	switch {
 	case err == nil:
 		if jerr := json.Unmarshal(data, &settings); jerr != nil {

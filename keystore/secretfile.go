@@ -207,7 +207,7 @@ func readCapped(path string) ([]byte, error) {
 	if fi.Size() > MaxFileBytes {
 		return nil, fmt.Errorf("%s: %w", path, ErrFileTooLarge)
 	}
-	return os.ReadFile(path)
+	return os.ReadFile(path) // #nosec G304 -- path is the keystore's own secret file, already stat-checked regular and size-capped
 }
 
 // replaceFile writes body to a temp file beside path at mode and renames it

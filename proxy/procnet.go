@@ -39,7 +39,7 @@ func LookupUIDByLocalPort(port int) (int, error) {
 }
 
 func lookupUIDByLocalPortFrom(path string, port int) (int, error) {
-	f, err := os.Open(path)
+	f, err := os.Open(path) // #nosec G304 -- path is a /proc/net pseudo-file (test-injectable); the content is only parsed for port-uid rows
 	if err != nil {
 		return -1, fmt.Errorf("open %s: %w", path, err)
 	}

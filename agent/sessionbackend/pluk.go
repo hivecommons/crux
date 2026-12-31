@@ -70,7 +70,7 @@ func SpawnPluk(b Backend, opts SpawnOptions, p PlukOptions) (Session, error) {
 	if err := os.MkdirAll(filepath.Dir(logFile), 0o700); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(logFile, os.O_CREATE|os.O_WRONLY|os.O_APPEND|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600)
+	f, err := os.OpenFile(logFile, os.O_CREATE|os.O_WRONLY|os.O_APPEND|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600) // #nosec G304 -- O_NOFOLLOW|O_NONBLOCK append open of the session's own pluk log; symlinks are refused
 	if err != nil {
 		return nil, fmt.Errorf("pluk log: %w", err)
 	}

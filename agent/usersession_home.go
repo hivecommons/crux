@@ -235,7 +235,7 @@ func readLoginSource(path string) (string, bool) {
 	if err != nil || !st.Mode().IsRegular() || st.Size() > userSessionLoginMaxBytes {
 		return "", false
 	}
-	f, err := os.Open(path)
+	f, err := os.Open(path) // #nosec G304 -- readLoginSource's documented contract resolves symlinks, refuses directories and caps the size of the operator-stage-managed login file
 	if err != nil {
 		return "", false
 	}

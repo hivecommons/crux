@@ -90,7 +90,7 @@ func (p *GitHubProxy) checkGHEHosts() {
 // to the host verifies against it. The bundle is re-read on every attempt so a
 // corrected file is picked up without a restart.
 func (p *GitHubProxy) validateGHEHost(ctx context.Context, host, path string) (*x509.CertPool, error) {
-	pem, err := os.ReadFile(path)
+	pem, err := os.ReadFile(path) // #nosec G304 -- path is the operator-configured GHE CA bundle; the PEM is only parsed into a trust pool
 	if err != nil {
 		return nil, fmt.Errorf("cannot read CA bundle: %w", err)
 	}

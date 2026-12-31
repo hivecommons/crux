@@ -204,7 +204,7 @@ func openhandsReadEvent(path string, uid int) (openhandsEvent, bool) {
 	if err != nil || !info.Mode().IsRegular() || !copilotRecordOwnedBy(info, uid) || info.Size() > openhandsEventFileMax {
 		return ev, false
 	}
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0) // #nosec G304 -- O_NOFOLLOW read of an event file already checked regular, owner-matched and size-capped
 	if err != nil {
 		return ev, false
 	}

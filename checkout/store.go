@@ -104,7 +104,7 @@ func (st *store) appendIndex(entry indexEntry) error {
 	open := st.openIndex
 	if open == nil {
 		open = func(name string, flag int, perm os.FileMode) (io.WriteCloser, error) {
-			return os.OpenFile(name, flag, perm)
+			return os.OpenFile(name, flag, perm) // #nosec G304 -- the seam opens the store's own index file at the path the store built
 		}
 	}
 	f, err := open(filepath.Join(st.dir, IndexName), os.O_APPEND|os.O_CREATE|os.O_WRONLY, recordMode)

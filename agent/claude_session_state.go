@@ -94,7 +94,7 @@ func inspectClaudeSession(path string) claudeSessionInfo {
 		return info
 	}
 
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- path is the session's own state file under the agent home; the JSON is unmarshalled into a fixed shape
 	if err != nil {
 		switch {
 		case errors.Is(err, fs.ErrNotExist):

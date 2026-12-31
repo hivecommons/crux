@@ -221,7 +221,7 @@ func Read(runDir string, sinceSeq int64, limit int) (api.CommandPage, error) {
 // and is dropped; a bad line anywhere else is real corruption, as is a
 // bad final line the file did newline-terminate.
 func readLines(path string) ([]line, error) {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- path is the hive's own command log; the content is only parsed into lines
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, ErrNotFound
@@ -257,7 +257,7 @@ func readLines(path string) ([]line, error) {
 // torn write (truncate it, since it was never acknowledged) or a complete
 // line whose newline was lost (keep it and restore the separator).
 func repairTornTail(path string) error {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- path is the hive's own command log; the content is only inspected for a torn tail
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
@@ -275,7 +275,7 @@ func repairTornTail(path string) error {
 		}
 		return nil
 	}
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, fileMode)
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, fileMode) // #nosec G304 -- append-only open of the hive's own command log to restore a separator
 	if err != nil {
 		return fmt.Errorf("cmdlog: restore separator: %w", err)
 	}

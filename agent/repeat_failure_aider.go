@@ -69,7 +69,7 @@ func isRepeatFailureAiderBashrc(rc string) (bool, []byte) {
 	if err != nil || !info.Mode().IsRegular() {
 		return false, nil
 	}
-	data, err := os.ReadFile(rc)
+	data, err := os.ReadFile(rc) // #nosec G304 -- rc is the bashrc this package itself seeds; the content is only checked against its own header
 	if err != nil || !bytes.HasPrefix(data, []byte(repeatFailureAiderBashrcHeader)) {
 		return false, nil
 	}

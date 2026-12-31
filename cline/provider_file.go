@@ -105,7 +105,7 @@ func (p *ProviderFile) MountFile(workspace string) (string, error) {
 			return "", errors.New("Cline provider stage must be owned by the Podman keep-id user")
 		}
 	}
-	raw, err := os.ReadFile(file)
+	raw, err := os.ReadFile(file) // #nosec G304 -- the staged provider file is immediately digest-verified against the recorded sha256 before use
 	if err != nil || sha256.Sum256(raw) != p.digest {
 		return "", errors.New("Cline selected-provider stage was modified")
 	}

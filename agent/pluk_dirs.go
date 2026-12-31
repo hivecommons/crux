@@ -143,7 +143,7 @@ func (m *Manager) logPlukLogSetupFailure(agent *AgentProcess, err error) {
 // FIFO from parking the launch path on open (it fails with ENXIO instead);
 // the kernel ignores it for a regular file.
 func openPlukLogNoFollow(path string) (*os.File, error) {
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, plukLogFileMode)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, plukLogFileMode) // #nosec G304 -- O_NOFOLLOW|O_NONBLOCK append open of the agent's own pluk log; symlinks and FIFOs are reported and replaced
 	if err != nil {
 		// ELOOP: a symlink. ENXIO: a FIFO with no reader (O_NONBLOCK). Neither
 		// is a log; both are reported as not-regular so the caller replaces them.

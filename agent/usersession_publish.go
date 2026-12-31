@@ -333,7 +333,7 @@ func (r *UserSessionRuntime) PushSessionBranch(ctx context.Context, id, repo str
 
 	// 1. The session uid bundles its own branch; no token exists yet.
 	bundle := filepath.Join(work, "session.bundle")
-	f, err := os.OpenFile(bundle, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	f, err := os.OpenFile(bundle, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) // #nosec G304 -- O_EXCL create of the session bundle inside the session's own just-made work dir
 	if err != nil {
 		return "", "", fmt.Errorf("creating the bundle file: %w", err)
 	}

@@ -165,7 +165,7 @@ func (m *Manager) healCodexHomeOwnership(agent *AgentProcess, dir, agentUser str
 	}
 	m.logger.Warn("could not chown codex home to the agent; falling back to rebuild", "agent", agent.Name, "dir", dir, "ownerUID", owner, "wantUID", agent.UID, "error", chownErr)
 	cfgPath := filepath.Join(dir, "config.toml")
-	salvaged, readErr := os.ReadFile(cfgPath)
+	salvaged, readErr := salvageCodexConfig(cfgPath)
 	if err := removeTreeAsRoot(dir); err != nil {
 		m.logger.Error("codex home is owned by the wrong UID and could not be rebuilt; codex will fail until it is chowned or removed manually", "agent", agent.Name, "dir", dir, "ownerUID", owner, "wantUID", agent.UID, "error", err)
 		return nil
@@ -238,7 +238,7 @@ func (m *Manager) healForeignCodexConfig(agent *AgentProcess, dir, agentUser str
 	if owner < 0 || owner == agent.UID {
 		return nil
 	}
-	salvaged, readErr := os.ReadFile(cfgPath)
+	salvaged, readErr := salvageCodexConfig(cfgPath)
 	if err := agentUserCommand("su-exec", agentUser, "rm", "-f", cfgPath).Run(); err != nil {
 		m.logger.Error("codex config.toml is owned by the wrong UID and could not be removed; codex will fail until it is chowned or removed manually", "agent", agent.Name, "path", cfgPath, "ownerUID", owner, "wantUID", agent.UID, "error", err)
 		return nil
@@ -248,6 +248,23 @@ func (m *Manager) healForeignCodexConfig(agent *AgentProcess, dir, agentUser str
 		return nil
 	}
 	return salvaged
+}
+
+// salvageCodexConfig reads a config.toml up for salvage without following a
+// symlink. Both heal paths read inside a directory another uid may have
+// written (the previous agent after a rename, or a foreign-uid codex run),
+// and the salvaged bytes are written back into the agent's rebuilt
+// CODEX_HOME — a link planted at config.toml would copy the contents of any
+// hive-readable file into the agent's home, the same read-and-echo primitive
+// audit F12 closed on the inference config. O_NOFOLLOW makes that fail with
+// ELOOP: the salvage yields nothing and the heal still removes the file.
+func salvageCodexConfig(path string) ([]byte, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0) // #nosec G304 -- the manager's own agent-home config path; O_NOFOLLOW refuses a planted symlink (audit F12), so only a real file at the path is read
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }() // read-only fd; nothing to lose on close error
+	return io.ReadAll(f)
 }
 
 // fileOwnerUID returns the numeric owner of path, or -1 when it cannot be
@@ -871,7 +888,7 @@ const inferenceConfigFileMode = 0o666
 // A missing file is the normal first-run case; callers already treat any error
 // as "start from the seed", so failing closed here costs nothing.
 func readInferenceConfigFile(path string) ([]byte, error) {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0) // #nosec G304 -- O_NOFOLLOW read of the per-agent inference config at the hive's own path; a planted symlink fails with ELOOP (audit F12)
 	if err != nil {
 		return nil, err
 	}
@@ -898,7 +915,7 @@ func readInferenceConfigFile(path string) ([]byte, error) {
 // write path, which CLOBBERED its contents. The audit named three sinks; all
 // three are now covered.
 func writeInferenceConfigFile(path string, data []byte) error {
-	f, err := os.OpenFile(path,
+	f, err := os.OpenFile(path, // #nosec G304 -- O_NOFOLLOW write of the hive-seeded inference config to its own per-agent path (audit F12)
 		os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW,
 		inferenceConfigFileMode)
 	if err != nil {
@@ -912,7 +929,7 @@ func writeInferenceConfigFile(path string, data []byte) error {
 }
 
 func writeAgentStateFile(path string, data []byte) error {
-	f, err := os.OpenFile(path,
+	f, err := os.OpenFile(path, // #nosec G304 -- O_NOFOLLOW write of the manager's own agent state file (audit F12)
 		os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW,
 		agentStateFileMode)
 	if err != nil {

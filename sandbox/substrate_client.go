@@ -103,7 +103,7 @@ func substrateControlTLS(o SubstrateOptions) (*tls.Config, error) {
 }
 
 func substrateCertPool(path string) (*x509.CertPool, error) {
-	pem, err := os.ReadFile(path)
+	pem, err := os.ReadFile(path) // #nosec G304 -- path is the operator-configured substrate CA bundle; the PEM is only parsed into a pool
 	if err != nil {
 		return nil, err
 	}

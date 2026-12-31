@@ -138,6 +138,44 @@ func TestHealForeignCodexConfig_SalvagesAndRemovesForeignConfig(t *testing.T) {
 	}
 }
 
+// TestHealForeignCodexConfig_SymlinkedConfigNotSalvaged pins the audit-F12
+// guard on the foreign-config salvage: a config.toml that is a symlink owned
+// by another uid must NOT be read through — the salvage would copy the link
+// target's contents into the agent's rebuilt home, a read-and-echo primitive.
+// The link must still be removed so codex can start clean.
+func TestHealForeignCodexConfig_SymlinkedConfigNotSalvaged(t *testing.T) {
+	installSuExecScript(t, passthroughSuExec)
+
+	m := healManager()
+	base := t.TempDir()
+	dir := filepath.Join(base, "home")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(dir, "config.toml")
+	victim := filepath.Join(base, "victim")
+	const secret = "hive-readable secret\n"
+	if err := os.WriteFile(victim, []byte(secret), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(victim, cfgPath); err != nil {
+		t.Fatal(err)
+	}
+	// The symlink is owned by the test uid; give the agent a DIFFERENT uid so
+	// the config counts as foreign without needing a privileged chown.
+	agent := &AgentProcess{Name: "scout", UID: os.Getuid() + 1}
+
+	if got := m.healForeignCodexConfig(agent, dir, "hive-scout"); got != nil {
+		t.Errorf("a symlinked config.toml must salvage nothing, got %q", got)
+	}
+	if _, err := os.Lstat(cfgPath); err != nil {
+		t.Errorf("the foreign symlink must still be removed: %v", err)
+	}
+	if content, err := os.ReadFile(victim); err != nil || string(content) != secret {
+		t.Errorf("the link target must be untouched, content=%q err=%v", content, err)
+	}
+}
+
 func TestHealForeignCodexConfig_RemoveFailureReturnsNil(t *testing.T) {
 	// su-exec refuses: the heal must give up (nil) and leave the file for the
 	// documented manual fix rather than pretending it salvaged anything.

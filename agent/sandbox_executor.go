@@ -689,7 +689,7 @@ func collectAgentReport(workspace string) (string, *outputschema.AgentReport, ou
 		return nil
 	})
 	for _, path := range candidates {
-		data, err := os.ReadFile(path)
+		data, err := os.ReadFile(path) // #nosec G304 -- candidates are the agent's own report files in its own workspace; the report is agent-authored by design and schema-validated before use
 		if err != nil {
 			continue
 		}

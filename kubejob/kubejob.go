@@ -775,7 +775,7 @@ func (l *Launcher) hiveNamespace() (string, error) {
 	if path == "" {
 		path = DefaultNamespacePath
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path) // #nosec G304 -- path is the in-cluster namespace file (const default when unset)
 	if err != nil {
 		return "", fmt.Errorf("kubejob: reading namespace: %w", err)
 	}

@@ -32,7 +32,7 @@ func OperatorToken() string {
 	if path == "" {
 		path = OperatorTokenFile
 	}
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- path is the operator token file (const default); the content is only trimmed into a header
 	if err != nil {
 		return ""
 	}

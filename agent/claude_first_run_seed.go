@@ -153,7 +153,7 @@ func (m *Manager) logClaudeFirstRunSkip(agentName, path string, err error) {
 // claudeFirstRunFileDenied returns the error when the file at path exists and
 // this process may not read it, nil in every other case.
 func claudeFirstRunFileDenied(path string) error {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) // #nosec G304 -- O_NOFOLLOW open of the agent home's own first-run marker; a planted symlink fails with ELOOP
 	if err != nil {
 		if errors.Is(err, fs.ErrPermission) {
 			return fmt.Errorf("read: %w", err)
@@ -299,7 +299,7 @@ type claudeFirstRunFileState struct {
 // the owner and mode of the file it actually read.
 func readClaudeFirstRunFile(path string) ([]byte, claudeFirstRunFileState, error) {
 	var state claudeFirstRunFileState
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) // #nosec G304 -- O_NOFOLLOW open of the agent home's own first-run seed file; a planted symlink fails with ELOOP
 	if err != nil {
 		return nil, state, fmt.Errorf("read: %w", err)
 	}
@@ -380,7 +380,7 @@ func createClaudeFirstRunFile(path string, data []byte, agentUID int) error {
 func publishClaudeFirstRunFile(path string, data []byte, prepare func(*os.File) error, stillCurrent func() error) (err error) {
 	tmpPath := path + claudeFirstRunSeedTempInfix +
 		strconv.Itoa(os.Getpid()) + "." + strconv.FormatInt(time.Now().UnixNano(), 36)
-	f, err := os.OpenFile(tmpPath,
+	f, err := os.OpenFile(tmpPath, // #nosec G304 -- O_EXCL|O_NOFOLLOW staging file beside the seed's own destination; the name carries this process's pid and nanotime
 		os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return fmt.Errorf("stage in %s: %w", filepath.Dir(path), err)

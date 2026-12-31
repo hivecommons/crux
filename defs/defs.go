@@ -130,7 +130,7 @@ func Load(path string) (map[string]config.AgentConfig, error) {
 // named by metadata.name; anything else is read as the AgentConfig YAML
 // itself and named by the file's base name.
 func LoadFile(path string) (string, config.AgentConfig, error) {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- path is the operator-named definition file; the content is only parsed as AgentConfig YAML
 	if err != nil {
 		return "", config.AgentConfig{}, fmt.Errorf("reading definition %s: %w", path, err)
 	}

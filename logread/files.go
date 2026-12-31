@@ -225,7 +225,7 @@ func loadGzip(f logFile, end, budget int64) (r region, tooLarge bool, err error)
 
 // gzipHead decompresses just the first line of a compressed history file.
 func gzipHead(path string) []byte {
-	fh, err := os.Open(path)
+	fh, err := os.Open(path) // #nosec G304 -- path names a history file in the hive's own log dir; only the first line is decompressed
 	if err != nil {
 		return nil
 	}

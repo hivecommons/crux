@@ -199,7 +199,7 @@ func ParseNearest(repoRoot, relPath string, lg *slog.Logger) (*AgentsConfig, err
 func parseAt(baseDir, agentsPath string, lg *slog.Logger) (*AgentsConfig, error) {
 	cfg := &AgentsConfig{Skills: map[string]string{}}
 
-	raw, err := os.ReadFile(agentsPath)
+	raw, err := os.ReadFile(agentsPath) // #nosec G304 -- agentsPath is the project's own agents.md at the configuration path; the content is only parsed as config
 	if err != nil {
 		if !os.IsNotExist(err) {
 			// Unreadable file: tolerate, log, and fall through to skills/.
@@ -329,7 +329,7 @@ func loadSkillFiles(baseDir string, dst map[string]string, lg *slog.Logger) {
 			lg.Warn("agentsmd: skill file is not a regular file, skipping", "file", name)
 			continue
 		}
-		text, rErr := os.ReadFile(path)
+		text, rErr := os.ReadFile(path) // #nosec G304 -- path names a skill file from readdir of the skills dir, already checked regular; the content only becomes a skill body
 		if rErr != nil {
 			lg.Warn("agentsmd: cannot read skill file, skipping", "file", name, "error", rErr)
 			continue

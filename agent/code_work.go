@@ -202,7 +202,7 @@ func scanCodeWork(target kickTranscriptTarget, cache *transcriptSessionCache, no
 		return nil
 	}
 	path := filepath.Join(AgentHome(target.agentName, target.uid, "copilot"), ".copilot", "session-state", name, "events.jsonl")
-	file, err := os.Open(path)
+	file, err := os.Open(path) // #nosec G304 -- path is built from the liveness scan's own session index under the agent's copilot home; the content only feeds the dashboard's work detection
 	if err != nil {
 		return nil
 	}

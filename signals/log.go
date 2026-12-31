@@ -112,7 +112,7 @@ func appendLine(path string, sig api.RunSignal) error {
 	if err != nil {
 		return fmt.Errorf("signals: %w", err)
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, fileMode)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, fileMode) // #nosec G304 -- path is the signals package's own log; append-only open
 	if err != nil {
 		return fmt.Errorf("signals: %w", err)
 	}
@@ -154,7 +154,7 @@ func Read(runDir string, sinceSeq int64, limit int) (api.RunSignalPage, error) {
 
 // readLines parses the log; a missing file is ErrNotFound.
 func readLines(path string) ([]api.RunSignal, error) {
-	f, err := os.Open(path)
+	f, err := os.Open(path) // #nosec G304 -- path is the signals package's own log; the content is only parsed into signals
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, ErrNotFound

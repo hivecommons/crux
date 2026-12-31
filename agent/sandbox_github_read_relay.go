@@ -233,7 +233,7 @@ var sandboxSystemRootFiles = []string{
 // PyPI) fail as a self-signed certificate. The relay CA stays first.
 func sandboxReadCABundle(relayPEM []byte, rootFiles []string) []byte {
 	for _, f := range rootFiles {
-		roots, err := os.ReadFile(f)
+		roots, err := os.ReadFile(f) // #nosec G304 -- rootFiles are the fixed system CA bundle paths; the PEM is only appended to the relay trust store
 		if err != nil || len(roots) == 0 {
 			continue
 		}

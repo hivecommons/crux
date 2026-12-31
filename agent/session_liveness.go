@@ -58,7 +58,7 @@ func copilotSessionStall(home string, kickAt, now time.Time) string {
 		}
 		return ""
 	}
-	data, err := os.ReadFile(events)
+	data, err := os.ReadFile(events) // #nosec G304 -- events.jsonl lives under the agent's own session-state dir; the content is only scanned for liveness markers
 	if err != nil {
 		return ""
 	}

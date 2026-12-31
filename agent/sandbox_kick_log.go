@@ -170,7 +170,7 @@ func latestKickLog(dir string) (id, content string, err error) {
 	if err != nil || len(infos) == 0 {
 		return "", "", err
 	}
-	data, err := os.ReadFile(filepath.Join(dir, infos[0].ID))
+	data, err := os.ReadFile(filepath.Join(dir, infos[0].ID)) // #nosec G304 -- the id comes from readdir of the hive's own kick-log dir; the content is only parsed for the header
 	if err != nil {
 		return "", "", err
 	}

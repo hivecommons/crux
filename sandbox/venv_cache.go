@@ -93,7 +93,7 @@ func VenvCacheKey(repo, workspace string, extraFiles ...string) (key string, ok 
 	h := sha256.New()
 	wrote := false
 	for _, name := range venvLockfiles {
-		data, err := os.ReadFile(filepath.Join(workspace, name))
+		data, err := os.ReadFile(filepath.Join(workspace, name)) // #nosec G304 -- the lockfiles live in the agent's own workspace; the content is only hashed into the cache key
 		if err != nil {
 			continue
 		}
@@ -191,13 +191,13 @@ func excludeVenv(workspace string) {
 		return
 	}
 	path := filepath.Join(infoDir, "exclude")
-	data, _ := os.ReadFile(path)
+	data, _ := os.ReadFile(path) // #nosec G304 -- path is the workspace's own git exclude file; the content is only scanned for the venv entry
 	for _, line := range strings.Split(string(data), "\n") {
 		if strings.TrimSpace(line) == VenvDirName || strings.TrimSpace(line) == "/"+VenvDirName {
 			return
 		}
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o660) // #nosec G302 -- git exclude is workspace state shared with the sandbox uid, not a secret
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o660) // #nosec G302,G304 -- git exclude is workspace state shared with the sandbox uid, not a secret
 	if err != nil {
 		return
 	}
@@ -221,7 +221,7 @@ func RetainedTranscriptDir(root string) string {
 func RetainTranscript(root, agent, workspace string, keep int) (string, error) {
 	slug := AgentSlug(agent)
 	src := filepath.Join(workspace, filepath.FromSlash(TranscriptRelPath))
-	data, err := os.ReadFile(src)
+	data, err := os.ReadFile(src) // #nosec G304 -- src is the transcript inside the agent's own workspace; the bytes are only retained in the cache
 	if err != nil {
 		if os.IsNotExist(err) {
 			return "", nil

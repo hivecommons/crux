@@ -45,7 +45,7 @@ const (
 // cache is missing, malformed, or carries no usable coverage reading. The
 // target falls back to DefaultCoverageTarget when the entry omits it.
 func ReadCoveragePreamble(path string) string {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- path is the metrics cache file the package itself writes; the content is only parsed for a preamble
 	if err != nil {
 		return ""
 	}

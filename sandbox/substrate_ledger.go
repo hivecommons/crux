@@ -63,7 +63,7 @@ func substrateLedgerFor(path string, log *slog.Logger) *substrateLedger {
 		return l
 	}
 	l := &substrateLedger{path: path}
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- path is the substrate ledger file this package itself maintains; the JSON is only decoded into leftover state
 	switch {
 	case err == nil:
 		if err := json.Unmarshal(data, &l.leftover); err != nil {

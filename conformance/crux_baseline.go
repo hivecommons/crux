@@ -117,7 +117,7 @@ func SourceRefVerifier(root string) func(Ref) error {
 		if clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
 			return fmt.Errorf("path leaves the source root")
 		}
-		data, err := os.ReadFile(filepath.Join(root, clean))
+		data, err := os.ReadFile(filepath.Join(root, clean)) // #nosec G304 -- clean is already checked against leaving the source root directly above; the read only loads a baseline fixture
 		if err != nil {
 			return err
 		}

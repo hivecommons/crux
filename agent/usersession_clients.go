@@ -132,7 +132,7 @@ func procClientOrphanedIn(root string, pid int) (orphaned, known bool) {
 
 // procParentPID reads the PPid field of <root>/<pid>/status.
 func procParentPID(root string, pid int) (int, error) {
-	data, err := os.ReadFile(filepath.Join(root, strconv.Itoa(pid), "status"))
+	data, err := os.ReadFile(filepath.Join(root, strconv.Itoa(pid), "status")) // #nosec G304 -- root is a /proc mount and the pid a readdir'd integer; the status text is only parsed for the ppid
 	if err != nil {
 		return 0, err
 	}
@@ -146,7 +146,7 @@ func procParentPID(root string, pid int) (int, error) {
 
 // procComm reads <root>/<pid>/comm, the process name; "" when unreadable.
 func procComm(root string, pid int) string {
-	data, err := os.ReadFile(filepath.Join(root, strconv.Itoa(pid), "comm"))
+	data, err := os.ReadFile(filepath.Join(root, strconv.Itoa(pid), "comm")) // #nosec G304 -- root is a /proc mount and the pid a readdir'd integer; the comm text is only matched
 	if err != nil {
 		return ""
 	}

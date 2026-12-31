@@ -187,7 +187,7 @@ var errInvalidWriteCounts = errors.New("invalid write counters JSON")
 // result, not an error.
 func LoadDurableWriteCounts(path string) (DurableWriteCounts, error) {
 	d := newDurableWriteCounts()
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- path is the proxy's own counters store; the JSON is only decoded into counters
 	if errors.Is(err, os.ErrNotExist) {
 		return d, nil
 	}

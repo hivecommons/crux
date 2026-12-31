@@ -90,7 +90,7 @@ func (e *Env) remoteStepRun(ctx context.Context, c *api.Client, args []string) i
 		fmt.Fprintln(e.Stderr, stepUsage)
 		return ExitUsage
 	}
-	schema, err := os.ReadFile(schemaFile)
+	schema, err := os.ReadFile(schemaFile) // #nosec G304 -- schemaFile is the --schema path the operator passed on the command line
 	if err != nil {
 		fmt.Fprintf(e.Stderr, "crux: step run: --schema: %v\n", err)
 		return ExitUsage

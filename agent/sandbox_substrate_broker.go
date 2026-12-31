@@ -122,7 +122,7 @@ func (w *substrateBrokerWriter) Push(ctx context.Context, bundle io.Reader) (sub
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 	bundlePath := filepath.Join(dir, brokerBundleName)
-	f, err := os.OpenFile(bundlePath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	f, err := os.OpenFile(bundlePath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600) // #nosec G304 -- O_EXCL create of the bundle file inside the broker's own just-made temp dir
 	if err != nil {
 		return substratebroker.PushResult{}, err
 	}
@@ -330,7 +330,7 @@ const bundleHeaderMax = 16
 // checkBundleHeader refuses a file that does not start with a git bundle
 // header.
 func checkBundleHeader(path string) error {
-	f, err := os.Open(path)
+	f, err := os.Open(path) // #nosec G304 -- path names the bundle the broker just received; only the git bundle header is checked
 	if err != nil {
 		return err
 	}

@@ -307,7 +307,7 @@ func readAgyConversationID(path string) string {
 	if path == "" {
 		return ""
 	}
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- path is the hive's own recorded-conversation-id file (empty or operator-configured); the content is only parsed as an id
 	if err != nil {
 		return ""
 	}

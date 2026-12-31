@@ -140,7 +140,7 @@ func (l *Launcher) token() string {
 	if path == "" {
 		path = DefaultTokenPath
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path) // #nosec G304 -- path is the in-cluster service-account token file (const default when unset)
 	if err != nil {
 		return ""
 	}
@@ -156,7 +156,7 @@ func (l *Launcher) client() (*http.Client, error) {
 	if path == "" {
 		path = DefaultCAPath
 	}
-	pem, err := os.ReadFile(path)
+	pem, err := os.ReadFile(path) // #nosec G304 -- path is the in-cluster CA bundle (const default when unset)
 	if err != nil {
 		return nil, fmt.Errorf("kubejob: reading in-cluster CA: %w", err)
 	}

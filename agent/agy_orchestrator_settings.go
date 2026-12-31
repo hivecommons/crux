@@ -51,7 +51,7 @@ func ReadAgyOrchestratorPair(home string) AgyOrchestratorPair {
 	if strings.TrimSpace(home) == "" {
 		return AgyOrchestratorPair{}
 	}
-	f, err := os.Open(filepath.Join(home, geminiHomeDirName, "antigravity-cli", "settings.json"))
+	f, err := os.Open(filepath.Join(home, geminiHomeDirName, "antigravity-cli", "settings.json")) // #nosec G304 -- home is the manager's own agent-home path; the antigravity settings file is the agent's own config, read only to mirror it
 	if err != nil {
 		return AgyOrchestratorPair{}
 	}

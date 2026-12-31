@@ -45,7 +45,7 @@ func ConfigHasTokens(claudeCredentialPath, copilotConfigPath string) bool {
 //   - .config/github-copilot/{apps,hosts}.json — a flat map keyed by host,
 //     each entry carrying an oauth_token. Any non-empty top-level map counts.
 func CredentialFileHasTokens(path string) bool {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- path is a hive-configured credential file; the read only reports whether an oauth token exists
 	if err != nil {
 		return false
 	}
@@ -115,7 +115,7 @@ const ConfigHeader = "// User settings belong in settings.json.\n// This file is
 // config to clear; RestoreTokens handles the missing-file case itself by
 // starting from an empty map.
 func ReadConfig(path string) (map[string]interface{}, error) {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- path is a hive-configured credential config; the JSON is unmarshalled into a fixed map
 	if err != nil {
 		return nil, err
 	}

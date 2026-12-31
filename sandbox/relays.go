@@ -125,7 +125,7 @@ func StageRelays() (string, func(), error) {
 }
 
 func copyRelay(src, dst string) error {
-	data, err := os.ReadFile(src)
+	data, err := os.ReadFile(src) // #nosec G304 -- src is the relay binary in the hive's own install tree, copied verbatim into the sandbox
 	if err != nil {
 		return err
 	}

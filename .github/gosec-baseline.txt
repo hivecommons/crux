@@ -56,6 +56,30 @@
 # cannot become a flag. Each is suppressed with a justified,
 # rule-specific #nosec. Remaining: 131 findings — 131 x G304 — 0 HIGH.
 #
+# The fifth burn-down batch (crux#662) removed the final 131 findings —
+# all of them G304, "potential file inclusion via variable". Each site
+# was read at head. Three carried malformed annotations that suppressed
+# nothing: logread/secrets.go and substratebridge/bridge.go said
+# "#nosec G122" (no such rule) and venv_cache.go's exclude append said
+# "#nosec G302" while the finding was G304; each now names G304 with its
+# existing reason. One real risk was fixed rather than annotated: the
+# two codex-home heal paths read config.toml inside a directory another
+# uid may have written and hand the salvaged bytes back into the agent's
+# rebuilt CODEX_HOME — a planted symlink was a read-and-echo primitive on
+# any hive-readable file (audit F12's class); salvageCodexConfig now
+# opens O_NOFOLLOW, so the salvage fails with ELOOP and the file is
+# still removed. Every other site opens a path the tree itself built
+# (the hive's own journals, markers, caches and lock files, cgroupfs and
+# /proc reads of readdir'd pids, O_NOFOLLOW/O_EXCL opens the tree
+# already guards), an operator-configured path (CA bundles, signing
+# keys, lane/runs/definition configs, in-cluster service-account files)
+# or the agent's own session/workspace state, whose trust tier is the
+# agent itself (the tmuxcompat load-buffer runs as the session's own
+# user, the same trust real tmux gives its own load-buffer). Each is
+# suppressed with a justified, rule-specific #nosec. Remaining: no
+# findings — the baseline is empty; the lane still blocks any new one.
+
+#
 #   - fixing a finding (or suppressing it with a justified #nosec) removes
 #     its line — the gate prints the exact line to delete;
 #   - a finding an edit moves to a new line carries its entry with it —
@@ -65,134 +89,3 @@
 #
 # One "<rule> <path>:<line>" entry per line, sorted; blank lines and lines
 # starting with # are ignored.
-G304 agent/agy_orchestrator_settings.go:54
-G304 agent/agy_turn.go:310
-G304 agent/authprobe.go:195
-G304 agent/bob_restrictions.go:272
-G304 agent/bob_restrictions.go:395
-G304 agent/bob_settings.go:320
-G304 agent/bob_settings.go:378
-G304 agent/claude_credential_bridge.go:518
-G304 agent/claude_first_run_seed.go:156
-G304 agent/claude_first_run_seed.go:302
-G304 agent/claude_first_run_seed.go:383
-G304 agent/claude_remote_control.go:277
-G304 agent/claude_session_adopt.go:131
-G304 agent/claude_session_state.go:97
-G304 agent/code_work.go:205
-G304 agent/copilottoken/copilottoken.go:118
-G304 agent/copilottoken/copilottoken.go:48
-G304 agent/credentials_watchdog.go:117
-G304 agent/git_identity_warn_dedupe.go:23
-G304 agent/interactive_home_gitconfig.go:84
-G304 agent/kick_logs.go:450
-G304 agent/kick_logs.go:517
-G304 agent/manager_homes.go:168
-G304 agent/manager_homes.go:241
-G304 agent/manager_homes.go:874
-G304 agent/manager_homes.go:901
-G304 agent/manager_homes.go:915
-G304 agent/manager_reap.go:129
-G304 agent/manager_uid_isolation.go:26
-G304 agent/manager_uid_isolation.go:66
-G304 agent/oomkill.go:25
-G304 agent/permissions_entry.go:80
-G304 agent/permissions_entry_linux.go:21
-G304 agent/pluk_dirs.go:146
-G304 agent/reap_scan.go:38
-G304 agent/reap_scan.go:43
-G304 agent/repeat_failure_aider.go:72
-G304 agent/repeat_failure_bash_env.go:371
-G304 agent/repeat_failure_bash_env.go:399
-G304 agent/repeat_failure_copilot.go:160
-G304 agent/repeat_failure_muse.go:114
-G304 agent/repeat_failure_openhands.go:207
-G304 agent/repeat_failure_record.go:199
-G304 agent/repeat_failure_record.go:421
-G304 agent/resumehandle/resumehandle.go:276
-G304 agent/resumehandle/resumehandle.go:349
-G304 agent/resumehandle/resumehandle.go:454
-G304 agent/sandbox_agent_log.go:69
-G304 agent/sandbox_executor.go:692
-G304 agent/sandbox_github_read_relay.go:236
-G304 agent/sandbox_kick_log.go:173
-G304 agent/sandbox_pr_text.go:47
-G304 agent/sandbox_run.go:262
-G304 agent/sandbox_substrate_broker.go:125
-G304 agent/sandbox_substrate_broker.go:333
-G304 agent/session_liveness.go:61
-G304 agent/session_recycle.go:64
-G304 agent/session_recycle.go:87
-G304 agent/sessionbackend/pluk.go:73
-G304 agent/tmuxcompat/buffers.go:61
-G304 agent/tmuxcompat/client.go:260
-G304 agent/uidmap.go:184
-G304 agent/usersession_clients.go:135
-G304 agent/usersession_clients.go:149
-G304 agent/usersession_home.go:238
-G304 agent/usersession_publish.go:336
-G304 agentlimits/agentlimits.go:214
-G304 agentlimits/agentlimits.go:219
-G304 agentlimits/agentlimits.go:240
-G304 agentlimits/agentlimits.go:394
-G304 agentlimits/agentlimits.go:472
-G304 agentlimits/agentlimits.go:484
-G304 agentsmd/agentsmd.go:202
-G304 agentsmd/agentsmd.go:332
-G304 audit/fileio.go:30
-G304 audit/fileio.go:39
-G304 audit/options.go:115
-G304 audit/options.go:59
-G304 audit/verify.go:51
-G304 bobguard/settings.go:284
-G304 checkout/store.go:107
-G304 claude/oauth.go:560
-G304 claude/operator_token.go:35
-G304 cli/step.go:93
-G304 cline/provider_file.go:108
-G304 cline/worker.go:339
-G304 cmdlog/log.go:224
-G304 cmdlog/log.go:260
-G304 cmdlog/log.go:278
-G304 conformance/crux_baseline.go:120
-G304 defs/defs.go:133
-G304 effectledger/ledger.go:175
-G304 effectledger/ledger.go:179
-G304 forgejwt/forgejwt.go:226
-G304 gates/store.go:184
-G304 keystore/secretfile.go:210
-G304 kubejob/client.go:143
-G304 kubejob/client.go:159
-G304 kubejob/kubejob.go:778
-G304 lanes/load.go:14
-G304 logread/files.go:228
-G304 logread/secrets.go:213
-G304 metricscache/metricscache.go:48
-G304 posture/check_linux.go:15
-G304 proxy/ghe_trust.go:93
-G304 proxy/inference_route.go:322
-G304 proxy/procnet.go:42
-G304 proxy/wire_usage.go:341
-G304 proxy/write_counters_store.go:190
-G304 pushbroker/normalize.go:109
-G304 runs/config.go:100
-G304 sandbox/relays.go:128
-G304 sandbox/sandbox.go:174
-G304 sandbox/sandbox.go:180
-G304 sandbox/substrate_client.go:106
-G304 sandbox/substrate_ledger.go:66
-G304 sandbox/substratebridge/bridge.go:372
-G304 sandbox/venv_cache.go:194
-G304 sandbox/venv_cache.go:200
-G304 sandbox/venv_cache.go:224
-G304 sandbox/venv_cache.go:96
-G304 sharedfile/sharedfile.go:154
-G304 sharedfile/sharedfile.go:207
-G304 sharedfile/sharedfile.go:218
-G304 signals/agents.go:103
-G304 signals/log.go:115
-G304 signals/log.go:157
-G304 token_cache_write.go:38
-G304 toolapprove/inbox.go:340
-G304 toolapprove/inbox_xprocess.go:59
-G304 upstreamproxy/upstreamproxy.go:144

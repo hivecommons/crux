@@ -515,7 +515,7 @@ func preserveClaudeCredential(path string, now time.Time) (string, error) {
 	var f *os.File
 	dst, err := claudeBridgeStaleName(path, now, func(dst string) (bool, error) {
 		var oerr error
-		f, oerr = os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+		f, oerr = os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600) // #nosec G304 -- O_EXCL|O_NOFOLLOW create of a stale-suffixed staging name beside the bridge's own destination path; a planted symlink fails with ELOOP
 		if errors.Is(oerr, fs.ErrExist) {
 			return true, nil
 		}

@@ -23,7 +23,7 @@ func uidIsolationMarkersReady(markerDir, revision string, uid int) bool {
 		filepath.Join(markerDir, fmt.Sprintf("agent-%d.ready", uid)): revision + ":" + strconv.Itoa(uid),
 	}
 	for path, expected := range checks {
-		data, err := os.ReadFile(path)
+		data, err := os.ReadFile(path) // #nosec G304 -- reads the ready-marker files this manager itself writes; the content is compared to the expected revision string
 		if err != nil || strings.TrimSpace(string(data)) != expected {
 			return false
 		}
@@ -63,7 +63,7 @@ func (m *Manager) publishRuntimeUIDIsolationMarker(name string) {
 	}
 	marker := filepath.Join(markerDir, fmt.Sprintf("agent-%d.ready", uid))
 	expected := revision + ":" + strconv.Itoa(uid)
-	if data, err := os.ReadFile(marker); err == nil && strings.TrimSpace(string(data)) == expected {
+	if data, err := os.ReadFile(marker); err == nil && strings.TrimSpace(string(data)) == expected { // #nosec G304 -- reads the ready-marker file this manager itself writes; the content is compared to the expected revision string
 		return
 	}
 	tmp := marker + ".tmp"

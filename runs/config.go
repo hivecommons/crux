@@ -97,7 +97,7 @@ type Config struct {
 
 // LoadConfig reads and validates the JSON configuration at path.
 func LoadConfig(path string) (Config, error) {
-	f, err := os.Open(path)
+	f, err := os.Open(path) // #nosec G304 -- path is the operator-supplied runs configuration; the JSON is validated on load
 	if err != nil {
 		return Config{}, fmt.Errorf("%w: %v", ErrConfig, err)
 	}

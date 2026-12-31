@@ -557,7 +557,7 @@ func LoadTokens(path string) *OAuthTokens {
 // holds no usable token". A file that was read but is malformed, or carries
 // no token block, returns (nil, nil). The error never carries file content.
 func ReadTokens(path string) (*OAuthTokens, error) {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- path is the operator-configured token file; the JSON is only decoded into token fields
 	if err != nil {
 		return nil, err
 	}

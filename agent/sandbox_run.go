@@ -259,7 +259,7 @@ func compactSandboxRunHistory(path string, maxBytes int64, keep int) error {
 	if err != nil || info.Size() <= maxBytes {
 		return err
 	}
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- path is the hive's own sandbox run history the compaction itself rewrites; the content is only re-emitted truncated
 	if err != nil {
 		return err
 	}

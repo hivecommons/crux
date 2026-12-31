@@ -196,7 +196,7 @@ func AppendRepeatFailureRecord(path string, rec RepeatFailureRecord) error {
 }
 
 func appendRepeatFailureLine(path string, line []byte) (bool, error) {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE|syscall.O_NOFOLLOW, repeatFailureRecordFileMode)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE|syscall.O_NOFOLLOW, repeatFailureRecordFileMode) // #nosec G304 -- O_NOFOLLOW append to the repeat-failure record this package itself maintains
 	if err != nil {
 		return false, err
 	}
@@ -418,7 +418,7 @@ func (c *RepeatFailureCollector) collectFile(agent, path string) (int, int, erro
 // each scrubbed record to the sink. It returns the records sent and the lines
 // that were not valid records.
 func (c *RepeatFailureCollector) drainCollecting(agent, collecting string) (int, int, error) {
-	f, err := os.OpenFile(collecting, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	f, err := os.OpenFile(collecting, os.O_RDONLY|syscall.O_NOFOLLOW, 0) // #nosec G304 -- O_NOFOLLOW drain of the collecting record this package itself wrote
 	if errors.Is(err, os.ErrNotExist) {
 		return 0, 0, nil
 	}

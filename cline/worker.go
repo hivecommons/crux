@@ -336,7 +336,7 @@ func commandArgs(provider, model string, opts options, state string) []string {
 const stdinTaskPrompt = "Do the task below."
 
 func selectedCredentials(configDir, provider string) ([]byte, error) {
-	raw, err := os.ReadFile(filepath.Join(configDir, "data", "settings", "providers.json"))
+	raw, err := os.ReadFile(filepath.Join(configDir, "data", "settings", "providers.json")) // #nosec G304 -- providers.json lives under the worker's operator-configured credential dir; the content is only decoded for provider credentials
 	if err != nil {
 		return nil, errors.New("Cline provider config missing; run cline auth under the worker's credential source (HIVE_CLINE_CONFIG_DIR)")
 	}

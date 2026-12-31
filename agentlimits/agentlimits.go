@@ -211,12 +211,12 @@ const AgentPrefix = "agent-"
 func (c *Controller) Probe() Host {
 	var h Host
 	if base, err := c.ownCgroup(); err == nil {
-		if b, err := os.ReadFile(filepath.Join(base, "memory.max")); err == nil {
+		if b, err := os.ReadFile(filepath.Join(base, "memory.max")); err == nil { // #nosec G304 -- reads the process's own cgroup memory.max; the content is only parsed for a byte count
 			if n, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64); err == nil && n > 0 {
 				h.MemoryBytes = n
 			}
 		}
-		if b, err := os.ReadFile(filepath.Join(base, "cpu.max")); err == nil {
+		if b, err := os.ReadFile(filepath.Join(base, "cpu.max")); err == nil { // #nosec G304 -- reads the process's own cgroup cpu.max; the content is only parsed for a quota
 			f := strings.Fields(string(b))
 			if len(f) == 2 && f[0] != "max" {
 				q, qerr := strconv.ParseFloat(f[0], 64)
@@ -237,7 +237,7 @@ func (c *Controller) Probe() Host {
 }
 
 func memTotal(path string) int64 {
-	f, err := os.Open(path)
+	f, err := os.Open(path) // #nosec G304 -- path is /proc/meminfo (test-injectable); the content is only parsed for MemTotal
 	if err != nil {
 		return 0
 	}
@@ -391,7 +391,7 @@ func (c *Controller) Confine(agent string, roots []int, lim Limits) (string, err
 // writeFile writes an existing cgroup interface file; cgroupfs files cannot
 // be created, so a missing one is os.ErrNotExist rather than a new file.
 func writeFile(path, value string) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_TRUNC, 0)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_TRUNC, 0) // #nosec G304 -- writes an existing cgroupfs interface file of the controller's own cgroup; cgroupfs files cannot be created
 	if err != nil {
 		return err
 	}
@@ -469,7 +469,7 @@ func parsePPID(stat string) (int, bool) {
 }
 
 func readWords(path string) (map[string]bool, error) {
-	b, err := os.ReadFile(path)
+	b, err := os.ReadFile(path) // #nosec G304 -- reads a cgroupfs file of the controller's own cgroup; the content is only split into words
 	if err != nil {
 		return nil, err
 	}
@@ -481,7 +481,7 @@ func readWords(path string) (map[string]bool, error) {
 }
 
 func readPids(path string) ([]int, error) {
-	b, err := os.ReadFile(path)
+	b, err := os.ReadFile(path) // #nosec G304 -- reads a cgroupfs pids file of the controller's own cgroup; the content is only parsed into pid integers
 	if err != nil {
 		return nil, err
 	}

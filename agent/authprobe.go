@@ -192,7 +192,7 @@ func agentCodexAuthPaths(agentName string, uid int, backend string) []string {
 }
 
 func codexAuthFileHasCredentials(path string) bool {
-	b, err := os.ReadFile(path)
+	b, err := os.ReadFile(path) // #nosec G304 -- path is one of the auth probe's own hardcoded credential-file locations; the read only reports whether credentials exist
 	if err != nil {
 		return false
 	}

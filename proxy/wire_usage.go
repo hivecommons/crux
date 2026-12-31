@@ -338,7 +338,7 @@ func appendWireUsageToFile(dir string) func(WireUsageEvent) error {
 				return err
 			}
 			var err error
-			f, err = os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, wireFilePerm)
+			f, err = os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, wireFilePerm) // #nosec G304 -- append-only open of the proxy's own usage journal at the configured path
 			if err != nil {
 				return err
 			}

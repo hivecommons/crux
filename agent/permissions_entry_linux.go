@@ -18,7 +18,7 @@ import (
 // /proc/self/fd link instead. O_PATH comes from x/sys/unix: the standard
 // syscall package does not define it.
 func openEntry(path string) (*os.File, error) {
-	return os.OpenFile(path, unix.O_PATH|syscall.O_NOFOLLOW, 0)
+	return os.OpenFile(path, unix.O_PATH|syscall.O_NOFOLLOW, 0) // #nosec G304 -- O_PATH|O_NOFOLLOW open for chmod-via-descriptor; a planted symlink fails with ELOOP
 }
 
 // pinUnopenableEntry is unreachable on Linux: openEntry's O_PATH descriptor

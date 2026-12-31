@@ -319,7 +319,7 @@ func inferenceTransport(caBundle string) (http.RoundTripper, error) {
 	if t, ok := caTransportCache[caBundle]; ok {
 		return t, nil
 	}
-	pem, err := os.ReadFile(caBundle)
+	pem, err := os.ReadFile(caBundle) // #nosec G304 -- caBundle is the operator-configured route CA bundle; the PEM is only parsed into a transport
 	if err != nil {
 		return nil, fmt.Errorf("read ca bundle %s: %w", caBundle, err)
 	}

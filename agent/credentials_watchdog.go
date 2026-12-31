@@ -114,7 +114,7 @@ const defaultCredentialRecovery = "operator dashboard device-flow login"
 // #5730 state — so every check built on Stat plus a parse reported a perfectly
 // healthy credential as an expired login.
 func credentialReadable(path string) (bool, error) {
-	f, err := os.Open(path)
+	f, err := os.Open(path) // #nosec G304 -- readability probe of the watchdog's own credential paths; the descriptor is closed unread
 	if err != nil {
 		return false, err
 	}

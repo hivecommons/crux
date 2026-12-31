@@ -274,7 +274,7 @@ func (m *Manager) moveSharedClaudeSettingsAside(agentName, path, reason string) 
 // tree to the agents group). Returns "" when the file is hive-owned and not
 // writable by agents, otherwise the reason it is not.
 func lockSharedClaudeSettings(path string) string {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) // #nosec G304 -- O_NOFOLLOW open of the shared settings file in the hive's own tree; a planted symlink fails with ELOOP
 	if err != nil {
 		return fmt.Sprintf("open: %v", err)
 	}

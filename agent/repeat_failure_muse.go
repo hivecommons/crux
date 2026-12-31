@@ -111,7 +111,7 @@ func museRealSubdirs(dir string) (out []string, truncated bool) {
 	if !copilotRecordRealDir(dir) {
 		return nil, false
 	}
-	f, err := os.Open(dir)
+	f, err := os.Open(dir) // #nosec G304 -- dir was just validated by copilotRecordRealDir; the open only lists entries the walk then checks
 	if err != nil {
 		return nil, false
 	}

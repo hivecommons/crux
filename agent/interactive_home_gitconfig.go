@@ -81,7 +81,7 @@ var gitIdentityConfigCandidates = []string{gitConfigFileName, filepath.Join(".co
 // agent UID, so a shell-out would resolve a different HOME and a different
 // answer than the one this check is about.
 func gitConfigDeclaresUserIdentity(path string) bool {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- reads the agent home's own .gitconfig to detect a declared identity; the content is only matched, never emitted
 	if err != nil {
 		return false
 	}

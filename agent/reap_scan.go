@@ -35,12 +35,12 @@ func scanProcFS(visit processVisitor) error {
 		dir := filepath.Join(procRoot, entry.Name())
 
 		// cmdline is NUL-separated; read it raw.
-		cmdline, err := os.ReadFile(filepath.Join(dir, "cmdline"))
+		cmdline, err := os.ReadFile(filepath.Join(dir, "cmdline")) // #nosec G304 -- walks the kernel's /proc/<pid> entries from readdir names; the cmdline is only matched against known markers
 		if err != nil || len(cmdline) == 0 {
 			continue
 		}
 		visit(pid, strings.ReplaceAll(string(cmdline), "\x00", " "), func() string {
-			environ, err := os.ReadFile(filepath.Join(dir, "environ"))
+			environ, err := os.ReadFile(filepath.Join(dir, "environ")) // #nosec G304 -- walks the kernel's /proc/<pid> entries from readdir names; the environ is only matched against known markers
 			if err != nil {
 				return ""
 			}

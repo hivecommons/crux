@@ -275,6 +275,40 @@ func TestHealCodexHomeOwnership_ChownFailureFallsBackToRebuild(t *testing.T) {
 	}
 }
 
+// TestHealCodexHomeOwnership_RebuildRefusesSymlinkedConfig pins the audit-F12
+// guard on the rebuild salvage: a config.toml that is a symlink planted while
+// another uid owned the home must NOT be read through — the salvaged bytes
+// are written back into the agent's rebuilt CODEX_HOME, so reading through
+// the link would copy any hive-readable file's contents there. The rebuild
+// itself must still run.
+func TestHealCodexHomeOwnership_RebuildRefusesSymlinkedConfig(t *testing.T) {
+	_, removeCalls := stubCodexHealMechanisms(t, false, true)
+	m, agent := codexHealTestManager(t, os.Getuid()+12345)
+	base := t.TempDir()
+	dir := filepath.Join(base, "codex-cxa")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	victim := filepath.Join(base, "victim")
+	const secret = "hive-readable secret\n"
+	if err := os.WriteFile(victim, []byte(secret), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(victim, filepath.Join(dir, "config.toml")); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := m.healCodexHomeOwnership(agent, dir, "hive-cxa"); got != nil {
+		t.Errorf("a symlinked config.toml must salvage nothing, got %q", got)
+	}
+	if *removeCalls != 1 {
+		t.Errorf("the rebuild must still run, got %d removals", *removeCalls)
+	}
+	if content, err := os.ReadFile(victim); err != nil || string(content) != secret {
+		t.Errorf("the link target must be untouched, content=%q err=%v", content, err)
+	}
+}
+
 // TestHealCodexHomeOwnership_BothMechanismsFailStaysLoud pins the constraint
 // that an unrepairable home keeps its loud ERROR and salvages nothing —
 // silence here would hide a dead agent.

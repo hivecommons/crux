@@ -35,7 +35,7 @@ func WriteAgentTokenCache(cachePath, token string, ownerOnly bool) (existed, pre
 		existed = true
 		preCreated = AgentTokenCachePreCreated(info)
 	}
-	f, err := os.OpenFile(cachePath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, AgentTokenCacheCreatePerms)
+	f, err := os.OpenFile(cachePath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, AgentTokenCacheCreatePerms) // #nosec G304 -- cachePath is the entrypoint-precreated token cache inode the documented O_TRUNC-in-place delivery invariant requires
 	if err != nil {
 		return existed, preCreated, fmt.Errorf("opening agent token cache %s: %w", cachePath, err)
 	}

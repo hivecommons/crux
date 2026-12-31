@@ -368,7 +368,7 @@ func writeRepeatFailureRouteFileNoFollow(path string, content []byte) error {
 }
 
 func writeFileNoFollow(path string, content []byte, mode os.FileMode) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, mode)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, mode) // #nosec G304 -- O_EXCL|O_NOFOLLOW create of a route file this package itself names; a planted symlink fails with ELOOP
 	if err != nil {
 		return err
 	}
@@ -396,7 +396,7 @@ func (m *Manager) removeRepeatFailureFile(agent *AgentProcess, path, header stri
 	var existing []byte
 	var err error
 	if userSpec == "" {
-		existing, err = os.ReadFile(path)
+		existing, err = os.ReadFile(path) // #nosec G304 -- reads a route file this package itself wrote (header-checked before use) or reads it as the agent user
 	} else {
 		existing, err = readFileAsUser(userSpec, path)
 	}

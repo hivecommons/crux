@@ -106,7 +106,7 @@ func (b *Broker) stripTrailingBlankLines(ctx context.Context, files []string) (a
 		if !changed {
 			continue
 		}
-		onDisk, err := os.ReadFile(abs)
+		onDisk, err := os.ReadFile(abs) // #nosec G304 -- abs is a file the walk of the pushed tree itself produced; the content is only re-read to normalise line endings
 		if err != nil {
 			return false, fmt.Errorf("reading %s: %w", rel, err)
 		}

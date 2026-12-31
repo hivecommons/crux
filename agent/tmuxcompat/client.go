@@ -257,7 +257,7 @@ func connect(path string) (net.Conn, error) {
 
 // connectOrStart starts a server unless another client just did.
 func (r *runner) connectOrStart(path string) (net.Conn, error) {
-	lock, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0o600)
+	lock, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0o600) // #nosec G304 -- the lock file sits beside the server socket in the session's own runtime dir; O_NOFOLLOW|O_CLOEXEC open for flock
 	if err != nil {
 		return nil, err
 	}

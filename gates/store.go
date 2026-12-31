@@ -181,7 +181,7 @@ func (st *store) appendJournal(entry JournalEntry) error {
 }
 
 func readRecord(path string) (Record, error) {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- path is the gate store's own record file; the content is only decoded as JSON
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return Record{}, err

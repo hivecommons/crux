@@ -44,7 +44,7 @@ func (e *SandboxExecutor) sandboxPRText(ctx context.Context, workspace, agent st
 // runes, or "" when the file is absent or unreadable. The title file is
 // reduced to its first line so a stray paragraph cannot become a PR title.
 func readWorkspaceText(path string, max int) string {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- path names the workspace's own title/body file; the read is size-capped and the text only seeds the PR draft
 	if err != nil {
 		return ""
 	}

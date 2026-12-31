@@ -172,11 +172,11 @@ func Open(path string) (*Ledger, error) {
 			return nil, fmt.Errorf("effectledger: create journal directory: %w", err)
 		}
 	}
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|os.O_APPEND, fileMode)
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|os.O_APPEND, fileMode) // #nosec G304 -- path is the effectledger's own journal at the configured path
 	if err != nil {
 		return nil, fmt.Errorf("effectledger: open journal: %w", err)
 	}
-	lock, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, fileMode)
+	lock, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, fileMode) // #nosec G304 -- the lock file beside the effectledger's own journal
 	if err != nil {
 		file.Close()
 		return nil, fmt.Errorf("effectledger: open journal lock: %w", err)

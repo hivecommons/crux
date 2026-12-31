@@ -27,7 +27,7 @@ func ensureParent(path string) error {
 }
 
 func openAppend(path string) (*os.File, error) {
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, fileMode)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, fileMode) // #nosec G304 -- path is the hive's own audit journal at the configured path; append-only open
 	if err != nil {
 		return nil, fmt.Errorf("audit: open journal: %w", err)
 	}
@@ -36,7 +36,7 @@ func openAppend(path string) (*os.File, error) {
 
 // readRecords decodes every non-blank line in path. A missing file is empty.
 func readRecords(path string) ([]Record, error) {
-	f, err := os.Open(path)
+	f, err := os.Open(path) // #nosec G304 -- path is the hive's own audit journal; the content is only decoded as chained records
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}

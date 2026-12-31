@@ -126,7 +126,7 @@ func killAgentProcesses(uid int, logger *slog.Logger) int {
 		}
 
 		statusPath := filepath.Join(procPath, entry.Name(), "status")
-		f, err := os.Open(statusPath)
+		f, err := os.Open(statusPath) // #nosec G304 -- walks the kernel's /proc/<pid> entries from readdir names; the status text is only parsed for uid and ppid
 		if err != nil {
 			continue
 		}

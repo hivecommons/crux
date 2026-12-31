@@ -181,7 +181,7 @@ func (u *UIDMap) Save(path string) error {
 
 // LoadUIDMap reads a UID map from the given path.
 func LoadUIDMap(path string) (*UIDMap, error) {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- path is the operator-configured uid map; the content is only parsed into uid pairs
 	if err != nil {
 		return nil, fmt.Errorf("read uid-map: %w", err)
 	}

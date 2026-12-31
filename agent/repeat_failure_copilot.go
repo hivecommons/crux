@@ -157,7 +157,7 @@ func (r *copilotRecordReader) readSession(path string, sess *copilotRecordSessio
 // since sess.offset (at most copilotRecordReadMax bytes, up to size) and
 // passes each to handle. The offset moves past the lines handled.
 func readAppendedLines(path string, sess *copilotRecordSession, size int64, handle func(line []byte)) {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0) // #nosec G304 -- O_NOFOLLOW read of the record session file, bounded by the stat size and the session offset
 	if err != nil {
 		return
 	}

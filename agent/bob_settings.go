@@ -317,7 +317,7 @@ func (m *Manager) ensureBobV1AuthSettings(agentName, home string) {
 	}
 
 	settings := map[string]any{}
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- path is the operator-seeded bob settings file under the manager-built agent home; the JSON is unmarshalled into a fixed shape
 	switch {
 	case err == nil:
 		// A corrupt/truncated file must not wedge every bob agent forever.
@@ -375,7 +375,7 @@ func (m *Manager) ensureBobV2AuthSettings(agentName, home string) {
 	}
 
 	settings := map[string]any{}
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- path is the operator-seeded bob settings file under the manager-built agent home; the JSON is unmarshalled into a fixed shape
 	switch {
 	case err == nil:
 		if uerr := json.Unmarshal(data, &settings); uerr != nil {

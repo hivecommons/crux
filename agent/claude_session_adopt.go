@@ -128,7 +128,7 @@ func (m *Manager) readClaudeSessionAsOwner(path string) ([]byte, error) {
 // readClaudeSessionForAdoption reads a seed source, falling back to a read as
 // the file's owner when this process is not permitted to open it.
 func (m *Manager) readClaudeSessionForAdoption(path string) ([]byte, error) {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- seed sources are claude session files under the hive's own agent homes; the read is size-capped and its content only classifies the session
 	if err == nil || !errors.Is(err, fs.ErrPermission) {
 		return data, err
 	}

@@ -56,7 +56,7 @@ func lockPath(path string, wait time.Duration) func() {
 	if err := os.MkdirAll(filepath.Dir(path), inboxDirMode); err != nil {
 		return nil
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600) // #nosec G304 -- O_CREATE open of the inbox file in the hive's own toolapprove dir
 	if err != nil {
 		return nil
 	}

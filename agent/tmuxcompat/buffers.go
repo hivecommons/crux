@@ -58,7 +58,7 @@ func (c *call) loadBuffer(f flags) error {
 		if !strings.HasPrefix(path, "/") {
 			path = c.req.Cwd + "/" + path
 		}
-		if data, err = os.ReadFile(path); err != nil {
+		if data, err = os.ReadFile(path); err != nil { // #nosec G304 -- load-buffer runs as the session's own user, the same trust real tmux gives its own load-buffer; the path is the client's own cwd-relative argument
 			return err
 		}
 	}

@@ -273,7 +273,7 @@ func isSafeResumeID(id string) bool {
 // line (its metadata record) and checks it against the shortened id in the
 // file name, so a truncated or foreign file never yields a handle.
 func geminiSessionID(path string) string {
-	f, err := os.Open(path)
+	f, err := os.Open(path) // #nosec G304 -- path names a session file under the agent's own home; the content is only parsed for an id that is matched back
 	if err != nil {
 		return ""
 	}
@@ -346,7 +346,7 @@ func gooseLaunchLogID(name string) string {
 // [A-Za-z0-9_-] token is never offered because it is rendered into a shell
 // command.
 func gooseSessionID(path string) string {
-	f, err := os.Open(path)
+	f, err := os.Open(path) // #nosec G304 -- path names a session file under the agent's own home; the content is only parsed for an id that is matched back
 	if err != nil {
 		return ""
 	}
@@ -451,7 +451,7 @@ func canonicalPath(p string) string {
 // the project root.
 func geminiProjectDir(_, dir, workDir string) bool {
 	workDir = filepath.Clean(workDir)
-	if raw, err := os.ReadFile(filepath.Join(dir, geminiProjectRootMarker)); err == nil {
+	if raw, err := os.ReadFile(filepath.Join(dir, geminiProjectRootMarker)); err == nil { // #nosec G304 -- reads the project-root marker in the agent's own config dir; the content is only compared to the known workdir
 		return filepath.Clean(strings.TrimSpace(string(raw))) == workDir
 	}
 	sum := sha256.Sum256([]byte(workDir))

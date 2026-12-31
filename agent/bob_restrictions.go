@@ -269,7 +269,7 @@ func (m *Manager) applyBobCommandDenials(agentName, home string, uid int, r bobR
 	}
 
 	settings := map[string]any{}
-	if data, err := os.ReadFile(filepath.Join(shared, bobSettingsFileName)); err == nil {
+	if data, err := os.ReadFile(filepath.Join(shared, bobSettingsFileName)); err == nil { // #nosec G304 -- shared is the hive's own shared-state directory; the settings JSON is unmarshalled into a fixed shape
 		if uerr := json.Unmarshal(data, &settings); uerr != nil {
 			settings = map[string]any{}
 		}
@@ -392,7 +392,7 @@ func writeBobRestrictionFile(path string, body []byte) error {
 // when merging the deny list and guard hook into its own content changes
 // nothing.
 func bobRestrictionFileCurrent(path string, want []byte, denied []string, hookCmd string) bool {
-	have, err := os.ReadFile(path)
+	have, err := os.ReadFile(path) // #nosec G304 -- path names the restriction file this package itself writes and re-reads; the content is only compared bytewise
 	if err != nil {
 		return false
 	}

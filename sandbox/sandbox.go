@@ -171,13 +171,13 @@ func (l PodmanLauncher) Run(ctx context.Context, spec LaunchSpec) (res Result, r
 			ticker := time.NewTicker(100 * time.Millisecond)
 			defer ticker.Stop()
 			for {
-				if id, err := os.ReadFile(cidPath); err == nil && len(strings.TrimSpace(string(id))) != 0 {
+				if id, err := os.ReadFile(cidPath); err == nil && len(strings.TrimSpace(string(id))) != 0 { // #nosec G304 -- cidPath is the container-id file in the hive's own run dir; the content is only parsed as an id
 					spec.OnStarted()
 					return
 				}
 				select {
 				case <-done:
-					if id, err := os.ReadFile(cidPath); err == nil && len(strings.TrimSpace(string(id))) != 0 {
+					if id, err := os.ReadFile(cidPath); err == nil && len(strings.TrimSpace(string(id))) != 0 { // #nosec G304 -- cidPath is the container-id file in the hive's own run dir; the content is only parsed as an id
 						spec.OnStarted()
 					}
 					return
