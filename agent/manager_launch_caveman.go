@@ -78,7 +78,7 @@ func (m *Manager) installCavemanForAgent(agent *AgentProcess, backend string) {
 // with the agent's HOME and a per-agent npm cache, and logs a failure.
 func (m *Manager) runCavemanInstaller(agent *AgentProcess, home, userSpec, dir string, argv []string) {
 	agentDir := filepath.Join("/data/agents", agent.Name)
-	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd := exec.Command(argv[0], argv[1:]...) // #nosec G204 -- argv comes from cavemanInstallArgv's fixed switch over the backend name (npx with pinned caveman refs), never from agent or request input
 	cmd.Dir = dir
 	npmCache := cavemanNpmCachePath(agentDir, agent.UID)
 	env := []string{"HOME=" + home, "npm_config_cache=" + npmCache}

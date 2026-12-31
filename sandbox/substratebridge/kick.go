@@ -123,7 +123,7 @@ func (k *KickServer) await(ctx context.Context, ch <-chan struct{}, d time.Durat
 }
 
 func (k *KickServer) run(ctx context.Context) int {
-	cmd := exec.CommandContext(ctx, k.Command[0], k.Command[1:]...)
+	cmd := exec.CommandContext(ctx, k.Command[0], k.Command[1:]...) // #nosec G204 -- runs the job-bridge command the operator declared on the CLI, with the bearer token stripped from its env; the substrate is the confinement boundary
 	cmd.Stdout, cmd.Stderr = k.Stdout, k.Stderr
 	cmd.Env = withoutEnv(os.Environ(), k.TokenEnv)
 	err := cmd.Run()

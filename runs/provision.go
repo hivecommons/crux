@@ -69,7 +69,7 @@ func (p GitProvisioner) Provision(ctx context.Context, dir string, wt api.Contai
 }
 
 func execRunner(ctx context.Context, dir, name string, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, name, args...)
+	cmd := exec.CommandContext(ctx, name, args...) // #nosec G204 -- git runner for allowlisted public checkouts: callers pass fixed git subcommands and the credential-free sanitized env below
 	cmd.Dir = dir
 	// Never prompt and never carry a credential: the ad-hoc form is for
 	// public repositories on the allowlist, so git gets the sandbox's

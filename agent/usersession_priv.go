@@ -235,7 +235,7 @@ func newUserSessionPrivCmd(ctx context.Context, user string, stdin io.Reader, ar
 	if user == "" || len(argv) == 0 {
 		return nil, errors.New("refusing to run without an explicit identity and command")
 	}
-	cmd := exec.CommandContext(ctx, userSuExecBinary, append([]string{user}, argv...)...)
+	cmd := exec.CommandContext(ctx, userSuExecBinary, append([]string{user}, argv...)...) // #nosec G204 -- user is validated non-empty above and argv comes from the tree's own git/tar/sh invocations; the child env is PATH alone
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
 	cmd.Stdin = stdin
 	if user != userSessionRootSpec {
@@ -265,7 +265,7 @@ const userSessionRootKillScript = `kill -s KILL -- "-$1" 2>/dev/null || kill -KI
 // its process group) through the setuid helper, the only way the hive's uid
 // can signal a root process.
 func killUserSessionRootGroup(pid int, env []string) error {
-	kill := exec.Command(userSuExecBinary, userSessionRootKillArgv(pid)...)
+	kill := exec.Command(userSuExecBinary, userSessionRootKillArgv(pid)...) // #nosec G204 -- the only variable is the pid, an int formatted by strconv in userSessionRootKillArgv; the script is the fixed root-kill constant
 	kill.Env = env
 	if out, err := kill.CombinedOutput(); err != nil {
 		return outputErr("killing privileged child", err, out)

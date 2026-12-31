@@ -534,7 +534,7 @@ func ValidID(id string) bool {
 // set) is in the child's environment for the credential helper alone.
 func execRunner(token string) Runner {
 	return func(ctx context.Context, dir string, name string, args ...string) ([]byte, error) {
-		cmd := exec.CommandContext(ctx, name, args...)
+		cmd := exec.CommandContext(ctx, name, args...) // #nosec G204 -- the os/exec Runner seam: callers are the checkout's own git invocations with fixed subcommands; the token rides the environment, not the argv
 		cmd.Dir = dir
 		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
 		if token != "" {

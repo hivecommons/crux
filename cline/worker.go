@@ -250,7 +250,7 @@ func run(opts options, stdin io.Reader, stdout, stderr io.Writer) error {
 		defer file.Close()
 		stdin = file
 	}
-	cmd := exec.CommandContext(ctx, opts.binary, commandArgs(provider, model, opts, state)...)
+	cmd := exec.CommandContext(ctx, opts.binary, commandArgs(provider, model, opts, state)...) // #nosec G204 -- binary is the operator's flag default; commandArgs builds the provider/model argv from config and keeps the task itself on stdin, off argv
 	cmd.Dir = opts.cwd
 	cmd.Stdin = stdin
 	cmd.Stderr = stderr

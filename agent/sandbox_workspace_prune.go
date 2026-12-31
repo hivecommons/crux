@@ -38,7 +38,7 @@ func pruneFinishedSandboxWorkspace(workspace string) (string, error) {
 	if err := os.RemoveAll(venv); err != nil {
 		// os.RemoveAll's openat-based descent can fail on NFS-backed /data
 		// where a shell rm succeeds (#5379).
-		if out, rmErr := exec.Command("rm", "-rf", "--", venv).CombinedOutput(); rmErr != nil {
+		if out, rmErr := exec.Command("rm", "-rf", "--", venv).CombinedOutput(); rmErr != nil { // #nosec G204 -- venv is a path WalkDir found under the workspace and "--" ends option parsing so it cannot become a flag; rm is the fixed binary
 			return "", fmt.Errorf("removing %s: %w; rm -rf: %v: %s", venv, err, rmErr, strings.TrimSpace(string(out)))
 		}
 	}

@@ -147,7 +147,7 @@ func (l PodmanLauncher) Run(ctx context.Context, spec LaunchSpec) (res Result, r
 		defer func() {
 			cleanupCtx, cancel := context.WithTimeout(context.Background(), clineContainerCleanupTimeout)
 			defer cancel()
-			cleanup := exec.CommandContext(cleanupCtx, bin, "rm", "--force", "--ignore", spec.Name)
+			cleanup := exec.CommandContext(cleanupCtx, bin, "rm", "--force", "--ignore", spec.Name) // #nosec G204 -- cleanup rm with the generated container name (hive-cline- + provider id); bin is the configured podman path
 			cleanup.Env = spec.ClineProvider.SanitizeEnv(SanitizedEnv(os.Environ(), spec.EnvAllowlist, spec.Env))
 			if err := cleanup.Run(); err != nil {
 				runErr = errors.Join(runErr, fmt.Errorf("sandbox: Cline container cleanup failed; remove %s before retrying", spec.Name))
@@ -155,7 +155,7 @@ func (l PodmanLauncher) Run(ctx context.Context, spec LaunchSpec) (res Result, r
 			}
 		}()
 	}
-	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd := exec.CommandContext(ctx, bin, args...) // #nosec G204 -- podman run with the configured image, the generated container name and the job's requested command; the container is the confinement boundary
 	cmd.Env = SanitizedEnv(os.Environ(), spec.EnvAllowlist, spec.Env)
 	if spec.ClineProvider != nil {
 		cmd.Env = spec.ClineProvider.SanitizeEnv(cmd.Env)

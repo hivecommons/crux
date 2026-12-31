@@ -147,14 +147,14 @@ func (m *Manager) sanitizeGitRemotes(agent *AgentProcess) {
 			return nil
 		}
 		repoDir := filepath.Dir(path)
-		out, err := exec.Command("git", "-C", repoDir, "remote", "get-url", "origin").Output()
+		out, err := exec.Command("git", "-C", repoDir, "remote", "get-url", "origin").Output() // #nosec G204 -- repoDir is a directory WalkDir found under the agent's own workdir and lands as git -C's single argument; with no shell a crafted directory name cannot become a flag
 		if err != nil {
 			return filepath.SkipDir
 		}
 		url := strings.TrimSpace(string(out))
 		if match := embeddedTokenRe.FindStringSubmatch(url); match != nil {
 			clean := "https://" + match[1]
-			_ = exec.Command("git", "-C", repoDir, "remote", "set-url", "origin", clean).Run()
+			_ = exec.Command("git", "-C", repoDir, "remote", "set-url", "origin", clean).Run() // #nosec G204 -- clean is the host embeddedTokenRe already extracted from the remote URL, written back as git's own set-url argument; no shell
 			m.logger.Info("stripped embedded token from git remote",
 				"agent", agent.Name, "repo", repoDir)
 		}

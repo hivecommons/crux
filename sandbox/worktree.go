@@ -122,7 +122,7 @@ func (m WorktreeManager) run(ctx context.Context, dir string, name string, args 
 	if m.Runner != nil {
 		return m.Runner(ctx, dir, name, args...)
 	}
-	cmd := exec.CommandContext(ctx, name, args...)
+	cmd := exec.CommandContext(ctx, name, args...) // #nosec G204 -- git runner seam: callers pass "git" with fixed worktree subcommands; Runner is the seam tests substitute
 	cmd.Dir = dir
 	return cmd.CombinedOutput()
 }

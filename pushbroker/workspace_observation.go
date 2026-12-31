@@ -200,7 +200,7 @@ func workspaceObservationAttributesSafe(out []byte, path string) bool {
 type workspaceObservationRunner struct{}
 
 func (workspaceObservationRunner) Run(ctx context.Context, dir string, env []string, name string, args ...string) ([]byte, error) {
-	command := exec.CommandContext(ctx, name, args...)
+	command := exec.CommandContext(ctx, name, args...) // #nosec G204 -- the observation runner's callers pass "git --literal-pathspecs" with crux-built arguments
 	command.Dir, command.Env = dir, env
 	var output workspaceObservationOutput
 	command.Stdout, command.Stderr = &output, io.Discard

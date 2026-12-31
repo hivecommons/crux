@@ -164,7 +164,7 @@ const userSessionSpekInitScript = `set -e; cd -- "$1"; HOME=$2; export HOME; exe
 type gitRunFunc func(ctx context.Context, dir string, env []string, args ...string) ([]byte, error)
 
 func execUserSessionGit(ctx context.Context, dir string, env []string, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd := exec.CommandContext(ctx, "git", args...) // #nosec G204 -- fixed "git" binary; args are the workspace hand-over's own subcommands, and gitRunFunc is the seam tests substitute
 	cmd.Dir = dir
 	cmd.Env = env
 	cmd.WaitDelay = tmuxCmdWaitDelay

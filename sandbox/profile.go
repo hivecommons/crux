@@ -260,7 +260,7 @@ func (ProcessRunner) Run(ctx context.Context, p Profile, cmd Command) (Result, e
 		runCtx, cancel = context.WithTimeout(ctx, p.Timeout)
 		defer cancel()
 	}
-	c := exec.CommandContext(runCtx, cmd.Argv[0], cmd.Argv[1:]...)
+	c := exec.CommandContext(runCtx, cmd.Argv[0], cmd.Argv[1:]...) // #nosec G204 -- the ProcessRunner's purpose is to run the requested argv; Validate above refuses profiles it cannot confine and no shell sits between the argv and the process
 	c.Env = processEnv(cmd.Env)
 	c.Dir = cmd.Dir
 	if c.Dir == "" {

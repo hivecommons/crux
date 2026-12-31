@@ -227,11 +227,11 @@ func (m *Manager) tmuxNewSessionCmd(agent *AgentProcess, dir string) *exec.Cmd {
 	if agent.UID > 0 {
 		suExecArgs := []string{"su-exec", m.agentExecUserSpec(agent)}
 		tmuxArgs := append(m.tmuxBaseArgs(agent), newSessionCommands(agent.tmuxSession, dir)...)
-		cmd = exec.Command(suExecArgs[0], append(suExecArgs[1:], tmuxArgs...)...)
+		cmd = exec.Command(suExecArgs[0], append(suExecArgs[1:], tmuxArgs...)...) // #nosec G204 -- su-exec prefix and tmux argv are built here from the agent's own uid/gid spec and generated session id; every element is a crux constant or internal id
 	} else {
 		base := m.tmuxBaseArgs(agent)
 		tmuxArgs := append(base[1:], newSessionCommands(agent.tmuxSession, dir)...)
-		cmd = exec.Command(base[0], tmuxArgs...)
+		cmd = exec.Command(base[0], tmuxArgs...) // #nosec G204 -- tmux base args and newSessionCommands are crux's own constants plus the generated session id and workdir
 	}
 	cmd.Env = agentUserEnv()
 	return cmd
@@ -258,7 +258,7 @@ func outputErr(prefix string, err error, output []byte) error {
 
 func (m *Manager) tmuxCmd(agent *AgentProcess, args ...string) *exec.Cmd {
 	name, argv := m.tmuxCommandLine(agent, args...)
-	cmd := exec.Command(name, argv...)
+	cmd := exec.Command(name, argv...) // #nosec G204 -- wrapper: name and argv come from tmuxCommandLine, and every internal caller passes tmux subcommands with crux-built arguments
 	// The client may be the one that cold-starts the server, and the server
 	// copies the client's environment into its GLOBAL environment, where the
 	// agent user can read it back (show-environment -g, /proc/<pid>/environ).
@@ -275,7 +275,7 @@ func (m *Manager) tmuxCmd(agent *AgentProcess, args ...string) *exec.Cmd {
 // the output pipes after the kill.
 func (m *Manager) tmuxCmdContext(ctx context.Context, agent *AgentProcess, args ...string) *exec.Cmd {
 	name, argv := m.tmuxCommandLine(agent, args...)
-	cmd := exec.CommandContext(ctx, name, argv...)
+	cmd := exec.CommandContext(ctx, name, argv...) // #nosec G204 -- tmuxCmd bound to ctx; same internally built command line as tmuxCmd
 	cmd.WaitDelay = tmuxCmdWaitDelay
 	cmd.Env = agentUserEnv()
 	return cmd

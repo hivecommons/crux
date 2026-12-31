@@ -69,12 +69,12 @@ func LookPath() (string, error) {
 
 // Command constructs, but does not run, `tmux args...`.
 func Command(args ...string) *exec.Cmd {
-	return exec.Command(Program(), args...)
+	return exec.Command(Program(), args...) // #nosec G204 -- Program() is LookPath-resolved; every caller passes tmux subcommands with crux-built arguments
 }
 
 // CommandContext is Command bound to ctx.
 func CommandContext(ctx context.Context, args ...string) *exec.Cmd {
-	return exec.CommandContext(ctx, Program(), args...)
+	return exec.CommandContext(ctx, Program(), args...) // #nosec G204 -- Command bound to ctx; same LookPath-resolved binary and internal argv as Command
 }
 
 // Attach constructs `tmux attach -t <session>` for an interactive attach.

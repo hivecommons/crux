@@ -25,7 +25,7 @@ type outputPipe struct {
 // startPipe runs command with the environment env. It must not hold the
 // supervisor's secrets.
 func startPipe(command string, env []string) (*outputPipe, error) {
-	cmd := exec.Command("sh", "-c", command)
+	cmd := exec.Command("sh", "-c", command) // #nosec G204 -- the only in-tree PipeCommand setter builds it with single-quote escaping (plukWatchCommand/quote); the other caller is the tmuxcompat pipe-pane emulation whose client is the session's own user, the same trust tmux's own pipe-pane gives its command
 	cmd.Env = env
 	// Own process group: killing the session, or C-c at the host's
 	// terminal, must not take the command down before it has seen EOF.

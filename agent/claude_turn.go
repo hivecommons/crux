@@ -218,7 +218,7 @@ func runClaudeTurn(opts claudeTurnOptions, stdout, stderr io.Writer) int {
 // runClaudeTurnOnce runs one claude process. It reports the exit code and
 // whether claude reported a session id at all.
 func runClaudeTurnOnce(opts claudeTurnOptions, input []byte, resumeID string, r *claudeTurnRenderer, stderr io.Writer) (int, bool) {
-	cmd := exec.Command(opts.command[0], claudeTurnArgs(opts.command[1:], resumeID)...)
+	cmd := exec.Command(opts.command[0], claudeTurnArgs(opts.command[1:], resumeID)...) // #nosec G204 -- command is the operator-configured backend command; claudeTurnArgs builds the argv and the resume id is validated UUID-shape by readAgyConversationID
 	cmd.Stdin = strings.NewReader(string(input))
 	cmd.Stderr = stderr
 	out, err := cmd.StdoutPipe()

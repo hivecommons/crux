@@ -148,7 +148,7 @@ func startServer(ln *net.UnixListener, path string) error {
 		return err
 	}
 	defer r.Close()
-	cmd := exec.Command(exe, serverArg, path)
+	cmd := exec.Command(exe, serverArg, path) // #nosec G204 -- self re-exec: exe is os.Executable() and path is the server's own socket path, both fixed before any client command is parsed
 	cmd.ExtraFiles = []*os.File{file, w}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	err = cmd.Start()

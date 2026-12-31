@@ -56,14 +56,14 @@ func agentUserEnv() []string {
 // scrubbed hive environment, so its /proc/<pid>/environ never holds a
 // credential the agent could read (GHSA-4gvf-ww8h-xwq9).
 func agentUserCommand(name string, args ...string) *exec.Cmd {
-	cmd := exec.Command(name, args...)
+	cmd := exec.Command(name, args...) // #nosec G204 -- wrapper: every caller passes a fixed binary name ("su-exec", "node") and an argv this tree builds; the env is the scrubbed agentUserEnv (GHSA-4gvf-ww8h-xwq9)
 	cmd.Env = agentUserEnv()
 	return cmd
 }
 
 // agentUserCommandContext is agentUserCommand bound to ctx.
 func agentUserCommandContext(ctx context.Context, name string, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, name, args...)
+	cmd := exec.CommandContext(ctx, name, args...) // #nosec G204 -- agentUserCommand bound to ctx; same fixed-name callers, crux-built argv and scrubbed env as agentUserCommand
 	cmd.Env = agentUserEnv()
 	return cmd
 }

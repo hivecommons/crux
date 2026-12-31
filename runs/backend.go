@@ -94,7 +94,7 @@ func BackendFromConfig(cfg Config) (*Backend, error) {
 // running; --ignore makes an already-removed container a success.
 func podmanTeardown(bin string) func(context.Context, string) error {
 	return func(ctx context.Context, name string) error {
-		out, err := exec.CommandContext(ctx, bin, "rm", "--force", "--ignore", name).CombinedOutput()
+		out, err := exec.CommandContext(ctx, bin, "rm", "--force", "--ignore", name).CombinedOutput() // #nosec G204 -- bin is the configured podman path and name is the generated container name (launchNamePrefix + run id), never request input
 		if err != nil {
 			return fmt.Errorf("podman rm %s: %w: %s", name, err, strings.TrimSpace(string(out)))
 		}

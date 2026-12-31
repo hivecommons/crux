@@ -192,7 +192,7 @@ func (s *Supervisor) Run(ctx context.Context) error {
 func (s *Supervisor) runOnce(ctx context.Context, bin string, args []string, probe *api.Client) error {
 	cctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	cmd := exec.CommandContext(cctx, bin, args...)
+	cmd := exec.CommandContext(cctx, bin, args...) // #nosec G204 -- bin is LookPath-resolved from the operator's config and args come from ServeArgs; the child is crux's own serve process
 	cmd.Env = append(os.Environ(), s.Env...)
 	if s.Config.Token != "" {
 		cmd.Env = append(cmd.Env, config.ServeTokenEnvVar+"="+s.Config.Token)

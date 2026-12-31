@@ -91,7 +91,7 @@ var bobTranscriptQuery = func(ctx context.Context, dbPath, dir string, sinceMs i
 	if err != nil {
 		return nil, fmt.Errorf("node not found for the bob task store: %w", err)
 	}
-	cmd := exec.CommandContext(ctx, node, bobTranscriptQueryArgs(dbPath, dir, sinceMs)...)
+	cmd := exec.CommandContext(ctx, node, bobTranscriptQueryArgs(dbPath, dir, sinceMs)...) // #nosec G204 -- node is LookPath-resolved and the argv is built by bobTranscriptQueryArgs from the task store and dir paths crux itself lays out
 	return runBobNodeCmd("reading bob task store", cmd)
 }
 

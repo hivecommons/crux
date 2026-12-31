@@ -182,7 +182,7 @@ func SuperviseLocalLiteLLM(ctx context.Context, logger *slog.Logger) {
 			return
 		default:
 		}
-		cmd := exec.CommandContext(ctx, "litellm",
+		cmd := exec.CommandContext(ctx, "litellm", // #nosec G204 -- fixed "litellm" binary with const host, const config path and the LocalLiteLLMProxyPort constant; no variable input
 			"--host", "127.0.0.1",
 			"--port", strconv.Itoa(LocalLiteLLMProxyPort),
 			"--config", localLiteLLMConfigPath)

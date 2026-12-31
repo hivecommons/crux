@@ -34,7 +34,7 @@ func (b *TmuxBackend) Kind() Kind { return KindTmux }
 // so passing the supervisor's full environ here would leak its secrets
 // into agent sessions no matter what Spawn passes with -e.
 func (b *TmuxBackend) cmd(args ...string) *exec.Cmd {
-	c := exec.Command(tmux.Binary, append([]string{"-L", b.socket}, args...)...)
+	c := exec.Command(tmux.Binary, append([]string{"-L", b.socket}, args...)...) // #nosec G204 -- tmux.Binary is LookPath-resolved and the socket is the backend's own generated path; args come from internal callers
 	c.Env = tmuxClientEnv()
 	return c
 }

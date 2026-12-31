@@ -259,7 +259,7 @@ func runCavemanScript(script, home, workdir, userSpec string) (*cavemanProbeOutp
 	defer cancel()
 	var cmd *exec.Cmd
 	if userSpec == "" {
-		cmd = exec.CommandContext(ctx, "node", "-e", script)
+		cmd = exec.CommandContext(ctx, "node", "-e", script) // #nosec G204 -- script is the tree's own cavemanHookProbe/cavemanRegistrationDrop constant passed as one argv element to node; no shell and no external input
 	} else {
 		cmd = agentUserCommandContext(ctx, "su-exec", userSpec, "node", "-e", script)
 	}

@@ -202,7 +202,7 @@ func runAgyTurn(opts agyTurnOptions, stdout, stderr io.Writer) int {
 		resumeID = readAgyConversationID(opts.conversationFile)
 	}
 
-	cmd := exec.Command(opts.binary, agyTurnArgs(opts.model, opts.effort, resumeID)...)
+	cmd := exec.Command(opts.binary, agyTurnArgs(opts.model, opts.effort, resumeID)...) // #nosec G204 -- binary and model come from the operator's flags; the argv is built by agyTurnArgs and the conversation id is validated UUID-shape by validAgyConversationID (no flags, no whitespace)
 	cmd.Stdin = strings.NewReader(string(input))
 	cmd.Stderr = stderr
 	out, err := cmd.StdoutPipe()

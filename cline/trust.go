@@ -219,7 +219,7 @@ func verifyWorkspaceExtensions(ctx context.Context, opts options, stderr io.Writ
 	}
 	ctx, cancel := context.WithTimeout(ctx, canaryTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, opts.binary, probe.args()...)
+	cmd := exec.CommandContext(ctx, opts.binary, probe.args()...) // #nosec G204 -- binary is the operator's flag default and probe.args() is built by seedCanary from paths under the throwaway canary dir
 	cmd.Dir = probe.workspace
 	cmd.Stdin = strings.NewReader("")
 	// The canary's NDJSON carries no signal the markers do not; discard it

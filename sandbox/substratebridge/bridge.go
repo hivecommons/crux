@@ -259,7 +259,7 @@ func Run(ctx context.Context, req RunRequest, workspace string) RunResponse {
 // run executes req with its output going to stdout and stderr and reports
 // the exit code; the output fields of the result are left empty.
 func run(ctx context.Context, req RunRequest, workspace string, stdout, stderr io.Writer) RunResponse {
-	cmd := exec.CommandContext(ctx, req.Command[0], req.Command[1:]...)
+	cmd := exec.CommandContext(ctx, req.Command[0], req.Command[1:]...) // #nosec G204 -- runs the RunRequest command the substrate actor was asked to run; the pushed workspace and container are the confinement boundary, not argv filtering
 	cmd.Dir = req.WorkDir
 	if cmd.Dir == "" {
 		cmd.Dir = workspace

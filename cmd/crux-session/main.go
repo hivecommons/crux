@@ -116,7 +116,7 @@ func startDetached(args []string) error {
 		return err
 	}
 	defer r.Close()
-	cmd := exec.Command(exe, withoutDetach(args)...)
+	cmd := exec.Command(exe, withoutDetach(args)...) // #nosec G204 -- self re-exec: exe is os.Executable() and args are this process's own os.Args with --detach dropped by withoutDetach
 	cmd.Env = append(os.Environ(), readyEnv+"=1")
 	cmd.ExtraFiles = []*os.File{w}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}

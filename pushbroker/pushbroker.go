@@ -81,7 +81,7 @@ type ExecRunner struct{}
 // warnings, traces) must never be mixed into it. On failure stderr is appended
 // so error messages still carry git's diagnostics.
 func (ExecRunner) Run(ctx context.Context, dir string, env []string, name string, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, name, args...)
+	cmd := exec.CommandContext(ctx, name, args...) // #nosec G204 -- the ExecRunner seam: callers pass "git" with fixed subcommands (diff-tree, show for the normaliser); nothing request-shaped lands in the binary position
 	cmd.Dir = dir
 	cmd.Env = env
 	out, err := cmd.Output()

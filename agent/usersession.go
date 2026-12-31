@@ -172,7 +172,7 @@ func execUserSessionTmux(ctx context.Context, user string, env []string, stdin, 
 		return nil, errors.New("refusing to run a session tmux without an unprivileged session identity")
 	}
 	argv := append([]string{user, tmux.Program(), "-L", socket}, args...)
-	cmd := exec.CommandContext(ctx, userSuExecBinary, argv...)
+	cmd := exec.CommandContext(ctx, userSuExecBinary, argv...) // #nosec G204 -- user is validated non-empty and unprivileged above, tmux.Program() is LookPath-resolved, and args are the session's own tmux subcommands
 	cmd.Env = env
 	cmd.WaitDelay = tmuxCmdWaitDelay
 	if stdin != "" {
