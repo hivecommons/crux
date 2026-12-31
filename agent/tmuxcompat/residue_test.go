@@ -164,9 +164,10 @@ func TestSessionTitleNamesTheProgram(t *testing.T) {
 		t.Fatalf("respawn of a missing binary: %q (%v)", out, ok)
 	}
 	h.eventually("the failed respawn's pane to die", func() bool { return h.show("#{pane_dead}") == "1" })
-	if got := h.show("#{window_name}"); got != "binary" {
-		t.Fatalf("a dead pane's title = %q, want the command's base name", got)
-	}
+	// The pane is dead but the SIGHUP'd process may not be reaped yet, and
+	// while /proc still answers for its pid title resolves the live-process
+	// fallback, so the command's base name only wins once it is gone.
+	h.eventually("the dead pane's title to be the command's base name", func() bool { return h.show("#{window_name}") == "binary" })
 
 	h.must("kill-session", "-t", "hive-a")
 	h.must("new-session", "-d", "-s", "hive-a", ";", "set-option", "-t", "hive-a", "remain-on-exit", "on")

@@ -87,6 +87,12 @@ func TestRetireMissingRetainedAndFailedReads(t *testing.T) {
 func TestOpenRefusesADivergentLaneStream(t *testing.T) {
 	s, _ := testServer(t)
 	cfg := testConfig(s.ClientURL())
+	// Open bounds the whole JetStream bootstrap by cfg.Timeout, and this
+	// test builds the same-sized bootstrap as testBroker's, which raised its
+	// budget after those round trips overran DefaultTimeout under -race
+	// (#24768, #25139, #25270). A deadline here would surface as an
+	// ErrUnavailable, not the asserted ErrConflict.
+	cfg.Timeout = MaxTimeout
 	name := (&Broker{cfg: cfg}).streamName("shared")
 	subject := (&Broker{cfg: cfg}).subject("shared")
 	nc, err := nats.Connect(s.ClientURL())
