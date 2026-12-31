@@ -956,7 +956,8 @@ Outside the roadmap, the work services (RFC #114) shipped as CLI commands
 and serve routes, and six tagged releases have gone out since the split
 (v0.2.0 on 2026-10-29 through v0.7.0 on 2026-12-31 — the first cut under
 the restored procedure, its changelog section recorded ahead of its tag
-per the release procedure's ordering). A gate whose trigger condition — an unrecorded soak — has no
+per the release procedure's ordering).
+A gate whose trigger condition — an unrecorded soak — has no
 definition of done anyone can check binds nothing real.
 
 New public contract is now gated by what replaced the soak: the admission
