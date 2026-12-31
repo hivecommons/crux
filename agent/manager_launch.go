@@ -437,12 +437,12 @@ func (m *Manager) launchInTmux(ctx context.Context, agent *AgentProcess) error {
 	// line before typing the launch command. The pane holds only bash at
 	// this point (the CLI-already-running check above returned early), so
 	// C-c cannot kill a live CLI.
-	m.tmuxSendKeysForAgent(agent, "C-c")
+	m.tmuxSendKeysForAgent(agent, "C-c") // #nosec G104 -- best-effort abort of a pending bash continuation (see the comment above); the pane holds only bash here, and a failed send leaves the launch line unrun, which the readiness wait reports
 	time.Sleep(preLaunchShellClearDelay)
 
-	m.tmuxSendLiteralForAgent(agent, fullCmd)
+	m.tmuxSendLiteralForAgent(agent, fullCmd) // #nosec G104 -- SendLiteral logs its own failures (agent and session, never the command); a launch line that never ran surfaces as the readiness wait timing out
 	time.Sleep(textToEnterDelay)
-	m.tmuxSendEntersForAgent(agent)
+	m.tmuxSendEntersForAgent(agent) // #nosec G104 -- best-effort submit of the launch line; a failed Enter leaves bash at its prompt, which the readiness wait reports
 	if cavemanHealthy {
 		m.clearCondition(crux.ClassCavemanPluginMissing, agent.Name)
 	}
@@ -507,9 +507,9 @@ func (m *Manager) launchInTmux(ctx context.Context, agent *AgentProcess) error {
 						"agent", a.Name, "mode", cavemanMode)
 					return
 				}
-				m.tmuxSendLiteralForAgent(a, "/caveman "+cavemanMode)
+				m.tmuxSendLiteralForAgent(a, "/caveman "+cavemanMode) // #nosec G104 -- SendLiteral logs its own failures; a /caveman line that never ran leaves the mode off, visible on the next pane capture
 				time.Sleep(textToEnterDelay)
-				m.tmuxSendEntersForAgent(a)
+				m.tmuxSendEntersForAgent(a) // #nosec G104 -- best-effort submit of the activation line; a failed Enter leaves it unrun in the pane
 				m.logger.Info("sent caveman activation", "agent", a.Name, "mode", cavemanMode)
 			}(agent, agent.Config.CavemanMode)
 		}
@@ -559,8 +559,8 @@ func launchFailureBanner(msg string) string {
 // logged inside the pod and invisible in the Audit Log UI.
 func (m *Manager) announceLaunchFailureInPane(agent *AgentProcess, msg string) {
 	agent.lastLaunchFailureBanner = launchFailureBanner(msg)
-	m.tmuxSendLiteralForAgent(agent, agent.lastLaunchFailureBanner)
-	m.tmuxSendKeysForAgent(agent, "Enter")
+	m.tmuxSendLiteralForAgent(agent, agent.lastLaunchFailureBanner) // #nosec G104 -- best-effort by design (the doc comment above): a missing session must not turn a parked agent into a crashed manager
+	m.tmuxSendKeysForAgent(agent, "Enter")                          // #nosec G104 -- best-effort by design (the doc comment above): a missing session must not turn a parked agent into a crashed manager
 
 	m.audit(AuditAgentStartFailed, agent.Name, auditFields(
 		"outcome", "failure",

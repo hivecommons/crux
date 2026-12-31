@@ -86,8 +86,8 @@ func agentExpectsSkipPermissions(agent *AgentProcess, backend string) bool {
 func (m *Manager) answerClaudePermissionDialogForKick(agent *AgentProcess, title string, attempt int) {
 	m.logger.Warn("kick target pane is blocked on a Claude Code permission dialog; the agent launched without --dangerously-skip-permissions taking effect — answering option 1",
 		"agent", agent.Name, "dialog", title, "option", claudePermissionDialogKey, "attempt", attempt)
-	m.tmuxSendKeysForAgent(agent, claudePermissionDialogKey)
+	m.tmuxSendKeysForAgent(agent, claudePermissionDialogKey) // #nosec G104 -- best-effort answer at a blocking dialog; the kick readiness wait re-captures the pane and retries on a later attempt
 	m.sleepDuringPromptDismiss(enterDelay)
-	m.tmuxSendKeysForAgent(agent, "Enter")
+	m.tmuxSendKeysForAgent(agent, "Enter") // #nosec G104 -- best-effort confirm; a failed send leaves the dialog on screen for the next attempt
 	m.sleepDuringPromptDismiss(tuiMenuEscapeDelay)
 }

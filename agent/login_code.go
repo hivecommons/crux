@@ -88,7 +88,7 @@ func (m *Manager) SubmitLoginCode(name, code string) error {
 		return fmt.Errorf("agent %s has no terminal session to submit a code to", name)
 	}
 
-	m.tmuxSendLiteralForAgent(agent, code)
+	m.tmuxSendLiteralForAgent(agent, code) // #nosec G104 -- SendLiteral logs its own failures (agent and session, never the code); the Enter below returns its error to the operator (#578)
 	// A failed Enter is surfaced, not dropped. The code is already typed, so a
 	// silent failure leaves the OAuth hand-off stuck at the CLI's prompt while
 	// the dashboard answered 204 (#578). The session-existence check above and

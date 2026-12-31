@@ -92,6 +92,6 @@ func tuiMenuNotReadyReason(footer string) string {
 func (m *Manager) dismissTUIMenuForKick(agent *AgentProcess, footer string, attempt int) {
 	m.logger.Warn("kick target pane is in a TUI menu; sending Escape before typing",
 		"agent", agent.Name, "menu_footer", footer, "attempt", attempt)
-	m.tmuxSendKeysForAgent(agent, "Escape")
+	m.tmuxSendKeysForAgent(agent, "Escape") // #nosec G104 -- best-effort Escape; the kick readiness wait re-captures the pane and re-dismisses on a later attempt
 	m.sleepDuringPromptDismiss(tuiMenuEscapeDelay)
 }

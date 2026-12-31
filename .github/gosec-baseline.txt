@@ -27,6 +27,18 @@
 # maxPushSignoffBody. Each is suppressed with a justified, rule-specific
 # #nosec. Remaining: 212 findings, 0 HIGH, 170 MEDIUM, 42 LOW.
 #
+# The third burn-down batch (crux#662) removed all 42 G104 findings —
+# every dropped error from the Manager tmux keystroke senders
+# (tmuxSendKeysForAgent, tmuxSendLiteralForAgent, tmuxSendEntersForAgent)
+# across the kick-readiness, consent, watchdog-nudge, launch and stop
+# paths. Each is a best-effort pane write the tree already documents as
+# such (see announceLaunchFailureInPane): SendLiteral logs its own
+# failures, and every keystroke effect is verified by the pane re-capture
+# on the next loop iteration or watchdog tick, so a failed send surfaces
+# as the prompt still being there rather than as a dropped error. Each
+# is suppressed with a justified, rule-specific #nosec. Remaining:
+# 170 findings — 131 x G304 and 39 x G204 — 0 HIGH.
+#
 #   - fixing a finding (or suppressing it with a justified #nosec) removes
 #     its line — the gate prints the exact line to delete;
 #   - a finding an edit moves to a new line carries its entry with it —
@@ -36,48 +48,6 @@
 #
 # One "<rule> <path>:<line>" entry per line, sorted; blank lines and lines
 # starting with # are ignored.
-G104 agent/claude_first_run.go:215
-G104 agent/claude_first_run.go:272
-G104 agent/claude_permission_dialog.go:89
-G104 agent/claude_permission_dialog.go:91
-G104 agent/copilot_question_form.go:22
-G104 agent/knowledge_advisor.go:192
-G104 agent/knowledge_advisor.go:194
-G104 agent/login_code.go:91
-G104 agent/manager.go:1459
-G104 agent/manager_ci_poll.go:252
-G104 agent/manager_ci_poll.go:254
-G104 agent/manager_consent.go:189
-G104 agent/manager_consent.go:211
-G104 agent/manager_consent.go:215
-G104 agent/manager_consent.go:217
-G104 agent/manager_consent.go:221
-G104 agent/manager_consent.go:273
-G104 agent/manager_consent.go:277
-G104 agent/manager_credentials.go:171
-G104 agent/manager_credentials.go:202
-G104 agent/manager_credentials.go:204
-G104 agent/manager_kick.go:1046
-G104 agent/manager_kick.go:1048
-G104 agent/manager_launch.go:440
-G104 agent/manager_launch.go:443
-G104 agent/manager_launch.go:445
-G104 agent/manager_launch.go:510
-G104 agent/manager_launch.go:512
-G104 agent/manager_launch.go:562
-G104 agent/manager_launch.go:563
-G104 agent/manager_nudge.go:234
-G104 agent/manager_nudge.go:236
-G104 agent/manager_nudge.go:289
-G104 agent/manager_nudge.go:291
-G104 agent/manager_nudge.go:379
-G104 agent/manager_nudge.go:381
-G104 agent/manager_pause.go:84
-G104 agent/manager_poll.go:539
-G104 agent/manager_poll.go:542
-G104 agent/manager_restart.go:356
-G104 agent/manager_restart.go:622
-G104 agent/tui_menu.go:95
 G204 agent/agy_turn.go:205
 G204 agent/caveman_hook_repair.go:262
 G204 agent/claude_turn.go:221

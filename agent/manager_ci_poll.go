@@ -249,9 +249,9 @@ func (m *Manager) nudgeIfPollingCI(agent *AgentProcess, scrollback, visible stri
 	}
 
 	m.logger.Warn("agent is polling CI, sending stop-polling nudge", "name", agent.Name, "polls", len(cmds))
-	m.tmuxSendLiteralForAgent(agent, ciPollNudgeMessage)
+	m.tmuxSendLiteralForAgent(agent, ciPollNudgeMessage) // #nosec G104 -- SendLiteral logs its own failures; the nudge is advisory and the watchdog re-captures the pane on its next tick
 	time.Sleep(textToEnterDelay)
-	m.tmuxSendEntersForAgent(agent)
+	m.tmuxSendEntersForAgent(agent) // #nosec G104 -- best-effort submit of the nudge; an unsubmitted line is what the next pane capture shows
 }
 
 // ciPollSweep reports whether the poll commands since the kick read several

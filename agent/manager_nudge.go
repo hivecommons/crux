@@ -231,9 +231,9 @@ func (m *Manager) nudgeIfKickStalled(name, pane string) {
 			"name", name,
 			"minutes_since_kick", int(sinceKick.Minutes()),
 			"total_nudges", totalNudges)
-		m.tmuxSendLiteralForAgent(agent, inferenceStallNudgeMessage)
+		m.tmuxSendLiteralForAgent(agent, inferenceStallNudgeMessage) // #nosec G104 -- SendLiteral logs its own failures; the watchdog re-captures the pane on its next tick and the nudge counters bound repeats
 		time.Sleep(textToEnterDelay)
-		m.tmuxSendEntersForAgent(agent)
+		m.tmuxSendEntersForAgent(agent) // #nosec G104 -- best-effort submit; an unsubmitted nudge is what the next pane capture shows
 		return
 	}
 
@@ -286,9 +286,9 @@ func (m *Manager) nudgeIfKickStalled(name, pane string) {
 		"name", name,
 		"minutes_since_kick", int(sinceKick.Minutes()),
 		"total_action_nudges", totalActionNudges)
-	m.tmuxSendLiteralForAgent(agent, inferenceActionNudgeMessage)
+	m.tmuxSendLiteralForAgent(agent, inferenceActionNudgeMessage) // #nosec G104 -- SendLiteral logs its own failures; the watchdog re-captures the pane on its next tick and the nudge counters bound repeats
 	time.Sleep(textToEnterDelay)
-	m.tmuxSendEntersForAgent(agent)
+	m.tmuxSendEntersForAgent(agent) // #nosec G104 -- best-effort submit; an unsubmitted nudge is what the next pane capture shows
 }
 
 // nudgeIfTransientAPIError recovers a CLI agent that a retryable API failure
@@ -376,7 +376,7 @@ func (m *Manager) nudgeIfTransientAPIError(agent *AgentProcess, pane string) {
 		"attempt", attempt,
 		"max_per_kick", transientAPIErrorMaxNudgesPerKick,
 		"total_nudges", total)
-	m.tmuxSendLiteralForAgent(agent, transientAPIErrorNudgeMessage)
+	m.tmuxSendLiteralForAgent(agent, transientAPIErrorNudgeMessage) // #nosec G104 -- SendLiteral logs its own failures; the watchdog re-captures the pane on its next tick and the per-kick attempt counter bounds repeats
 	time.Sleep(textToEnterDelay)
-	m.tmuxSendEntersForAgent(agent)
+	m.tmuxSendEntersForAgent(agent) // #nosec G104 -- best-effort submit; an unsubmitted nudge is what the next pane capture shows
 }

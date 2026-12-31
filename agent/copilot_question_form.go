@@ -19,7 +19,7 @@ func (m *Manager) dismissCopilotQuestionFormForKick(agent *AgentProcess) {
 		"condition", copilotQuestionFormCondition)
 
 	for i := 0; i < 2; i++ {
-		m.tmuxSendKeysForAgent(agent, "Escape")
+		m.tmuxSendKeysForAgent(agent, "Escape") // #nosec G104 -- best-effort Escape; the loop re-captures the pane and sends the second Escape only if the form is still visible
 		m.sleepDuringPromptDismiss(copilotQuestionFormEscapeDelay)
 		if !paneShowsCopilotQuestionForm(m.captureVisiblePaneForAgent(agent)) {
 			return

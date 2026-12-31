@@ -189,9 +189,9 @@ func (m *Manager) adviseKnowledge(agent *AgentProcess, scrollback, visible strin
 	m.logger.Info("knowledge advisor: delivered",
 		"agent", agent.Name, "slug", advice.Slug, "title", advice.Title)
 	m.recordPrompt(agent.Name, knowledgeAdvisorTrigger, line)
-	m.tmuxSendLiteralForAgent(agent, line)
+	m.tmuxSendLiteralForAgent(agent, line) // #nosec G104 -- SendLiteral logs its own failures (agent and session, never the text); the advice line is a best-effort prompt, not a delivery the caller retries
 	time.Sleep(textToEnterDelay)
-	m.tmuxSendEntersForAgent(agent)
+	m.tmuxSendEntersForAgent(agent) // #nosec G104 -- best-effort submit; a failed Enter leaves the advice line sitting in the pane, visible on the next capture
 }
 
 // collect folds this tick's scrollback into the agent's kick state, queues

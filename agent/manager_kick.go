@@ -1043,9 +1043,9 @@ func (m *Manager) SendGitHubAPIBudgetNudge(name, message string) {
 		return
 	}
 	m.logger.Warn("agent reached GitHub API budget, sending stop-polling nudge", "name", agent.Name)
-	m.tmuxSendLiteralForAgent(agent, message)
+	m.tmuxSendLiteralForAgent(agent, message) // #nosec G104 -- SendLiteral logs its own failures; the nudge is advisory, not a delivery the caller can retry
 	time.Sleep(textToEnterDelay)
-	m.tmuxSendEntersForAgent(agent)
+	m.tmuxSendEntersForAgent(agent) // #nosec G104 -- best-effort submit of the nudge; an unsubmitted line is what the next pane capture shows
 }
 
 // ciPollCommandRe matches the CI-status commands the #9673 guard counts.

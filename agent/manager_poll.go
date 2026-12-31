@@ -536,10 +536,10 @@ func (m *Manager) watchForTrustPromptForAgent(agent *AgentProcess, ctx context.C
 				// and Enter alone answers it (agy). Typing a digit there would
 				// be stray input, not a selection.
 				if key != "" {
-					m.tmuxSendKeysForAgent(agent, key)
+					m.tmuxSendKeysForAgent(agent, key) // #nosec G104 -- best-effort selection key; the watcher loop re-captures the pane and trustReanswerAfter bounds re-answering
 					time.Sleep(enterDelay)
 				}
-				m.tmuxSendKeysForAgent(agent, "Enter")
+				m.tmuxSendKeysForAgent(agent, "Enter") // #nosec G104 -- best-effort confirm; the watcher loop re-captures the pane and trustReanswerAfter bounds re-answering
 				m.logger.Info("auto-answered blocking prompt",
 					"agent", agent.Name, "prompt", label, "option", key)
 

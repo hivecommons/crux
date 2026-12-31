@@ -168,7 +168,7 @@ func (m *Manager) runCopilotDiagnostic(ctx context.Context, agent *AgentProcess)
 	if !m.lockIfDiagnosticCurrent(ctx, agent) {
 		return
 	}
-	m.tmuxSendKeysForAgent(agent, "C-c", "")
+	m.tmuxSendKeysForAgent(agent, "C-c", "") // #nosec G104 -- best-effort interrupt; the session is killed and recreated below, which is the step that actually resets the diagnostic
 	m.mu.Unlock()
 	time.Sleep(paneCaptureSleep)
 
@@ -199,9 +199,9 @@ func (m *Manager) runCopilotDiagnostic(ctx context.Context, agent *AgentProcess)
 		m.logger.Warn("diagnostic: copilot binary not found", "error", err)
 		return
 	}
-	m.tmuxSendLiteralForAgent(agent, fmt.Sprintf("HOME=/data/home %s", binary))
+	m.tmuxSendLiteralForAgent(agent, fmt.Sprintf("HOME=/data/home %s", binary)) // #nosec G104 -- SendLiteral logs its own failures; the diagnostic polls the pane it typed into below
 	time.Sleep(textToEnterDelay)
-	m.tmuxSendEntersForAgent(agent)
+	m.tmuxSendEntersForAgent(agent) // #nosec G104 -- best-effort submit; the diagnostic pane polling below shows what actually ran
 	m.mu.Unlock()
 
 	m.logger.Info("diagnostic: launched bare copilot to capture error", "agent", agent.Name)

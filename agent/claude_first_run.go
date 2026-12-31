@@ -212,7 +212,7 @@ func (m *Manager) noteClaudeFirstRunNotice(agent *AgentProcess, path string) {
 func (m *Manager) continueFirstRunNoticeForKick(agent *AgentProcess) bool {
 	for attempt := 0; attempt < claudeFirstRunNoticeEnterAttempts; attempt++ {
 		m.noteClaudeFirstRunNotice(agent, "kick")
-		m.tmuxSendKeysForAgent(agent, "Enter")
+		m.tmuxSendKeysForAgent(agent, "Enter") // #nosec G104 -- best-effort Enter at the notice; the loop re-captures the pane right after, so a failed send reads as the notice still on screen
 		m.sleepDuringPromptDismiss(claudeFirstRunNoticeEnterDelay)
 		if !panesignal.ShowsClaudeFirstRunNotice(m.captureVisiblePaneForAgent(agent)) {
 			return true
@@ -269,7 +269,7 @@ func (m *Manager) handleBlockingScreenForKick(agent *AgentProcess, backend, visi
 		}
 		s.enters++
 		m.noteClaudeFirstRunNotice(agent, "kick")
-		m.tmuxSendKeysForAgent(agent, "Enter")
+		m.tmuxSendKeysForAgent(agent, "Enter") // #nosec G104 -- best-effort Enter at the notice; the readiness wait re-captures the pane next tick and the attempt counter above bounds retries
 		m.sleepDuringPromptDismiss(claudeFirstRunNoticeEnterDelay)
 		return true, ""
 	}

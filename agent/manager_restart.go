@@ -353,7 +353,7 @@ func (m *Manager) RestartWithBootstrap(ctx context.Context, name, prompt string)
 	m.logger.Info("bootstrap override set (atomic)", "agent", name, "len", len(prompt))
 
 	if agent.State == StateRunning {
-		m.tmuxSendKeysForAgent(agent, "C-c", "")
+		m.tmuxSendKeysForAgent(agent, "C-c", "") // #nosec G104 -- best-effort interrupt; the session is torn down and recreated below, which is what actually restarts the agent
 		if agent.cancel != nil {
 			agent.cancel()
 		}
@@ -619,7 +619,7 @@ func (m *Manager) restartWithReason(ctx context.Context, name, reason string, ki
 	}
 
 	if agent.State == StateRunning {
-		m.tmuxSendKeysForAgent(agent, "C-c", "")
+		m.tmuxSendKeysForAgent(agent, "C-c", "") // #nosec G104 -- best-effort interrupt; the session is torn down and recreated below, which is what actually restarts the agent
 		if agent.cancel != nil {
 			agent.cancel()
 		}

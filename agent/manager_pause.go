@@ -81,7 +81,7 @@ func (m *Manager) PauseByCause(name, trigger, reason, by string, cause PauseCaus
 		}
 		agent.sandboxResumeAfterCancel = false
 		if !m.agentSandboxEnabledLocked(agent) {
-			m.tmuxSendKeysForAgent(agent, "C-c", "")
+			m.tmuxSendKeysForAgent(agent, "C-c", "") // #nosec G104 -- best-effort interrupt; the cancel above stops run tracking and the state change below marks the pause
 		}
 	}
 	agent.State = StatePaused

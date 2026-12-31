@@ -1456,7 +1456,7 @@ func (m *Manager) Stop(name string) error {
 		if agent.cancel != nil {
 			agent.cancel()
 		}
-		m.tmuxSendKeysForAgent(agent, "C-c", "")
+		m.tmuxSendKeysForAgent(agent, "C-c", "") // #nosec G104 -- best-effort interrupt; the cancel above and the state change below do the stopping, and a session too dead for C-c is gone
 		agent.State = StateStopped
 		agent.OperatorStopped = true
 		m.logger.Info("audit: agent stopped", "name", name)
