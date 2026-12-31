@@ -14,8 +14,8 @@ work-services routes; build against a tag, never a moving branch or a
 pseudo-version pin. That is the RFC's own pin rule. The release decision
 ([#256](https://github.com/hivecommons/crux/issues/256)) is settled —
 tagged releases are the vehicle consumers build against — and the current
-release is **v0.6.0**, so a new driver pins v0.6.0 or later
-(`go get github.com/hivecommons/crux@v0.6.0`) and its operator runs the
+release is **v0.7.0**, so a new driver pins v0.7.0 or later
+(`go get github.com/hivecommons/crux@v0.7.0`) and its operator runs the
 `crux serve` from that release. The README's Status section is the single
 source for which release is current; a release is named there only once
 its tag has been pushed.

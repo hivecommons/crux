@@ -51,7 +51,7 @@ body:
       description: |
         The output of `crux --version`. If it prints `dev` (a plain `go
         build`), give the commit you built from.
-      placeholder: "crux 0.6.0"
+      placeholder: "crux 0.7.0"
     validations:
       required: true
 

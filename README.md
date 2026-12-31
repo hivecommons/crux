@@ -61,7 +61,7 @@ brew install hivecommons/hive/crux
 go install github.com/hivecommons/crux/cmd/crux@latest
 
 # Container image (amd64 and arm64; tmux is already inside)
-docker run --rm ghcr.io/hivecommons/crux:0.6.0 --help
+docker run --rm ghcr.io/hivecommons/crux:0.7.0 --help
 ```
 
 The container build and release Dockerfiles pin their base images by digest;
@@ -77,13 +77,13 @@ flags below are required: cosign refuses to run without them, and a
 wildcard would accept a signature from anyone. To check:
 
 ```sh
-# from the v0.6.0 release page, download these three files first
+# from the v0.7.0 release page, download these three files first
 cosign verify-blob checksums.txt \
   --bundle checksums.txt.sigstore.json \
   --certificate-identity-regexp '^https://github\.com/hivecommons/crux/\.github/workflows/release\.yml@' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 sha256sum -c checksums.txt --ignore-missing
-tar xzf crux_0.6.0_linux_amd64.tar.gz
+tar xzf crux_0.7.0_linux_amd64.tar.gz
 ./crux --version
 ```
 
@@ -94,15 +94,15 @@ the selected archive against its signed checksum before extracting it:
 
 ```sh
 # Apple Silicon example; use darwin_amd64 in both places on Intel
-grep 'crux_0.6.0_darwin_arm64.tar.gz$' checksums.txt | shasum -a 256 -c -
-tar xzf crux_0.6.0_darwin_arm64.tar.gz
+grep 'crux_0.7.0_darwin_arm64.tar.gz$' checksums.txt | shasum -a 256 -c -
+tar xzf crux_0.7.0_darwin_arm64.tar.gz
 ./crux --version
 ```
 
 The container image is signed the same way:
 
 ```sh
-cosign verify ghcr.io/hivecommons/crux:0.6.0 \
+cosign verify ghcr.io/hivecommons/crux:0.7.0 \
   --certificate-identity-regexp '^https://github\.com/hivecommons/crux/\.github/workflows/release\.yml@' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
@@ -420,7 +420,7 @@ the global `--socket`; it sets the listening socket for `crux serve --socket`.
 
 ## Status
 
-Current release: v0.6.0. This is early software. This line is the single
+Current release: v0.7.0. This is early software. This line is the single
 source for the current release: the versioned install commands above and
 the [integration guide](docs/work-services-integration-guide.md) name
 the version it states, and a version is stated here only once its tag
