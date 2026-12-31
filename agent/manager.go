@@ -778,6 +778,9 @@ type Manager struct {
 	// outputSignalSeen dedupes output-signal events per agent and kick
 	// (#18287); a pane redraw must not deliver a finding twice.
 	outputSignalSeen outputSignalDedupe
+	// logSignalSeen dedupes "agent output signal" log records per agent and
+	// kick (#682); a pane redraw must not re-log a line it already diffed.
+	logSignalSeen outputSignalDedupe
 	// kickOutcomeObserver receives the verdict on how each kicked turn ended
 	// (#7421); the governor consumes it. Same discipline as kickObserver.
 	kickOutcomeObserver atomic.Pointer[func(agentName string, outcome KickOutcome)]

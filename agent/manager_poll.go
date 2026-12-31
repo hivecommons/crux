@@ -559,7 +559,10 @@ func inferenceDismisserOwnsPrompt(inference bool, label string) bool {
 }
 
 // outputSignalPatterns are substrings in agent output that indicate meaningful
-// events worth logging. Each pattern maps to a short event label.
+// events worth logging. Each pattern maps to a short event label. The
+// bracketed markers are deliberate agent telemetry and stay at Info; the
+// free-text heuristics (PASS, "git commit", …) match routine coding-agent
+// output and log at Debug (#682).
 var outputSignalPatterns = map[string]string{
 	"[HEARTBEAT]":  "heartbeat",
 	"[STATUS]":     "status",
@@ -577,24 +580,48 @@ var outputSignalPatterns = map[string]string{
 	"coverage":     "coverage_report",
 }
 
+// outputSignalLogMarker reports whether a pattern is one of the bracketed,
+// deliberate agent markers. Those log at Info in logOutputSignals — they are
+// rare by construction and the kick observers' contract (#18287) — while the
+// free-text heuristics match routine coding-agent output and log at Debug
+// (#682).
+func outputSignalLogMarker(pattern string) bool {
+	return strings.HasPrefix(pattern, "[")
+}
+
 // logOutputSignals checks a line of agent output for meaningful patterns
 // and emits a structured slog entry for each match. The structured markers
 // ([STATUS], [FINDING], [COMPLETE], [ERROR]) also go to the kick observers
-// (#18287; see output_signals.go).
+// (#18287; see output_signals.go). Marker lines log at Info with a bounded
+// preview; heuristic matches log at Debug without the pane text, so the Info
+// stream tracks operator-relevant events rather than agent output volume and
+// the record's attributes stay bounded on the OTel bridge (#682). A line a
+// pane redraw re-diffs is logged once per kick, like the observer path.
 func (m *Manager) logOutputSignals(agent, line string) {
 	m.emitOutputSignal(agent, line)
 	for pattern, event := range outputSignalPatterns {
-		if strings.Contains(line, pattern) {
-			preview := line
+		if !strings.Contains(line, pattern) {
+			continue
+		}
+		if !m.logSignalSeen.firstSighting(agent, m.InFlightKickID(agent), line) {
+			return
+		}
+		if outputSignalLogMarker(pattern) {
 			const maxPreviewLen = 200
-			preview = truncateStr(preview, maxPreviewLen)
 			m.logger.Info("agent output signal",
 				"agent", agent,
 				"event", event,
-				"content", preview,
+				"content", truncateStr(line, maxPreviewLen),
 			)
 			return
 		}
+		// Free-text heuristic: the match itself is the signal; the pane text
+		// is unbounded agent output, so it does not ride along (#682).
+		m.logger.Debug("agent output signal",
+			"agent", agent,
+			"event", event,
+		)
+		return
 	}
 }
 
