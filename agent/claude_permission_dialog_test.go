@@ -2,9 +2,11 @@ package agent
 
 import (
 	"bytes"
+	"context"
 	"log/slog"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -227,4 +229,146 @@ func TestSendKickClaudePermissionDialog(t *testing.T) {
 			}
 		})
 	}
+}
+
+// trustWatcherHarness drives watchForTrustPromptForAgent against a pane
+// scripted to stand until the watcher answers it, with every terminal call
+// faked: no tmux server is needed, and the keys the watcher types are
+// recorded for the assertions.
+type trustWatcherHarness struct {
+	m     *Manager
+	agent *AgentProcess
+	logs  *lockedWriter
+
+	keyMu sync.Mutex
+	keys  []string
+}
+
+func newTrustWatcherHarness(t *testing.T, launchCmd, backendOverride, pane string) *trustWatcherHarness {
+	t.Helper()
+	var logs bytes.Buffer
+	var logMu sync.Mutex
+	logger := slog.New(slog.NewTextHandler(&lockedWriter{mu: &logMu, w: &logs}, nil))
+	m := NewManager(map[string]config.AgentConfig{"reviewer": {Backend: "claude", LaunchCmd: launchCmd}}, logger, ProjectContext{})
+	m.mu.RLock()
+	agent := m.agents["reviewer"]
+	m.mu.RUnlock()
+	agent.tmuxSession = "hive-reviewer"
+	if backendOverride != "" {
+		agent.BackendOverride = backendOverride
+	}
+
+	h := &trustWatcherHarness{m: m, agent: agent, logs: &lockedWriter{mu: &logMu, w: &logs}}
+	ft := termSeams(m)
+	ft.capturePane = func(*AgentProcess) string {
+		// The dialog stands until its Enter lands, then the CLI draws its
+		// idle prompt: a static dialog would be legitimately re-answered
+		// every trustReanswerAfter (a CLI crash-looping back into the menu
+		// must be unwedged), which is not what this test is about.
+		if slices.Contains(h.keySnapshot(), "Enter") {
+			return claudeIdlePromptPane
+		}
+		return pane
+	}
+	ft.sendKeys = func(_ *AgentProcess, sent ...string) {
+		h.keyMu.Lock()
+		h.keys = append(h.keys, sent...)
+		h.keyMu.Unlock()
+	}
+	return h
+}
+
+// run starts the watcher and stops it again, waiting for the goroutine to
+// exit so a late answer is reported as a failed assertion instead of leaking
+// into a later test's seams (the #6282 lesson).
+func (h *trustWatcherHarness) run(t *testing.T, watch time.Duration) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	exited := make(chan struct{})
+	go func() {
+		defer close(exited)
+		h.m.watchForTrustPromptForAgent(h.agent, ctx)
+	}()
+	select {
+	case <-time.After(watch):
+	case <-exited:
+		t.Fatal("watcher exited before the test window closed")
+	}
+	cancel()
+	select {
+	case <-exited:
+	case <-time.After(5 * time.Second):
+		t.Fatal("watcher did not exit after its context was cancelled")
+	}
+}
+
+func (h *trustWatcherHarness) keySnapshot() []string {
+	h.keyMu.Lock()
+	defer h.keyMu.Unlock()
+	return slices.Clone(h.keys)
+}
+
+func (h *trustWatcherHarness) logText() string {
+	h.logs.mu.Lock()
+	defer h.logs.mu.Unlock()
+	return h.logs.w.String()
+}
+
+// waitForLog polls the harness log until want appears or the deadline passes.
+func (h *trustWatcherHarness) waitForLog(t *testing.T, want string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !strings.Contains(h.logText(), want) && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := h.logText(); !strings.Contains(got, want) {
+		t.Fatalf("watcher log never mentioned %q:\n%s", want, got)
+	}
+}
+
+// TestWatchForTrustPromptForAgentClaudePermissionDialog closes the watcher's
+// permission-dialog residue: the arm is the only part of the loop the
+// kick-path tests do not reach, and it carries a posture decision — an
+// operator launch_cmd without --dangerously-skip-permissions must be left
+// for the operator, hive's own bypass posture is answered with option 1.
+func TestWatchForTrustPromptForAgentClaudePermissionDialog(t *testing.T) {
+	t.Run("launch_cmd without bypass is left for the operator", func(t *testing.T) {
+		h := newTrustWatcherHarness(t, "claude --model claude-opus-4-8", "", claudeReadOutsideDialogPane)
+		// Long enough to span the shrunk trustReanswerAfter window, so a
+		// regression that re-answers (or answers at all) is caught.
+		h.run(t, 1200*time.Millisecond)
+		h.waitForLog(t, "leaving it for the operator")
+		if got := h.keySnapshot(); len(got) != 0 {
+			t.Errorf("watcher typed %v into a dialog it must leave for the operator", got)
+		}
+		if got := h.logText(); strings.Contains(got, "answering option 1") {
+			t.Errorf("watcher claimed the bypass posture for a launch_cmd without the flag:\n%s", got)
+		}
+	})
+
+	t.Run("bypass posture answers option 1", func(t *testing.T) {
+		h := newTrustWatcherHarness(t, "", "", claudeReadOutsideDialogPane)
+		// Past the shrunk trustReanswerAfter window: with the dialog gone the
+		// watcher must not type into the idle prompt that replaced it.
+		h.run(t, 1200*time.Millisecond)
+		h.waitForLog(t, "answering option 1")
+		if want := []string{claudePermissionDialogKey, "Enter"}; !slices.Equal(h.keySnapshot(), want) {
+			t.Fatalf("watcher keys = %v, want %v (option 1 then Enter, once)", h.keySnapshot(), want)
+		}
+		if got := h.logText(); strings.Contains(got, "leaving it for the operator") {
+			t.Errorf("watcher left a bypass-posture dialog for the operator:\n%s", got)
+		}
+	})
+
+	t.Run("inference backend hands the security notes to the dismisser", func(t *testing.T) {
+		// A routable (inference) backend has its prompts matched as claude's,
+		// but the first-run security notes belong to
+		// dismissInferencePrompts: the watcher answering them too would send
+		// a second Enter onto whatever screen follows.
+		h := newTrustWatcherHarness(t, "", "vllm", claudeFirstRunNoticePane)
+		h.run(t, 1200*time.Millisecond)
+		if got := h.keySnapshot(); len(got) != 0 {
+			t.Fatalf("watcher typed %v into the security notes of an inference agent; dismissInferencePrompts owns that screen", got)
+		}
+	})
 }
