@@ -174,7 +174,7 @@ you send work yourself with `crux kick`.
 | `explain_mode` | string | inherit `HIVE_EXPLAIN_MODE` | Kick prompts: `""` (inherit), `off` (explicit opt-out), `brief` or `full` EXPLAIN-prefixed reasoning lines. |
 | `contributor_first` | bool | false | Hive: a connected contributor relay becomes the lane's primary worker and kicks are withheld. |
 | `contributor_first_grace` | duration | 10m | How long kicks stay withheld after the covering relay disappears; negative rejected at load. |
-| `standby` | block | off | Hive RFC #7629: offer the lane's paused queue to standby contributors. Fields: `enabled`, `auto_dispatch`, `min_model_capability` (read-only, floor T1), `daily_cap_per_contributor` (0 = dispatch nothing). |
+| `standby` | block | off | Hive RFC #7629: offer the lane's paused queue to standby contributors. Fields: `enabled`, `auto_dispatch`, `min_model_capability` (read-only, floor T1), `daily_cap_per_contributor` (0 = dispatch nothing), `failover_on_degraded` (default off; also donate while the lane is degraded — provider guards fired — not just paused). |
 
 ### Review
 
@@ -284,7 +284,7 @@ host's global settings and validated.
 | `sandbox.preflight` | `commands`, `timeout_s`, `total_timeout_s`, `retry_delay_s` | Commands run in the Job before the agent. [`config/sandbox_preflight.go`](../config/sandbox_preflight.go) |
 | `sandbox.setup` | `commands`, `health_commands`, `timeout_s`, `total_timeout_s` | Workspace setup and health commands. [`config/sandbox_setup.go`](../config/sandbox_setup.go) |
 | `sandbox.venv_cache` | `extra_key_files` | Extra cache-key files for the shared venv cache. [`config/agent_sandbox_venv_cache.go`](../config/agent_sandbox_venv_cache.go) |
-| `standby` | `enabled`, `auto_dispatch`, `min_model_capability`, `daily_cap_per_contributor` | Standby-contributor block. [`config/standby.go`](../config/standby.go) |
+| `standby` | `enabled`, `auto_dispatch`, `min_model_capability`, `daily_cap_per_contributor`, `failover_on_degraded` | Standby-contributor block. [`config/standby.go`](../config/standby.go) |
 | `channels` | `type`, `enabled` | One trigger channel. [`config/agent_runtime.go`](../config/agent_runtime.go) |
 | `tools` | `preset`, `allow`, `rules` | Tool preset, allowlist and rules. [`config/agent_runtime.go`](../config/agent_runtime.go) |
 | `tools.rules` | `pattern`, `action`, `reason` | One allow or deny rule. [`config/agent_runtime.go`](../config/agent_runtime.go) |
