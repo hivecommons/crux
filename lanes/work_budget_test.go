@@ -10,11 +10,13 @@ import (
 	"github.com/hivecommons/crux/api"
 )
 
-// Retention only feeds the MaxAge trim the recovery phase below waits on.
-// Claim rereads a redelivered retry from the stream, so retention must
+// Retention is a survival margin, not a wait: the MaxAge trim the recovery
+// phase below needs is forced by dropping the stream's age limit to the
+// minimum, so the configured window costs no wall-clock. It still has to
 // outlast the near-cap operations between the newest seed publish and its
-// redelivery; the full-ledger ACK loop that precedes the trim wait absorbs
-// the rest, keeping the wall-clock wait to the sweep's slack.
+// redelivery — Claim rereads a redelivered retry from the stream — and
+// AckRetention has to outlast the fake clock's lease expiry before the
+// final ACK-history check, so it stays generous rather than minimal.
 const (
 	byteCapacityLedgerLimit = 2000
 	byteCapacityRetention   = 15 * time.Second
@@ -46,6 +48,14 @@ func TestByteBoundAdmissionPreservesCompletionAndRecoveryHeadroom(t *testing.T) 
 	}
 	// Bulk seed valid deliveries through the same durable admission encoder
 	// used by Claim, then exercise the actual final Claim at the byte boundary.
+	// Every seed the completion sweep below used to ACK one round trip at a
+	// time — each ACK a full near-cap group read and rewrite, roughly 750 MB
+	// of JSON traffic under -race for the whole ledger — is seeded already
+	// completed: admission reserved each lease's worst-case completion bytes,
+	// so the seeded state is the one the sweep left behind. The first seed
+	// and the newest stay pending as the recovery phase's two expired
+	// deliveries, and receipts[2] stays pending for a real completion where
+	// the sweep ran, keeping the ACKs the assertions name on the live path.
 	state := groupState{Leases: map[uint64]lease{}}
 	receipts := []api.LaneReceipt{}
 	for n := 0; n < accepted-1; n++ {
@@ -55,8 +65,12 @@ func TestByteBoundAdmissionPreservesCompletionAndRecoveryHeadroom(t *testing.T) 
 			t.Fatal(err)
 		}
 		state.Cursor = published.Sequence
-		state.Leases[published.Sequence] = lease{Receipt: token, Project: "atlas",
+		seeded := lease{Receipt: token, Project: "atlas",
 			Expires: clock.Add(b.cfg.Lease), Attempt: 1}
+		if n > 0 && n < accepted-2 && n != 2 {
+			seeded.Done, seeded.AckedAt = true, clock
+		}
+		state.Leases[published.Sequence] = seeded
 		receipts = append(receipts, api.LaneReceipt{Sequence: published.Sequence, Receipt: token})
 	}
 	key := groupKey("shared", "workers")
@@ -88,9 +102,9 @@ func TestByteBoundAdmissionPreservesCompletionAndRecoveryHeadroom(t *testing.T) 
 	if err := b.Ack(ctx, "atlas", "shared", "workers", receipt(retried)); err != nil {
 		t.Fatal("actual near-cap Claim cannot ACK", err)
 	}
-	// Redeliver the newest seed delivery: with the shrunk retention the
-	// oldest seed messages are already trimmed by the time the group reaches
-	// the byte cap, and Claim rereads a retry from the stream.
+	// Redeliver the newest seed delivery: retention outlasts the near-cap
+	// operations since its publish, so its message is still in the stream
+	// for Claim to reread a retry from.
 	late := receipts[len(receipts)-1]
 	if err := b.Nack(ctx, "atlas", "shared", "workers", late); err != nil {
 		t.Fatal(err)
@@ -105,26 +119,38 @@ func TestByteBoundAdmissionPreservesCompletionAndRecoveryHeadroom(t *testing.T) 
 	if err := b.Nack(ctx, "atlas", "shared", "workers", receipt(retried)); err != nil {
 		t.Fatal(err)
 	}
-	// Full-ledger ACKs under the race detector can outlive retention.
-	// Finish retained-work retries first; expiry and recovery follow below.
 	// receipts[0] and the released redelivery above stay unacknowledged as
-	// the recovery phase's two expired pending deliveries.
-	for _, in := range receipts[1 : len(receipts)-1] {
-		if err := b.Ack(ctx, "atlas", "shared", "workers", in); err != nil {
-			t.Fatal("accepted near-cap lease cannot ACK", err)
-		}
+	// the recovery phase's two expired pending deliveries; every other seed
+	// was seeded completed above. Complete one of them for real where the
+	// full-ledger sweep used to run, so a near-cap seeded lease still goes
+	// through the live ACK path before the reservation check below.
+	if err := b.Ack(ctx, "atlas", "shared", "workers", receipts[2]); err != nil {
+		t.Fatal("accepted near-cap lease cannot ACK", err)
 	}
 	entry, err = b.state.Get(ctx, key)
 	if err != nil || len(entry.Value()) > reservedBytes {
 		t.Fatal("completion consumed previously unreserved bucket bytes", err)
 	}
-	awaitConditionWithin(t, b.cfg.Retention+testWait, func() (bool, error) {
-		info, err := b.streams["shared"].Info(ctx)
-		if err != nil {
-			return false, err
-		}
-		return info.State.FirstSeq > last.Sequence+1, nil
-	})
+	// Force the MaxAge trim instead of idling out the retention window: the
+	// claimed prefix is older than the minimum age the embedded server
+	// accepts, so dropping the stream's limit trims it on the next sweep.
+	// Restore the configured retention before publishing the work that must
+	// survive recovery — the forced-expiry pattern
+	// TestExplicitGroupGapRecoverySurvivesResponseLossAndRestart uses.
+	info, err := b.streams["shared"].Info(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	streamConfig := info.Config
+	streamConfig.MaxAge = MinRetention
+	if _, err := b.js.UpdateStream(ctx, streamConfig); err != nil {
+		t.Fatal(err)
+	}
+	waitExpiredPrefix(t, b, last.Sequence+1)
+	streamConfig.MaxAge = b.cfg.Retention
+	if _, err := b.js.UpdateStream(ctx, streamConfig); err != nil {
+		t.Fatal(err)
+	}
 	clock = clock.Add(b.cfg.Lease + time.Nanosecond)
 	fresh := publish(t, b, "after-expiry", api.LaneWork)
 	in := recoveryRequest(t, b, "atlas", "r")
