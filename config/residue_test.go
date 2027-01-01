@@ -509,6 +509,9 @@ func TestStandbyConfigResolvers(t *testing.T) {
 	if nilBlock.StandbyParity() {
 		t.Error("a nil standby block never shares a healthy lane")
 	}
+	if nilBlock.StandbyKickFailover() {
+		t.Error("a nil standby block never hands a kick's work to standby")
+	}
 	if (&StandbyConfig{Enabled: false}).IsStandbyEnabled() {
 		t.Error("enabled: false must be off")
 	}
@@ -526,6 +529,12 @@ func TestStandbyConfigResolvers(t *testing.T) {
 	}
 	if !(&StandbyConfig{Enabled: true, Parity: true}).StandbyParity() {
 		t.Error("parity: true must be on")
+	}
+	if (&StandbyConfig{Enabled: true}).StandbyKickFailover() {
+		t.Error("kick_failover must default off, like parity")
+	}
+	if !(&StandbyConfig{Enabled: true, KickFailover: true}).StandbyKickFailover() {
+		t.Error("kick_failover: true must be on")
 	}
 
 	for _, tc := range []struct {
