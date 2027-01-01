@@ -37,6 +37,7 @@ import (
 	"github.com/hivecommons/crux/api"
 	"github.com/hivecommons/crux/cline"
 	"github.com/hivecommons/crux/config"
+	"github.com/hivecommons/crux/telemetry"
 )
 
 // Exit codes. Usage errors are distinct from runtime failures so wrappers can
@@ -144,7 +145,7 @@ func (e *Env) Run(ctx context.Context, args []string) int {
 	fs.BoolVar(&opts.local, "local", false, "never use a running `crux run` control socket; build a fresh runtime")
 	fs.StringVar(&opts.server, "server", "", "drive a `crux serve` at this address (unix socket path, unix:///path, host:port or http://…) instead of an in-process runtime (default $"+config.ServerEnvVar+")")
 	fs.StringVar(&opts.token, "token", "", "bearer token for --server (default $"+config.ServeTokenEnvVar+")")
-	fs.StringVar(&opts.logLevel, "log-level", "", "level the runtime's and serve's stderr logs filter at: debug, info, warn or error (default $"+logLevelEnvVar+", then warn)")
+	fs.StringVar(&opts.logLevel, "log-level", "", "level the runtime's and serve's stderr logs filter at: debug, info, warn or error (default $"+telemetry.LogLevelEnvVar+", then warn)")
 	fs.BoolVar(&opts.version, "version", false, "print the crux version and exit")
 	fs.Usage = func() { e.usage(fs) }
 	if err := fs.Parse(args); err != nil {
@@ -177,7 +178,7 @@ func (e *Env) Run(ctx context.Context, args []string) int {
 		fmt.Fprintln(e.Stderr, "crux:", err)
 		return ExitError
 	}
-	level, err := parseLogLevel(opts.logLevel)
+	level, err := telemetry.ParseLogLevel(opts.logLevel)
 	if err != nil {
 		fmt.Fprintln(e.Stderr, "crux:", err)
 		return ExitUsage
@@ -370,7 +371,7 @@ func (o *globalOptions) resolve() error {
 		o.config = os.Getenv(DefsEnvVar)
 	}
 	if o.logLevel == "" {
-		o.logLevel = os.Getenv(logLevelEnvVar)
+		o.logLevel = os.Getenv(telemetry.LogLevelEnvVar)
 	}
 	if o.workDir == "" {
 		o.workDir = os.Getenv(envWorkDir)

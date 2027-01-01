@@ -13,7 +13,6 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"strings"
 	"syscall"
 	"time"
 
@@ -76,11 +75,6 @@ func serverMain(path string, stderr io.Writer) int {
 	return 0
 }
 
-// logLevelEnvVar names the environment level the server's stderr logger
-// filters at: the same knob the crux binary reads (cli/loglevel.go) and the
-// crux-session host after it (cmd/crux-session/main.go).
-const logLevelEnvVar = "CRUX_LOG_LEVEL"
-
 // serverLogger builds the server process's operational logger the way those
 // two build theirs: a leveled slog text handler on stderr, filtered by
 // CRUX_LOG_LEVEL (warn by default), bridged onto the OTel logs pipeline by
@@ -91,8 +85,8 @@ const logLevelEnvVar = "CRUX_LOG_LEVEL"
 // default kept.
 func serverLogger(w io.Writer) *slog.Logger {
 	level := slog.LevelWarn
-	if s := os.Getenv(logLevelEnvVar); s != "" {
-		if l, err := parseServerLogLevel(s); err != nil {
+	if s := os.Getenv(telemetry.LogLevelEnvVar); s != "" {
+		if l, err := telemetry.ParseLogLevel(s); err != nil {
 			fmt.Fprintln(w, "crux-tmux:", err)
 		} else {
 			level = l
@@ -100,24 +94,6 @@ func serverLogger(w io.Writer) *slog.Logger {
 	}
 	return slog.New(telemetry.SlogHandler("crux-tmux",
 		slog.NewTextHandler(w, &slog.HandlerOptions{Level: level})))
-}
-
-// parseServerLogLevel normalises s (case-insensitive, surrounding space
-// ignored) to the slog level the server's stderr handler filters at. Empty
-// is LevelWarn, the level before the knob existed.
-func parseServerLogLevel(s string) (slog.Level, error) {
-	switch strings.ToLower(strings.TrimSpace(s)) {
-	case "", "warn":
-		return slog.LevelWarn, nil
-	case "debug":
-		return slog.LevelDebug, nil
-	case "info":
-		return slog.LevelInfo, nil
-	case "error":
-		return slog.LevelError, nil
-	default:
-		return 0, fmt.Errorf("unknown log level %q (want debug, info, warn or error)", s)
-	}
 }
 
 // unlinkingListener removes its socket file when it is closed.

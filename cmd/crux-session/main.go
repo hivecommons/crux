@@ -206,30 +206,6 @@ func start(name, runDir, backend string, opts sessionbackend.SpawnOptions, contr
 	return sessionbackend.SpawnControlled(b, opts, runDir, controlOpts...)
 }
 
-// logLevelEnvVar is the level the host's stderr logger filters at — the same
-// knob, and the same warn default, the crux binary reads (cli/loglevel.go):
-// without it the host records only warnings and errors, so its Info-level
-// lifecycle records stay off until an operator raises the level.
-const logLevelEnvVar = "CRUX_LOG_LEVEL"
-
-// parseLogLevel mirrors the crux binary's cli.parseLogLevel
-// (cli/loglevel.go): case-insensitive, surrounding space ignored, empty is
-// warn, so the two binaries read one knob the same way.
-func parseLogLevel(s string) (slog.Level, error) {
-	switch strings.ToLower(strings.TrimSpace(s)) {
-	case "", "warn":
-		return slog.LevelWarn, nil
-	case "debug":
-		return slog.LevelDebug, nil
-	case "info":
-		return slog.LevelInfo, nil
-	case "error":
-		return slog.LevelError, nil
-	default:
-		return 0, fmt.Errorf("unknown log level %q (want debug, info, warn or error)", s)
-	}
-}
-
 // stderrLogger builds the host's operational logger the way the main binary
 // builds its own (cli/loglevel.go): a leveled slog text handler on stderr,
 // filtered by CRUX_LOG_LEVEL, bridged onto the OTel logs pipeline by
@@ -239,8 +215,8 @@ func parseLogLevel(s string) (slog.Level, error) {
 // kept.
 func stderrLogger(w io.Writer) *slog.Logger {
 	level := slog.LevelWarn
-	if s := os.Getenv(logLevelEnvVar); s != "" {
-		if l, err := parseLogLevel(s); err != nil {
+	if s := os.Getenv(telemetry.LogLevelEnvVar); s != "" {
+		if l, err := telemetry.ParseLogLevel(s); err != nil {
 			fmt.Fprintln(w, "crux-session:", err)
 		} else {
 			level = l

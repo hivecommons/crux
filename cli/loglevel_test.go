@@ -5,30 +5,9 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
-)
 
-func TestParseLogLevel(t *testing.T) {
-	for _, tc := range []struct {
-		in   string
-		want slog.Level
-	}{
-		{"", slog.LevelWarn},
-		{"warn", slog.LevelWarn},
-		{"WARN", slog.LevelWarn},
-		{" info ", slog.LevelInfo},
-		{"Info", slog.LevelInfo},
-		{"debug", slog.LevelDebug},
-		{"error", slog.LevelError},
-	} {
-		got, err := parseLogLevel(tc.in)
-		if err != nil || got != tc.want {
-			t.Fatalf("parseLogLevel(%q) = %v, %v; want %v", tc.in, got, err, tc.want)
-		}
-	}
-	if _, err := parseLogLevel("verbose"); err == nil || !strings.Contains(err.Error(), "unknown log level") {
-		t.Fatalf("verbose: err = %v", err)
-	}
-}
+	"github.com/hivecommons/crux/telemetry"
+)
 
 // TestStderrLoggerHonoursLevel pins the handler construction the knob turns:
 // at info an Info record reaches stderr and a Debug record does not, where
@@ -65,7 +44,7 @@ func TestRunResolvesLogLevel(t *testing.T) {
 		t.Fatalf("flag level = %v", h2.env.logLevel)
 	}
 	// The env var stands in for the flag, and the flag wins over it.
-	t.Setenv(logLevelEnvVar, "debug")
+	t.Setenv(telemetry.LogLevelEnvVar, "debug")
 	h3 := newHarness(t)
 	if code := h3.run("--local", "ps"); code != ExitOK {
 		t.Fatalf("ps: code %d stderr %q", code, h3.stderr)
@@ -86,7 +65,7 @@ func TestRunResolvesLogLevel(t *testing.T) {
 	if code := h5.run("--local", "--log-level", "verbose", "ps"); code != ExitUsage || !strings.Contains(h5.stderr.String(), "unknown log level") {
 		t.Fatalf("verbose flag: code %d stderr %q", code, h5.stderr)
 	}
-	t.Setenv(logLevelEnvVar, "loud")
+	t.Setenv(telemetry.LogLevelEnvVar, "loud")
 	h6 := newHarness(t)
 	if code := h6.run("--local", "ps"); code != ExitUsage || !strings.Contains(h6.stderr.String(), "unknown log level") {
 		t.Fatalf("verbose env: code %d stderr %q", code, h6.stderr)

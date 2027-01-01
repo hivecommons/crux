@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/crux/config"
+	"github.com/hivecommons/crux/watchdog"
 )
 
 const (
@@ -40,8 +41,10 @@ const (
 	loginPromptTailLines = 15
 	// loginStreakRestartMin is how many consecutive polls (~3s apart) must see
 	// the login prompt before a token-triggered restart may fire — filters the
-	// CLI's transient startup "/login" flash.
-	loginStreakRestartMin = 3
+	// CLI's transient startup "/login" flash. It is the watchdog's
+	// DefaultLoginStreak, so the restart and the operator page trip at the
+	// same streak (crux#692).
+	loginStreakRestartMin = watchdog.DefaultLoginStreak
 	// tokenRestartMaxAttempts bounds CONSECUTIVE token-triggered restarts that
 	// fail to clear the login prompt.
 	//

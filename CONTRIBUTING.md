@@ -101,7 +101,13 @@ Recorded v6 back-ports:
    backend, serve flag or renaming a path goes red until the README
    follows (#285). `agent_definitions_reference_test.go` does the same for
    the YAML keys of `config.AgentConfig` in `docs/agent-definitions.md`
-   (#415).
+   (#415). The mirror gate
+   (`internal/testutil/mirror_gate_test.go`, #692) fails on any comment in
+   non-test source claiming a declaration is kept in sync with, or mirrors,
+   another (`kept in sync`, `mirrors pkg.Name`, ...) unless its `mirrorSites`
+   entry names the test that asserts the sync, or says why none can
+   (`outside:` another repository, `not a copy:`): use the canonical
+   declaration instead of a copy wherever an import path allows it.
 
 The module stays standalone: it must never import
 `github.com/hivecommons/hive`. Host-specific behaviour belongs behind the

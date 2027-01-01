@@ -289,10 +289,11 @@ func tokenRestartBlockedByOutput(lastOutput, now time.Time) bool {
 //
 // Two conditions must BOTH hold, because each covers a hole the other leaves:
 //
-//   - past the boot grace, so the pane has had time to paint at all. Mirrors
-//     watchdog.Classify's `booting` guard (classify.go), which already refuses
-//     to draw conclusions from a pane younger than BootGrace, and reuses this
-//     package's own cliBootGraceSeconds so the two cannot drift.
+//   - past the boot grace, so the pane has had time to paint at all. This is
+//     the agent-side counterpart of watchdog.Classify's `booting` guard
+//     (classify.go), which already refuses to draw conclusions from a pane
+//     younger than BootGrace; cliBootGraceSeconds is declared as
+//     watchdog.DefaultBootGraceSeconds, so the two graces cannot drift.
 //   - a CLI marker on screen, so something actually rendered. Time alone is
 //     not enough: a CLI slower than the grace to paint, or one that died into
 //     a bare shell, would otherwise re-arm the cap on an empty pane.

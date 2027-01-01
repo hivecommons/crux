@@ -31,17 +31,23 @@ const (
 	// restart/kick path (failure mode 4 of the RFC) can never block the
 	// reconciler.
 	DefaultRestartTimeout = 90 * time.Second
+	// DefaultBootGraceSeconds is DefaultBootGrace in whole seconds, untyped
+	// so the agent manager's cliBootGraceSeconds can be declared as it
+	// (pkg/agent imports pkg/watchdog, never the reverse): the crash detector
+	// and the watchdog share one boot grace instead of two equal numbers
+	// (crux#692).
+	DefaultBootGraceSeconds = 60
 	// DefaultBootGrace is how long after an agent's launch every dead verdict
-	// is suppressed. It deliberately matches the agent manager's
-	// cliBootGraceSeconds (60s), which matches the production cliReadyTimeout:
-	// a CLI that is still booting has no session, no pane and no ready marker,
-	// and restarting it underneath itself spawns a second concurrent CLI.
-	// Kept numerically equal to that constant rather than importing it,
-	// because pkg/agent imports pkg/watchdog and the reverse would cycle.
-	DefaultBootGrace = 60 * time.Second
-	// DefaultLoginStreak is how many consecutive watchdog polls must see
-	// login chrome before the pane is classified auth-required and an
-	// operator is paged. Mirrors the pane poller's loginStreakRestartMin: a
+	// is suppressed. It is the agent manager's boot grace, which matches the
+	// production cliReadyTimeout: a CLI that is still booting has no session,
+	// no pane and no ready marker, and restarting it underneath itself spawns
+	// a second concurrent CLI.
+	DefaultBootGrace = DefaultBootGraceSeconds * time.Second
+	// DefaultLoginStreak is how many consecutive polls must see login chrome
+	// before the pane counts as logged out: the watchdog classifies it
+	// auth-required and pages an operator, and the agent manager's pane
+	// poller declares its loginStreakRestartMin as this same constant, so a
+	// token-triggered restart fires at the same streak (crux#692). A
 	// relaunched CLI flashes login chrome for well under a second while it
 	// re-validates its token, and a single sighting is not a logout (#17320).
 	DefaultLoginStreak = 3

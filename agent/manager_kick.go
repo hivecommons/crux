@@ -13,6 +13,7 @@ import (
 	"github.com/hivecommons/crux"
 	"github.com/hivecommons/crux/config"
 	"github.com/hivecommons/crux/logscrub"
+	"github.com/hivecommons/crux/watchdog"
 	"go.opentelemetry.io/otel/attribute"
 )
 
@@ -898,8 +899,10 @@ const (
 	// marker) is tolerated before CheckAndRestartCrashedAgents treats it as a
 	// crash. It matches the production cliReadyTimeout (60s) so a still-booting
 	// CLI is never restarted underneath itself, which would spawn a second
-	// concurrent CLI.
-	cliBootGraceSeconds = 60
+	// concurrent CLI. It is the watchdog's DefaultBootGraceSeconds, so the
+	// crash detector and the watchdog's dead-verdict grace are one number
+	// (crux#692).
+	cliBootGraceSeconds = watchdog.DefaultBootGraceSeconds
 )
 
 // Pacing seams (#4717/#4693/#4688). These are package VARS, not consts, so the

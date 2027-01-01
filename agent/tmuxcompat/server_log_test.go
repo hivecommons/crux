@@ -19,6 +19,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
 	"github.com/hivecommons/crux/agent/sessionbackend"
+	"github.com/hivecommons/crux/telemetry"
 )
 
 // testLogger returns a logger whose records land in w, at Debug so nothing
@@ -345,7 +346,7 @@ func TestServeControlFailureLogged(t *testing.T) {
 // CRUX_LOG_LEVEL-filtered the way the crux and crux-session binaries' are;
 // warn is the default, so a default deployment sees only the failures.
 func TestServerLoggerFiltersByLevel(t *testing.T) {
-	t.Setenv(logLevelEnvVar, "")
+	t.Setenv(telemetry.LogLevelEnvVar, "")
 	var buf bytes.Buffer
 	logger := serverLogger(&buf)
 	logger.Info("session server: session created")
@@ -362,7 +363,7 @@ func TestServerLoggerFiltersByLevel(t *testing.T) {
 		t.Fatalf("Error was not leveled:\n%s", out)
 	}
 
-	t.Setenv(logLevelEnvVar, "info")
+	t.Setenv(telemetry.LogLevelEnvVar, "info")
 	buf.Reset()
 	logger = serverLogger(&buf)
 	logger.Info("session server: session created")
@@ -374,7 +375,7 @@ func TestServerLoggerFiltersByLevel(t *testing.T) {
 // TestServerLoggerReportsBadLevel: an unusable CRUX_LOG_LEVEL must not take
 // the server down — it is reported on stderr and the default kept.
 func TestServerLoggerReportsBadLevel(t *testing.T) {
-	t.Setenv(logLevelEnvVar, "loud")
+	t.Setenv(telemetry.LogLevelEnvVar, "loud")
 	var buf bytes.Buffer
 	serverLogger(&buf).Warn("session server: accepting failed; retrying")
 	out := buf.String()
@@ -383,25 +384,6 @@ func TestServerLoggerReportsBadLevel(t *testing.T) {
 	}
 	if !strings.Contains(out, "accepting failed") {
 		t.Fatalf("the default level was not kept:\n%s", out)
-	}
-}
-
-func TestParseServerLogLevel(t *testing.T) {
-	for s, want := range map[string]slog.Level{
-		"":       slog.LevelWarn,
-		" warn ": slog.LevelWarn,
-		"WARN":   slog.LevelWarn,
-		"debug":  slog.LevelDebug,
-		"Info":   slog.LevelInfo,
-		"error":  slog.LevelError,
-	} {
-		got, err := parseServerLogLevel(s)
-		if err != nil || got != want {
-			t.Errorf("parseServerLogLevel(%q) = %v, %v; want %v", s, got, err, want)
-		}
-	}
-	if _, err := parseServerLogLevel("loud"); err == nil {
-		t.Error("parseServerLogLevel accepted an unknown level")
 	}
 }
 

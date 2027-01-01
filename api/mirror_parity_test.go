@@ -9,6 +9,7 @@ import (
 
 	"github.com/hivecommons/crux"
 	"github.com/hivecommons/crux/api"
+	"github.com/hivecommons/crux/trajectory"
 )
 
 // mirrors pairs every api type commented "mirrors crux.X" in runtime.go with
@@ -30,16 +31,30 @@ var mirrors = map[string][2]any{
 
 func TestMirrorsCarryEveryCruxField(t *testing.T) {
 	for name, p := range mirrors {
-		orig, mirror := reflect.TypeOf(p[0]), reflect.TypeOf(p[1])
-		have := map[string]bool{}
-		for i := 0; i < mirror.NumField(); i++ {
-			have[mirror.Field(i).Name] = true
-		}
-		for i := 0; i < orig.NumField(); i++ {
-			f := orig.Field(i)
-			if f.IsExported() && !have[f.Name] {
-				t.Errorf("api.%s lacks field %s of %s: it is dropped on the sidecar wire", name, f.Name, orig)
-			}
+		checkMirrorFields(t, name, p[0], p[1])
+	}
+}
+
+// TestTrajectoryAgentCarriesEveryAgentViewField keeps api.TrajectoryAgent, the
+// wire copy of trajectory.AgentView serve builds field by field, from
+// dropping a field the trajectory lane adds (crux#692).
+func TestTrajectoryAgentCarriesEveryAgentViewField(t *testing.T) {
+	checkMirrorFields(t, "TrajectoryAgent", trajectory.AgentView{}, api.TrajectoryAgent{})
+}
+
+// checkMirrorFields fails for every exported field of orig the api mirror
+// named name does not carry.
+func checkMirrorFields(t *testing.T, name string, origV, mirrorV any) {
+	t.Helper()
+	orig, mirror := reflect.TypeOf(origV), reflect.TypeOf(mirrorV)
+	have := map[string]bool{}
+	for i := 0; i < mirror.NumField(); i++ {
+		have[mirror.Field(i).Name] = true
+	}
+	for i := 0; i < orig.NumField(); i++ {
+		f := orig.Field(i)
+		if f.IsExported() && !have[f.Name] {
+			t.Errorf("api.%s lacks field %s of %s: it is dropped on the sidecar wire", name, f.Name, orig)
 		}
 	}
 }

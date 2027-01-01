@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"syscall"
 	"time"
+
+	"github.com/hivecommons/crux/config"
 )
 
 // Permission watcher constants — no magic numbers.
@@ -86,9 +88,9 @@ const modeFileReadBits os.FileMode = 0o444
 // (/data/home/.bob) and its per-agent workdir state (/data/agents/<name>/.bob).
 // The watcher recognizes an entry as a bob state dir by this basename so it can
 // self-heal the group-write bit the general fixEntry guard would otherwise skip
-// (those dirs are owned by hive-<agent>, not DevUID). Kept in sync with
-// config.BobStateDirName without importing config here to avoid a cycle.
-const bobStateDirBase = ".bob"
+// (those dirs are owned by hive-<agent>, not DevUID). It is
+// config.BobStateDirName itself, not a copy (crux#692).
+const bobStateDirBase = config.BobStateDirName
 
 const agyOnboardingStateBase = "onboarding.json"
 
