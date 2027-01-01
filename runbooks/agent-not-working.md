@@ -101,8 +101,33 @@ never restarts and never reports healthy.
 The busy condition (`busy_condition`) and start failure class
 (`start_failure_class`) are fields of `GET /v1/agents/NAME` on the server.
 `GET /v1/agents/NAME/supervision` returns the full `start_failure` state.
-A state of `failed` in `crux ps` can mean the agent is [blocked after
-repeated failed starts](#agent-blocked-after-failed-starts).
+These server APIs exist only under `crux serve`; a standalone `crux run`
+serves none of them. A state of `failed` in `crux ps` can mean the agent is
+[blocked after repeated failed starts](#agent-blocked-after-failed-starts),
+or that its launch was parked as failed (below).
+
+#### A launch parked as failed
+
+When crux refuses to launch an agent — an unknown backend name, a backend CLI
+that is not installed, bob without an API key, an inference endpoint that is
+missing — it marks the agent `failed` and parks it without starting the
+output poller, so `crux logs` (`-n`, `-buffer`, `-full`) and `crux run`'s
+stream print nothing for it, and `crux ps` shows `failed` with no reason.
+`crux run` prints `started NAME` before the launch outcome is known, so that
+line does not mean the CLI came up. The reason and remedy live in:
+
+- the `WARN` line on the runtime's stderr (the `crux run` terminal, or the
+  `crux serve` log), which names the backend and the error, for example
+  `msg="backend binary not found" name=NAME backend=... error="unknown backend: ..."`;
+- the `HIVE LAUNCH FAILED: <reason and remedy>` line typed into the agent's
+  tmux session `hive-NAME`. For a standalone `crux run`, read it with
+  `tmux attach -t hive-NAME` (detach with `Ctrl-b d`) or
+  `tmux capture-pane -p -t hive-NAME`. Under `crux serve` the same line shows
+  in the pane an operator attaches to, and the failure is also recorded as an
+  `agent_start_failed` audit event and in `GET /v1/agents/NAME/supervision`.
+
+Fix the agent definition (backend name, installed CLI, key or endpoint) and
+start the agent again.
 
 | Pane class | Meaning | Action |
 | --- | --- | --- |

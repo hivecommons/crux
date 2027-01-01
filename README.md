@@ -207,6 +207,22 @@ backend. If startup fails, check `command -v tmux` and `command -v copilot`,
 then run and authenticate the agent CLI directly before retrying. Do not send
 the example issue task until you have a repository and task you intend it to work on.
 
+`crux run` prints `started scout` as soon as the start request is accepted,
+before the launch outcome is known, so `started` does not mean the CLI came
+up. A launch crux parks as failed (an unknown backend name, a backend CLI that
+is not installed, a missing API key or inference endpoint) streams nothing:
+`crux run` and `crux logs` stay empty, and `crux ps` shows `failed` with no
+reason. The reason is in two places:
+
+- the `WARN` line on `crux run`'s stderr, which names the backend and the
+  error (for example `msg="backend binary not found" ... backend=nonexistent-cli`);
+- a `HIVE LAUNCH FAILED: <reason and remedy>` line crux types into the agent's
+  tmux session, which also says what to change. Read it with
+  `tmux attach -t hive-scout` (detach with `Ctrl-b d`) or
+  `tmux capture-pane -p -t hive-scout`.
+
+Fix the definition, stop the run, and start it again.
+
 Agent files live under `--workdir` (default `$HIVE_WORK_DIR`, then
 `$HOME/.crux`). While `crux run` is in the foreground it opens a small
 control socket in that folder, and `ps`, `logs`, `kick` and `stop` use it
