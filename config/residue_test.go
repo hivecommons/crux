@@ -503,11 +503,20 @@ func TestStandbyConfigResolvers(t *testing.T) {
 	if got := nilBlock.StandbyDailyCap(); got != 0 {
 		t.Errorf("nil daily cap = %d, want 0", got)
 	}
+	if nilBlock.StandbyFailoverOnDegraded() {
+		t.Error("a nil standby block never fails over on degraded")
+	}
 	if (&StandbyConfig{Enabled: false}).IsStandbyEnabled() {
 		t.Error("enabled: false must be off")
 	}
 	if !(&StandbyConfig{Enabled: true}).IsStandbyEnabled() {
 		t.Error("enabled: true must be on")
+	}
+	if (&StandbyConfig{Enabled: true}).StandbyFailoverOnDegraded() {
+		t.Error("failover_on_degraded must default off, like auto_dispatch")
+	}
+	if !(&StandbyConfig{Enabled: true, FailoverOnDegraded: true}).StandbyFailoverOnDegraded() {
+		t.Error("failover_on_degraded: true must be on")
 	}
 
 	for _, tc := range []struct {
