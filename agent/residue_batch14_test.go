@@ -85,7 +85,6 @@ func TestPollTmuxOutputForAgent_ApprovalDenied(t *testing.T) {
 		t.Skip("tmux not available")
 	}
 	session := "hive-b14deny"
-	newRawTmuxSession(t, session)
 	logs := &syncBuffer{}
 	m := NewManager(map[string]config.AgentConfig{"b14deny": {Backend: "copilot"}},
 		slog.New(slog.NewTextHandler(logs, nil)), ProjectContext{})
@@ -94,8 +93,23 @@ func TestPollTmuxOutputForAgent_ApprovalDenied(t *testing.T) {
 	agent := m.agents["b14deny"]
 	m.mu.RUnlock()
 	agent.tmuxSession = session
-	paneInject(t, session, "permission denied because the assisted approval check did not approve this request")
-	paneInject(t, session, "Feedback: the request was too risky")
+	// The refusal and its Feedback line are static fixture content, so the
+	// pane is printed by the session's own shell command rather than typed
+	// through paneInject: the typed echo paneInject relies on is host- and
+	// shell-dependent, and the macOS lane's first run of this batch saw the
+	// refusal line reach the pane while the Feedback line never did — the
+	// denial surfaced as LastError without the judge's explanation, and the
+	// test (plus the darwin coverage step reading its log) went red. Same
+	// printf shape as the codex model-access case in
+	// TestPollTmuxOutputForAgent_ProviderErrorMarks below, which is green on
+	// both lanes: printf paints the pane verbatim and sleep holds it open.
+	if err := testTmuxCommand("new-session", "-d",
+		"-x", strconv.Itoa(defaultTmuxPaneWidth), "-y", strconv.Itoa(defaultTmuxPaneHeight),
+		"-s", session,
+		"printf '%s\\n' 'permission denied because the assisted approval check did not approve this request' 'Feedback: the request was too risky'; sleep 60").Run(); err != nil {
+		t.Skipf("cannot create tmux session: %v", err)
+	}
+	t.Cleanup(func() { _ = testTmuxCommand("kill-session", "-t", session).Run() })
 
 	ctx, cancel := context.WithTimeout(context.Background(), 4500*time.Millisecond)
 	defer cancel()
