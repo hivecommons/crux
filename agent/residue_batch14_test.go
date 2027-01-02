@@ -467,8 +467,11 @@ func TestRunCopilotDiagnostic_SessionCreateFailure(t *testing.T) {
 		t.Fatalf("failed session recreate restarted the agent: count=%d reason=%q", count, reason)
 	}
 	// The failure path must have released the manager lock (it returns while
-	// holding it on the happy path); a deadlock here times the suite out.
-	m.mu.Lock()
+	// holding it on the happy path); TryLock reports a still-held lock
+	// immediately instead of deadlocking the suite until it times out.
+	if !m.mu.TryLock() {
+		t.Fatal("m.mu still held after a failed session recreate")
+	}
 	m.mu.Unlock()
 }
 
