@@ -60,7 +60,13 @@ unless the sticky bit pins entries to their owners, as `/tmp` does. A leaf the
 user owns can still sit inside a directory someone else controls — planted as
 a symlink, or left writable to others — and from there the socket can be
 swapped for a fake server; refusing to serve on such a path closes that
-(crux#724). The socket is 0600. Anyone who can connect can type into the
+(crux#724). A symlink on the path is held to the same rule twice over
+(crux#725): the link itself must belong to the serving user or root — its
+owner is the one who can retarget it — and every directory on the chain it
+resolves to is checked too, so a run dir symlinked out of a sticky `/tmp`
+into territory someone else rearranges is refused even though the link lands
+on a directory the serving user owns. The socket is 0600. Anyone who can
+connect can type into the
 session and, with `pipe`, run commands as its user, so there is no weaker
 access level. A socket that refuses connections was left by a killed host, and
 the next session of that name replaces it. A live one makes a second session

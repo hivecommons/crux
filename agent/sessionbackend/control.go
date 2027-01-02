@@ -146,7 +146,9 @@ func ServeControl(s Session, kind Kind, runDir string, opts ...ControlOption) (*
 // swapped for a fake server pluk clients would connect to. An ancestor is
 // trusted when root or this user owns it and others cannot rearrange its
 // entries: not writable to anyone else, or writable only under the sticky
-// bit that pins entries to their owners (/tmp).
+// bit that pins entries to their owners (/tmp). A symlink ancestor is held
+// to the same rule twice over (crux#725): its own owner is who can retarget
+// it, and the chain it resolves to is walked too.
 func privateDir(dir string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
@@ -168,22 +170,41 @@ func privateDir(dir string) error {
 	return os.Chmod(dir, 0o700) // #nosec G302 -- 0700 on a directory (the session socket dir); G302 is a file-mode rule and this is the tightest dir mode
 }
 
-// trustedAncestors checks every directory from dir up to the root. Symlinks
-// resolve — where a path leads is what matters, and systems legitimately
-// symlink the temp dir (macOS /tmp) — so each level is statted, not lstat'd:
-// a symlink into a directory this user or root controls is as trustworthy
-// as a real path there, and one into anything else fails on ownership.
+// trustedAncestors checks every directory from dir up to the root, and every
+// chain a symlink on that walk resolves to (crux#725). Each level is
+// lstat'd, not statted: a Stat follows exactly one symlink hop, so a run dir
+// symlinked out of a sticky /tmp into a directory someone else rearranges
+// passed the lexical walk — the hop landed on a leaf this user owns, and the
+// ancestors of the resolved target were never examined. A symlink level is
+// now trusted when this user or root owns the link itself — only they can
+// retarget it — and the path it resolves to passes this same walk, so a
+// legitimate symlink (macOS /tmp) keeps working while one into territory
+// this user does not control fails on the target's own ancestors.
 func trustedAncestors(dir string) error {
 	for d := dir; ; d = filepath.Dir(d) {
-		info, err := os.Stat(d)
+		info, err := os.Lstat(d)
 		if err != nil {
 			return err
 		}
 		st, _ := info.Sys().(*syscall.Stat_t)
-		if !info.IsDir() || st == nil || (int(st.Uid) != 0 && int(st.Uid) != os.Geteuid()) {
-			return fmt.Errorf("%s is not a directory owned by this user or root", d)
+		if st == nil || (int(st.Uid) != 0 && int(st.Uid) != os.Geteuid()) {
+			return fmt.Errorf("%s is not owned by this user or root", d)
 		}
-		if info.Mode().Perm()&0o022 != 0 && info.Mode()&os.ModeSticky == 0 {
+		if info.Mode()&os.ModeSymlink != 0 {
+			// Where the link leads is part of the path the kernel walks
+			// when the socket is created, so that chain is held to the
+			// same rule. EvalSymlinks resolves it fully — nested links
+			// included — and errors on a loop.
+			target, err := filepath.EvalSymlinks(d)
+			if err != nil {
+				return err
+			}
+			if err := trustedAncestors(target); err != nil {
+				return err
+			}
+		} else if !info.IsDir() {
+			return fmt.Errorf("%s is not a directory", d)
+		} else if info.Mode().Perm()&0o022 != 0 && info.Mode()&os.ModeSticky == 0 {
 			return fmt.Errorf("%s is writable by others without the sticky bit", d)
 		}
 		if filepath.Dir(d) == d {

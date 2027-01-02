@@ -222,6 +222,87 @@ func TestTrustedAncestors(t *testing.T) {
 	}
 }
 
+// The resolved-target half of the ancestor walk (crux#725): statting each
+// lexical level follows exactly one symlink hop, so a run dir symlinked out
+// of a sticky temp dir into territory someone else rearranges — the attack
+// of the review, with an other-writable directory standing in for the
+// attacker's — passed while the hop landed on a leaf this user owns. The
+// walk now follows the link: the chain it resolves to is held to the same
+// rule, and the link's own owner is who can retarget it.
+func TestControlSocketRunDirSymlinkedIntoUntrustedTerritory(t *testing.T) {
+	s := &scriptedSession{}
+	att := shortDir(t)
+	if err := os.Chmod(att, 0o777); err != nil { // no sticky bit: anyone can rearrange it
+		t.Fatal(err)
+	}
+	nest := filepath.Join(att, "nest")
+	if err := os.Mkdir(nest, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	run := filepath.Join(shortDir(t), "run")
+	if err := os.Symlink(nest, run); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ServeControl(s, KindLibghostty, run); err == nil {
+		t.Fatal("served under a run dir symlinked into a directory others can rearrange")
+	}
+}
+
+// A symlink on the run dir's path is not refused outright — systems
+// legitimately symlink the temp dir (macOS /tmp) — when the link belongs to
+// this user and the chain it resolves to passes the same walk (crux#725).
+func TestControlSocketSymlinkedRunDirServes(t *testing.T) {
+	s := &scriptedSession{}
+	run := filepath.Join(shortDir(t), "run")
+	if err := os.Symlink(shortDir(t), run); err != nil {
+		t.Fatal(err)
+	}
+	c, err := ServeControl(s, KindLibghostty, run)
+	if err != nil {
+		t.Fatalf("serving under a run dir symlinked into this user's own territory: %v", err)
+	}
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// trustedAncestors follows a symlink level to what it resolves to
+// (crux#725): a dangling link and a link to a directory sitting in
+// untrusted territory are refused, a link to a private dir of this user's
+// is not.
+func TestTrustedAncestorsFollowsSymlinkLevels(t *testing.T) {
+	base := shortDir(t)
+	dangling := filepath.Join(base, "dangling")
+	if err := os.Symlink(filepath.Join(base, "gone"), dangling); err != nil {
+		t.Fatal(err)
+	}
+	if err := trustedAncestors(dangling); err == nil {
+		t.Error("a dangling symlink was trusted")
+	}
+	att := shortDir(t)
+	if err := os.Chmod(att, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	intoAtt := filepath.Join(att, "nest")
+	if err := os.Mkdir(intoAtt, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	badLink := filepath.Join(base, "bad")
+	if err := os.Symlink(intoAtt, badLink); err != nil {
+		t.Fatal(err)
+	}
+	if err := trustedAncestors(badLink); err == nil {
+		t.Error("a symlink into a directory others can rearrange was trusted")
+	}
+	goodLink := filepath.Join(base, "good")
+	if err := os.Symlink(shortDir(t), goodLink); err != nil {
+		t.Fatal(err)
+	}
+	if err := trustedAncestors(goodLink); err != nil {
+		t.Errorf("a symlink into this user's own territory was not trusted: %v", err)
+	}
+}
+
 func TestSpawnControlledKillsTheSessionItCannotServe(t *testing.T) {
 	b := NewTmux()
 	if _, err := exec.LookPath("tmux"); err != nil {
