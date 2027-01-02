@@ -47,6 +47,40 @@ it) also turns the answer 503, with `error` `background loop <name> stale`.
 | `crux --server` prints a version warning (`crux client and server builds differ`) | The CLI and the server were built from different releases or commits; the wire API is same-version only, so a route may exist on one side only | Rebuild or reinstall one side from the other's version; the warning alone is not fatal, but a route failing right after it is the skew |
 | 401 / 403 | Missing or wrong bearer token | Pass the token the server was started with |
 
+### The audit journal is not recording
+
+Every `crux.audit.records` increment with `outcome=failed` (and
+`audit.failing` on `/v1/health`) is one audit record the durable sink did
+not write; the operation it describes still went ahead. The sink's error is
+in the server log's rate-limited `audit record not written` `Warn` lines.
+The journal is the JSON-lines file the host wired as its audit sink
+(`audit.Open`; the `crux serve` CLI installs no sink).
+
+A crash or a full disk in the middle of one append leaves the journal with
+a torn tail — a final line with no newline of its own. Before crux#761 that
+tail failed every later record permanently, with nothing but the error to
+tell an operator the fix was "truncate the torn last line". Since crux#761
+the sink repairs the tail on its next read or append: a torn write was
+never acknowledged, so it is truncated; a complete record whose newline was
+lost keeps the record and has the separator restored. Restarting the server
+on a build with that fix clears the failure on its own.
+
+On a build from before the fix, or to repair a journal by hand, first
+recognise the tail (the last line has no trailing newline):
+
+```sh
+tail -c 120 /path/to/audit.jsonl
+```
+
+Then stop the writer, keep a copy, and drop the torn line — it was never
+acknowledged, so no record is lost (`sed -i '$d' /path/to/audit.jsonl` on
+Linux, `sed -i '' '$d' /path/to/audit.jsonl` on macOS). If the final line
+is instead a complete record that only lost its newline, keep it and
+restore the separator: `printf '\n' >> /path/to/audit.jsonl`. Either way
+`audit.Verify` on the repaired journal distinguishes the recovered tail
+from tampering: it reports a torn tail as "torn tail: the last line was
+never newline-terminated", not as a bare malformed record.
+
 ## 2. Is the hive callback reachable?
 
 Only when the server was started with `--hive-callback` (or the callback

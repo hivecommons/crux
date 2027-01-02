@@ -111,7 +111,11 @@ func decodeObject(data []byte) (map[string]any, error) {
 }
 
 // headRecord returns the newest row of path read with the hash under field.
+// A torn final line is repaired first, like every read of the journal.
 func headRecord(path, field string) (Record, error) {
+	if err := repairTail(path); err != nil {
+		return Record{}, err
+	}
 	last, err := lastLine(path)
 	if err != nil {
 		return Record{}, err

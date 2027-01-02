@@ -519,3 +519,197 @@ func TestVerifyDecodeRowNull(t *testing.T) {
 		t.Fatalf("problems = %+v", report.Problems)
 	}
 }
+
+func TestFileSinkRecoversTornTail(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	writeChain(t, path, 1)
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	// A crash mid-append leaves a partial record with no newline of its own.
+	appendRaw(t, path, []byte(`{"seq":2,"actor":"tor`))
+
+	chain, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	head, err := chain.Head(context.Background())
+	if err != nil {
+		t.Fatalf("Head after torn tail: %v", err)
+	}
+	if head.Seq != 1 {
+		t.Fatalf("head seq = %d, want 1", head.Seq)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if string(after) != string(before) {
+		t.Fatalf("torn tail survived: %q", after)
+	}
+	// The chain continues instead of failing on every later append.
+	rec, err := chain.Append(context.Background(), Record{Actor: "actor", Subject: "subject", Action: "write"})
+	if err != nil {
+		t.Fatalf("Append after torn tail: %v", err)
+	}
+	if rec.Seq != 2 || rec.PrevHash != head.Hash {
+		t.Fatalf("record after recovery = %+v", rec)
+	}
+	report, err := Verify(path)
+	if err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	if !report.OK() || report.Rows != 2 || report.HeadSeq != 2 {
+		t.Fatalf("report = %+v", report)
+	}
+}
+
+func TestFileSinkRestoresLostSeparator(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	writeChain(t, path, 1)
+	chain, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	head, err := chain.Head(context.Background())
+	if err != nil {
+		t.Fatalf("Head: %v", err)
+	}
+	// A full disk can drop the write's last bytes: a complete record whose
+	// newline was lost. The record was fully written, so it is kept.
+	rec := Record{Seq: head.Seq + 1, At: time.Now().UTC(), Actor: "actor", Subject: "subject", Action: "write", PrevHash: head.Hash}
+	hash, err := HashRecord(rec)
+	if err != nil {
+		t.Fatalf("HashRecord: %v", err)
+	}
+	rec.Hash = hash
+	line, err := json.Marshal(rec)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	appendRaw(t, path, line)
+
+	head2, err := chain.Head(context.Background())
+	if err != nil {
+		t.Fatalf("Head over lost separator: %v", err)
+	}
+	if head2.Seq != 2 || head2.Hash != rec.Hash {
+		t.Fatalf("head = %+v", head2)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if data[len(data)-1] != '\n' {
+		t.Fatalf("separator not restored: %q", data)
+	}
+	// The next append chains from the kept record instead of grafting.
+	rec3, err := chain.Append(context.Background(), Record{Actor: "actor", Subject: "subject", Action: "write"})
+	if err != nil {
+		t.Fatalf("Append: %v", err)
+	}
+	if rec3.Seq != 3 || rec3.PrevHash != rec.Hash {
+		t.Fatalf("record after restore = %+v", rec3)
+	}
+	report, err := Verify(path)
+	if err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	if !report.OK() || report.Rows != 3 {
+		t.Fatalf("report = %+v", report)
+	}
+}
+
+func TestFileSinkAppendRepairsTornTailBeforeWriting(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	writeChain(t, path, 1)
+	var head Record
+	if err := json.Unmarshal([]byte(readFileLines(t, path)[0]), &head); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	appendRaw(t, path, []byte(`{"seq":2,"acto`))
+	rec := Record{Seq: head.Seq + 1, At: time.Now().UTC(), Actor: "actor", Subject: "subject", Action: "write", PrevHash: head.Hash}
+	hash, err := HashRecord(rec)
+	if err != nil {
+		t.Fatalf("HashRecord: %v", err)
+	}
+	rec.Hash = hash
+	// A direct append, with no Head first, must not graft onto the torn
+	// line: the repair runs before the write.
+	if err := NewFileSink(path).Append(context.Background(), rec); err != nil {
+		t.Fatalf("Append over torn tail: %v", err)
+	}
+	report, err := Verify(path)
+	if err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	if !report.OK() || report.Rows != 2 || report.HeadSeq != 2 {
+		t.Fatalf("report = %+v", report)
+	}
+}
+
+func TestVerifyNotesTornTail(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	writeChain(t, path, 1)
+	good := readFileLines(t, path)[0]
+	appendRaw(t, path, []byte(`{"seq":2,"actor":"tor`))
+	report, err := Verify(path)
+	if err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	if report.OK() || report.Rows != 2 {
+		t.Fatalf("report = %+v", report)
+	}
+	if !hasProblem(report, 2, "torn tail") || !hasProblem(report, 2, "never newline-terminated") {
+		t.Fatalf("problems = %+v", report.Problems)
+	}
+
+	// A malformed line that was newline-terminated is corruption mid-file,
+	// not a torn tail, and is not annotated as one.
+	writeFileLines(t, path, []string{good, `not json`})
+	report, err = Verify(path)
+	if err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	if !hasProblem(report, 2, "malformed record") {
+		t.Fatalf("problems = %+v", report.Problems)
+	}
+	for _, p := range report.Problems {
+		if strings.Contains(p.Reason, "torn tail") {
+			t.Fatalf("terminated line annotated as torn tail: %+v", p)
+		}
+	}
+}
+
+func TestJournalErrorPaths(t *testing.T) {
+	// A directory in place of the journal: reading it fails rather than
+	// reading as an empty chain, and neither repair can write to it.
+	dir := t.TempDir()
+	if _, err := readJournal(dir); err == nil {
+		t.Fatal("readJournal on a directory succeeded")
+	}
+	if _, err := endsWithNewline(dir); err == nil {
+		t.Fatal("endsWithNewline on a directory succeeded")
+	}
+	if _, err := repairTornTail(dir, []byte("rec\ntorn")); err == nil {
+		t.Fatal("truncate on a directory succeeded")
+	}
+	if _, err := repairTornTail(dir, []byte("rec\n{}")); err == nil {
+		t.Fatal("separator restore on a directory succeeded")
+	}
+}
+
+func appendRaw(t *testing.T, path string, data []byte) {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, fileMode)
+	if err != nil {
+		t.Fatalf("append raw: %v", err)
+	}
+	if _, err := f.Write(data); err != nil {
+		t.Fatalf("append raw: %v", err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+}

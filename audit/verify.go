@@ -67,9 +67,12 @@ func verifyReader(_ string, r io.Reader, opts options) (Report, error) {
 	var prevHash string
 	var started bool
 	lineNo := 0
-	err := readLines(r, func(line []byte) error {
+	var lastLine int
+	lastTerminated := true
+	err := readLines(r, func(line []byte, terminated bool) error {
 		lineNo++
 		report.Rows++
+		lastLine, lastTerminated = lineNo, terminated
 		obj, seq, prev, stored, err := decodeRow(line, opts.hashField)
 		if err != nil {
 			report.Problems = append(report.Problems, Problem{Line: lineNo, Reason: err.Error()})
@@ -112,6 +115,18 @@ func verifyReader(_ string, r io.Reader, opts options) (Report, error) {
 	})
 	if err != nil {
 		return Report{}, err
+	}
+	// The last line was never newline-terminated: whatever is wrong with it
+	// is a torn write — a crash or a full disk mid-append, not necessarily
+	// an edit — so say so on that line's problems rather than leaving them
+	// reading as tampering. The sink truncates or repairs the tail on its
+	// next use.
+	if !lastTerminated {
+		for i := range report.Problems {
+			if report.Problems[i].Line == lastLine {
+				report.Problems[i].Reason += " (torn tail: the last line was never newline-terminated — a crash or a full disk during append; the record was never acknowledged, and the sink repairs it on next use)"
+			}
+		}
 	}
 	return report, nil
 }
