@@ -148,7 +148,7 @@ func ServeControl(s Session, kind Kind, runDir string, opts ...ControlOption) (*
 // entries: not writable to anyone else, or writable only under the sticky
 // bit that pins entries to their owners (/tmp). A symlink ancestor is held
 // to the same rule twice over (crux#725): its own owner is who can retarget
-// it, and the chain it resolves to is walked too.
+// it, and every hop of the chain it resolves to is walked too.
 func privateDir(dir string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
@@ -177,10 +177,29 @@ func privateDir(dir string) error {
 // passed the lexical walk — the hop landed on a leaf this user owns, and the
 // ancestors of the resolved target were never examined. A symlink level is
 // now trusted when this user or root owns the link itself — only they can
-// retarget it — and the path it resolves to passes this same walk, so a
+// retarget it — and the path it leads to passes this same walk, resolved one
+// hop at a time: the link is read with a single Readlink and the hop's
+// target is walked like any other path, nested links included, so a
 // legitimate symlink (macOS /tmp) keeps working while one into territory
 // this user does not control fails on the target's own ancestors.
 func trustedAncestors(dir string) error {
+	return walkTrusted(dir, maxSymlinkHops)
+}
+
+// maxSymlinkHops bounds how many links one walk may resolve — the kernel's
+// own limit — so a symlink loop fails instead of recursing forever.
+const maxSymlinkHops = 40
+
+// walkTrusted is trustedAncestors with a remaining-symlink budget. Resolving
+// a link hop by hop, rather than handing the level to EvalSymlinks, is the
+// point (crux#725 review): EvalSymlinks collapses nested links and returns
+// only the final target, so a chain routed through an intermediate hop — a
+// run dir link pointing at a second link that sits in a world-writable
+// directory without the sticky bit — passed the walk, since the directory
+// holding the hop, which anyone can rearrange to retarget where the run dir
+// resolves, was never examined. One Readlink at a time, every component and
+// ancestor of each hop goes through the same checks as the lexical path.
+func walkTrusted(dir string, hops int) error {
 	for d := dir; ; d = filepath.Dir(d) {
 		info, err := os.Lstat(d)
 		if err != nil {
@@ -191,15 +210,21 @@ func trustedAncestors(dir string) error {
 			return fmt.Errorf("%s is not owned by this user or root", d)
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
-			// Where the link leads is part of the path the kernel walks
-			// when the socket is created, so that chain is held to the
-			// same rule. EvalSymlinks resolves it fully — nested links
-			// included — and errors on a loop.
-			target, err := filepath.EvalSymlinks(d)
+			if hops <= 0 {
+				return fmt.Errorf("%s: too many levels of symbolic links", d)
+			}
+			target, err := os.Readlink(d)
 			if err != nil {
 				return err
 			}
-			if err := trustedAncestors(target); err != nil {
+			if !filepath.IsAbs(target) {
+				target = filepath.Join(filepath.Dir(d), target)
+			}
+			// Where the link leads is part of the path the kernel walks
+			// when the socket is created, so the hop is held to the same
+			// rule — its own components and ancestors, and any further
+			// links it chains through.
+			if err := walkTrusted(target, hops-1); err != nil {
 				return err
 			}
 		} else if !info.IsDir() {
