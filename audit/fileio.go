@@ -71,7 +71,7 @@ func repairTornTail(path string, data []byte) ([]byte, error) {
 		return data, nil
 	}
 	cut := bytes.LastIndexByte(data, '\n') + 1
-	if _, _, err := decodeObject(bytes.TrimSpace(data[cut:])); err != nil {
+	if _, err := decodeObject(bytes.TrimSpace(data[cut:])); err != nil {
 		// A torn write: the record was never acknowledged, so drop it.
 		if err := os.Truncate(path, int64(cut)); err != nil {
 			return nil, fmt.Errorf("audit: repair torn journal tail: %w", err)
