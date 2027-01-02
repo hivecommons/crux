@@ -9,9 +9,9 @@
 # so every failure branch (below floor, exactly at floor, one tenth under,
 # baselined, stale, unmatched, zero-statement, union merge, mode mismatch,
 # statement-count mismatch, no blocks, no functions, malformed baseline
-# lines, vacuous inputs, the per-package floor override) would otherwise
-# run for the first time on the day it matters. This test runs them on
-# every change to the script.
+# lines, vacuous inputs, the per-package floor override, the next-floor
+# report) would otherwise run for the first time on the day it matters.
+# This test runs them on every change to the script.
 #
 # Usage: bash .github/scripts/test-coverage-function-floors.sh   (any cwd; go required)
 set -uo pipefail
@@ -184,7 +184,13 @@ assert_contains "$OUT" "7 functions scored: 4 at or above their floor, 2 baselin
 assert_contains "$OUT" "example.com/fixture/a.go:Uncovered: 0.0% (floor 75%, baselined at 0.0%)" "baselined entry reported with both figures"
 assert_contains "$OUT" "example.com/fixture/a.go:JustBelow: 74.9% (floor 75%, baselined at 74.9%)" "one-tenth-under function reported as baselined"
 assert_not_contains "$OUT" "FUNCTION COVERAGE GATE FAILED" "no failure banner on a green union"
-assert_not_contains "$OUT" "example.com/fixture/a.go:AtFloor" "a function exactly at its floor neither fails nor needs an entry"
+assert_not_contains "$OUT" "example.com/fixture/a.go:AtFloor: 75.0% (floor 75%)" "a function exactly at its floor neither fails nor needs an entry"
+assert_not_contains "$OUT" "example.com/fixture/a.go:AtFloor 75.0% #" "a function exactly at its floor gets no paste-ready entry"
+assert_contains "$OUT" "### Below the next floor (80%, not enforced)" "reports the functions the next floor would catch"
+assert_contains "$OUT" "1 function meets its floor but scores below 80%" "counts the functions below the next floor"
+assert_contains "$OUT" "example.com/fixture/a.go:AtFloor: 75.0% (floor 75%, next 80%)" "a function between the floor and the next floor is listed"
+assert_not_contains "$OUT" "example.com/fixture/a.go:JustBelow: 74.9% (floor 75%, next" "a baselined function is not listed again below the next floor"
+assert_not_contains "$OUT" "example.com/fixture/sub/b.go:Half: 100.0% (floor 75%, next" "a function above the next floor is not listed"
 assert_not_contains "$OUT" "example.com/fixture/a.go:Empty" "a statement-less function is skipped, not scored at its printed 0.0%"
 assert_contains "$OUT" "example.com/fixture/a.go:Guard: 100.0% (floor 75%) — meets its floor, baseline entry no longer needed" "an entry whose function climbed is a cleanup hint"
 assert_contains "$OUT" "example.com/fixture/a.go:Gone (baselined at 50.0%): no scored function matches" "an entry matching nothing is a cleanup hint"
@@ -253,6 +259,28 @@ run_gate override "$OVERRIDE_SCRIPT" -- "$FIX/rest.profile" "$FIX/agent.profile"
 assert_exit 1 "$RC" "AtFloor fails against the raised floor"
 assert_contains "$OUT" "example.com/fixture/a.go:AtFloor: 75.0% (floor 90%)" "names the override floor"
 assert_contains "$OUT" "example.com/fixture/a.go:JustBelow: 74.9% (floor 90%, baselined at 74.9%)" "a baselined entry passes under the raised floor too"
+assert_not_contains "$OUT" ", next 80%)" "a package whose floor is already above the next floor is not listed"
+
+echo "case: the next-floor report is worst first and never fails"
+# A scratch copy with the next floor above every figure: each passing,
+# unbaselined function is listed, lowest figure first, then by key.
+NEXT_SCRIPT="$TMP/coverage-function-floors-next.sh"
+sed "s|^NEXT_THRESHOLD=80$|NEXT_THRESHOLD=101|" "$SCRIPT" >"$NEXT_SCRIPT"
+if grep -qx "NEXT_THRESHOLD=101" "$NEXT_SCRIPT"; then pass "scratch copy carries the raised next floor"; else bad "could not patch NEXT_THRESHOLD in the scratch copy"; fi
+write_baseline \
+  'example.com/fixture/a.go:JustBelow 74.9% # fixture residue' \
+  'example.com/fixture/a.go:Uncovered 0.0% # fixture residue'
+run_gate next-order "$NEXT_SCRIPT" -- "$FIX/rest.profile" "$FIX/agent.profile"
+assert_exit 0 "$RC" "functions below the next floor do not fail the gate"
+assert_contains "$OUT" "4 functions meet their floor but score below 101%" "counts every passing unbaselined function"
+keys="$(grep -F ', next 101%)' <<<"$OUT" | sed 's/^[^:]*:\([A-Za-z]*\):.*/\1/' | tr '\n' ' ')"
+if [ "$keys" = "AtFloor Guard OnlyViaUnion Half " ]; then pass "listed worst first, then by key"; else bad "next-floor order: got '$keys'"; fi
+NONE_SCRIPT="$TMP/coverage-function-floors-none.sh"
+sed "s|^NEXT_THRESHOLD=80$|NEXT_THRESHOLD=75|" "$SCRIPT" >"$NONE_SCRIPT"
+run_gate next-none "$NONE_SCRIPT" -- "$FIX/rest.profile" "$FIX/agent.profile"
+assert_exit 0 "$RC" "an empty next-floor list passes"
+assert_contains "$OUT" "No unbaselined function scores below the next floor (75%)" "says when the default floor can be raised"
+assert_not_contains "$OUT" "### Below the next floor" "no next-floor section when nothing is below it"
 
 echo "case: mismatched profiles fail closed"
 sed 's/^mode: atomic$/mode: count/' "$FIX/agent.profile" >"$TMP/agent-countmode.profile"

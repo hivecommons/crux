@@ -22,6 +22,11 @@
 #
 # The first scored run when #594 landed seeded 384 keys across 44 packages.
 # crux#595 tracks the remaining residue and the incremental improvements.
+#
+# The gate also lists, without failing, every unbaselined function that
+# meets its floor but scores below NEXT_THRESHOLD (the next default floor,
+# in the script). That list is the work a floor raise needs; close it in
+# worst-first slices under crux#595 before moving THRESHOLD up.
 
 github.com/hivecommons/crux/agent/agy_turn.go:writeAgyConversationID 68.8% # success, validation, creation and rename-error paths now have own-suite tests; the remaining temp-file write and close error branches need an OS-level fault or a production seam (crux#595)
 github.com/hivecommons/crux/agent/manager_agent_identity.go:probeAgentIdentity 0.0% # stays below the floor: its arms need a real hive-<name> system user with a matching private group and a 0640 token cache owned by them, and CI runs unprivileged, so only the first user-lookup failure is reachable from a test; the gate it backs is exercised on a provisioned host (crux#595)

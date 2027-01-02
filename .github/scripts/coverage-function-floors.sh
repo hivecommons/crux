@@ -66,6 +66,14 @@ done
 # never lower one to pass a PR.
 THRESHOLD=75
 
+# The next default floor, reported but not enforced (crux#595). Functions
+# that meet their floor but score below this one, and carry no baseline
+# entry, are listed worst first as the work the raise would need. Once that
+# list is empty, or holds only residue with a recorded reason, move
+# THRESHOLD up to NEXT_THRESHOLD and pick the next candidate. This report
+# never fails the gate.
+NEXT_THRESHOLD=80
+
 # Per-package function-floor overrides, keyed like PKG_THRESHOLD in
 # coverage-floors.sh (floor_key below is hive's, verbatim).
 declare -A PKG_FUNC_THRESHOLD=(
@@ -243,6 +251,8 @@ REGRESSED=""
 PASTE=""
 BASELINED=""
 HINTS=""
+HEADROOM=""
+headroom=0
 scored=0
 passed=0
 baselined=0
@@ -287,6 +297,10 @@ while IFS=$'\t' read -r key tenths tot; do
     if [ -n "$base" ]; then
       pct="$(printf '%d.%d' $((tenths / 10)) $((tenths % 10)))"
       CLEANUP[$key]="${key}: ${pct}% (floor ${floor}%) — meets its floor, baseline entry no longer needed"
+    elif [ "$floor" -lt "$NEXT_THRESHOLD" ] && [ "$tenths" -lt $((NEXT_THRESHOLD * 10)) ]; then
+      pct="$(printf '%d.%d' $((tenths / 10)) $((tenths % 10)))"
+      headroom=$((headroom + 1))
+      HEADROOM="${HEADROOM}${tenths}\t${key}: ${pct}% (floor ${floor}%, next ${NEXT_THRESHOLD}%)\n"
     fi
   fi
 done < func-scored.txt
@@ -328,6 +342,19 @@ fi
     echo "### Cleanup hints"
     echo ""
     echo -e "$HINTS"
+  fi
+  if [ "$headroom" -gt 0 ]; then
+    echo "### Below the next floor (${NEXT_THRESHOLD}%, not enforced)"
+    echo ""
+    noun="functions meet their floor but score"
+    [ "$headroom" -eq 1 ] && noun="function meets its floor but scores"
+    echo "${headroom} ${noun} below ${NEXT_THRESHOLD}%, worst first. Raising the default floor to ${NEXT_THRESHOLD}% needs tests for these, or a baseline entry with a reason (crux#595)."
+    echo ""
+    echo -e "$HEADROOM" | LC_ALL=C sort -t $'\t' -k1,1n -k2,2 | cut -f2- | sed '/^$/d'
+    echo ""
+  else
+    echo "No unbaselined function scores below the next floor (${NEXT_THRESHOLD}%): the default floor can be raised."
+    echo ""
   fi
 } | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
 
