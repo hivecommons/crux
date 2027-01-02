@@ -164,10 +164,10 @@ func TestOMPAdvisorLaunchFlagFailureArms(t *testing.T) {
 		t.Fatal("a writable dir must project the full advisor flag")
 	}
 	roles := filepath.Join(dir, ompAdvisorRolesFile)
-	if err := os.Chmod(dir, 0o555); err != nil {
+	if err := os.Remove(roles); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(roles); err != nil {
+	if err := os.Chmod(dir, 0o555); err != nil {
 		t.Fatal(err)
 	}
 	logs.Reset()
