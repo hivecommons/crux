@@ -139,10 +139,20 @@ func ServeControl(s Session, kind Kind, runDir string, opts ...ControlOption) (*
 }
 
 // privateDir makes sure dir exists, is a real directory and belongs to this
-// user: anyone who can write to it could replace a session's socket.
+// user: anyone who can write to it could replace a session's socket. Every
+// ancestor is checked too, not just the leaf (crux#724): a directory this
+// user owns can still sit inside one someone else controls — planted as a
+// symlink, or left writable to others — and from there the socket can be
+// swapped for a fake server pluk clients would connect to. An ancestor is
+// trusted when root or this user owns it and others cannot rearrange its
+// entries: not writable to anyone else, or writable only under the sticky
+// bit that pins entries to their owners (/tmp).
 func privateDir(dir string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
+	}
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = abs
 	}
 	info, err := os.Lstat(dir)
 	if err != nil {
@@ -152,7 +162,34 @@ func privateDir(dir string) error {
 	if !info.IsDir() || !ok || int(st.Uid) != os.Geteuid() {
 		return fmt.Errorf("%s is not a directory owned by this user", dir)
 	}
+	if err := trustedAncestors(filepath.Dir(dir)); err != nil {
+		return err
+	}
 	return os.Chmod(dir, 0o700) // #nosec G302 -- 0700 on a directory (the session socket dir); G302 is a file-mode rule and this is the tightest dir mode
+}
+
+// trustedAncestors checks every directory from dir up to the root. Symlinks
+// resolve — where a path leads is what matters, and systems legitimately
+// symlink the temp dir (macOS /tmp) — so each level is statted, not lstat'd:
+// a symlink into a directory this user or root controls is as trustworthy
+// as a real path there, and one into anything else fails on ownership.
+func trustedAncestors(dir string) error {
+	for d := dir; ; d = filepath.Dir(d) {
+		info, err := os.Stat(d)
+		if err != nil {
+			return err
+		}
+		st, _ := info.Sys().(*syscall.Stat_t)
+		if !info.IsDir() || st == nil || (int(st.Uid) != 0 && int(st.Uid) != os.Geteuid()) {
+			return fmt.Errorf("%s is not a directory owned by this user or root", d)
+		}
+		if info.Mode().Perm()&0o022 != 0 && info.Mode()&os.ModeSticky == 0 {
+			return fmt.Errorf("%s is writable by others without the sticky bit", d)
+		}
+		if filepath.Dir(d) == d {
+			return nil
+		}
+	}
 }
 
 // Close stops serving and removes the socket. The session keeps running.

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -312,6 +313,48 @@ func TestSpawnPlukRefusals(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	if _, err := SpawnPluk(b, SpawnOptions{ID: "b", Argv: argv}, PlukOptions{RunDir: dir}); err == nil {
 		t.Error("a missing pluk was not reported")
+	}
+}
+
+// The opt-in half of the logs dir check (crux#724): by default the dir is
+// left as hive shares it between agent uids, with only the log file itself
+// protected, so a redirected (symlinked) dir still works; PrivateLogsDir
+// holds it to the sessions dir's rule and refuses the redirection.
+func TestSpawnPlukPrivateLogsDir(t *testing.T) {
+	b := NewTmux()
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux not installed")
+	}
+	argv := []string{"cat"}
+	shared := shortDir(t)
+	bin := filepath.Join(shared, "pluk")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\ncat\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	s, err := SpawnPluk(b, SpawnOptions{ID: "shared", Argv: argv}, PlukOptions{RunDir: shared, Bin: bin})
+	if err != nil {
+		t.Fatalf("the default must keep accepting a shared logs dir: %v", err)
+	}
+	if err := s.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	priv := shortDir(t)
+	if err := os.Symlink(t.TempDir(), filepath.Join(priv, "logs")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SpawnPluk(b, SpawnOptions{ID: "priv", Argv: argv}, PlukOptions{RunDir: priv, Bin: bin, PrivateLogsDir: true}); err == nil {
+		t.Error("a symlinked logs dir was accepted with PrivateLogsDir")
+	}
+	// The opt-in also has to work: a logs dir this user owns privately is
+	// tightened to 0700 and the session starts.
+	own := shortDir(t)
+	s, err = SpawnPluk(b, SpawnOptions{ID: "own", Argv: argv}, PlukOptions{RunDir: own, Bin: bin, PrivateLogsDir: true})
+	if err != nil {
+		t.Fatalf("a private logs dir was refused: %v", err)
+	}
+	defer s.Kill()
+	if info, err := os.Stat(filepath.Join(own, "logs")); err != nil || info.Mode().Perm() != 0o700 {
+		t.Errorf("logs mode = %v, %v; want 0700", info, err)
 	}
 }
 

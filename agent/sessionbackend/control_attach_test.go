@@ -176,6 +176,52 @@ func TestControlSocketDirMustBePrivate(t *testing.T) {
 	}
 }
 
+// The ancestor half of the sessions dir's privacy (crux#724): a run dir this
+// user owns but others can rearrange — writable without the sticky bit — can
+// have its sessions dir renamed away and a fake socket planted, so serving
+// under it fails. The sticky bit that pins entries to their owners is what
+// the tmpdir run-dir fallback sits under, so it must keep working.
+func TestControlSocketRunDirMustNotBeWritableByOthers(t *testing.T) {
+	s := &scriptedSession{}
+	dir := shortDir(t)
+	if err := os.Chmod(dir, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ServeControl(s, KindLibghostty, dir); err == nil {
+		t.Fatal("served under a run dir writable by others")
+	}
+	if err := os.Chmod(dir, 0o1777); err != nil {
+		t.Fatal(err)
+	}
+	c, err := ServeControl(s, KindLibghostty, dir)
+	if err != nil {
+		t.Fatalf("serving under a sticky run dir: %v", err)
+	}
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// trustedAncestors walks the whole path above a dir (crux#724): a missing
+// directory or a regular file on the walk is not trusted, and the system
+// temp dir's own layout — a private dir under a root-owned sticky / — is.
+func TestTrustedAncestors(t *testing.T) {
+	base := shortDir(t)
+	if err := trustedAncestors(filepath.Join(base, "missing")); err == nil {
+		t.Error("a missing directory was trusted")
+	}
+	file := filepath.Join(base, "not-a-dir")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := trustedAncestors(file); err == nil {
+		t.Error("a regular file was trusted as a directory")
+	}
+	if err := trustedAncestors(base); err != nil {
+		t.Errorf("a private dir under the system temp dir was not trusted: %v", err)
+	}
+}
+
 func TestSpawnControlledKillsTheSessionItCannotServe(t *testing.T) {
 	b := NewTmux()
 	if _, err := exec.LookPath("tmux"); err != nil {

@@ -38,6 +38,14 @@ session, err := sessionbackend.SpawnPluk(backend,
 That session ends with the process. `SpawnPluk` also pipes the output through
 `pluk watch` from the first byte. `SpawnControlled` only adds the socket.
 
+`SpawnPluk` writes the session's events to `<run dir>/logs/<name>.jsonl`. The
+logs directory is deliberately not held to the sessions directory's rule —
+hive shares one between several agent uids — so only the log file itself is
+protected: it is opened without following a symlink, mode 0600. Layouts where
+one user owns the whole run dir can pass `PlukOptions.PrivateLogsDir` to opt
+into the sessions directory's check for the logs directory too, refusing a
+directory that user does not control (crux#724).
+
 ## The socket
 
 `<run dir>/sessions/<name>.sock`, where the run dir is pluk's: `--run-dir`,
@@ -45,11 +53,18 @@ else `$PLUK_RUN_DIR`, else `$XDG_RUNTIME_DIR/pluk`, else `<tmpdir>/pluk-<uid>`.
 Names are letters, digits, `_` and `-`. The operating system limits the whole
 path to about 100 bytes.
 
-The directory is mode 0700 and must belong to the serving user; the socket is
-0600. Anyone who can connect can type into the session and, with `pipe`, run
-commands as its user, so there is no weaker access level. A socket that refuses
-connections was left by a killed host, and the next session of that name
-replaces it. A live one makes a second session of the same name fail.
+The directory is mode 0700 and must belong to the serving user, and so must
+the path it sits on: every directory above it, up to the root, must belong to
+the serving user or to root, and none of them may be writable by others
+unless the sticky bit pins entries to their owners, as `/tmp` does. A leaf the
+user owns can still sit inside a directory someone else controls — planted as
+a symlink, or left writable to others — and from there the socket can be
+swapped for a fake server; refusing to serve on such a path closes that
+(crux#724). The socket is 0600. Anyone who can connect can type into the
+session and, with `pipe`, run commands as its user, so there is no weaker
+access level. A socket that refuses connections was left by a killed host, and
+the next session of that name replaces it. A live one makes a second session
+of the same name fail.
 
 ## Requests
 

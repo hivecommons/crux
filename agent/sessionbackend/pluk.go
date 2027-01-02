@@ -22,6 +22,14 @@ type PlukOptions struct {
 	PatternsDir string
 	// NoRaw leaves raw_output events out of the log.
 	NoRaw bool
+	// PrivateLogsDir holds the logs directory to the sessions directory's
+	// rule (crux#724) before the log is opened: a real directory owned by
+	// this user, with every ancestor owned by this user or root. Off by
+	// default, because hive shares one logs dir between several agent uids
+	// and there only the log file itself is protected — opened without
+	// following a symlink, mode 0600 — since a uid that can write the dir
+	// could otherwise swap the event log pluk subscribe reads.
+	PrivateLogsDir bool
 }
 
 // PlukRunDir is pluk's default run directory: $PLUK_RUN_DIR, else
@@ -66,8 +74,12 @@ func SpawnPluk(b Backend, opts SpawnOptions, p PlukOptions) (Session, error) {
 		}
 	}
 	logFile := PlukLogPath(runDir, opts.ID)
-	// Not privateDir: hive shares an existing logs dir between agent uids.
-	if err := os.MkdirAll(filepath.Dir(logFile), 0o700); err != nil {
+	if p.PrivateLogsDir {
+		if err := privateDir(filepath.Dir(logFile)); err != nil {
+			return nil, err
+		}
+	} else if err := os.MkdirAll(filepath.Dir(logFile), 0o700); err != nil {
+		// Not privateDir: hive shares an existing logs dir between agent uids.
 		return nil, err
 	}
 	f, err := os.OpenFile(logFile, os.O_CREATE|os.O_WRONLY|os.O_APPEND|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600) // #nosec G304 -- O_NOFOLLOW|O_NONBLOCK append open of the session's own pluk log; symlinks are refused
