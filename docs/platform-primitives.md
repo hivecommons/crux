@@ -67,7 +67,10 @@ preset: no gate-opening work before a named second consumer.
 
 - **R1.** The platform MUST start every run with no conversation history from
   any earlier run of the same agent. In Crux this is `clear_on_kick`, on by
-  default, delivered as `/clear` before the prompt. A candidate may use any
+  default in the bare per-agent file — a portable `AgentDefinition` document
+  that omits `clearOnKick` keeps the prior conversation — delivered as
+  `/clear` before the prompt. The default's single source is
+  [`docs/agent-definitions.md`](agent-definitions.md). A candidate may use any
   mechanism that gives the same outcome.
 - **R2.** Before clearing, the platform MUST drain the agent CLI's own
   persistent memory into reviewable, scoped draft knowledge, then wipe that
