@@ -34,7 +34,11 @@ func TestHealthTmuxMissingIs503(t *testing.T) {
 		t.Fatalf("health: %+v", h)
 	}
 	// The body is also an api.Error, so api.Client callers see the cause.
-	if h.Code != api.CodeUnavailable || !strings.Contains(h.Error, "tmux not found on PATH") {
+	// The exact text pins the single wrap — tmux.LookPath's "<program> not
+	// found on PATH: <cause>" quoted verbatim — so a health check that
+	// re-wraps it (the doubled prefix) or a funnel that drops its wrap
+	// both fail here.
+	if h.Code != api.CodeUnavailable || h.Error != `tmux not found on PATH: exec: "tmux": executable file not found in $PATH` {
 		t.Fatalf("health error: %+v", h)
 	}
 }
