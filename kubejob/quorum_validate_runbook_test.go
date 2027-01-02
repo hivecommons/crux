@@ -17,9 +17,9 @@ import (
 )
 
 // The Quorum pod validation runbook (#27251, slice 6) is
-// src/deploy/quorum-pod-validate.sh plus the stub model it deploys
-// (src/deploy/quorum-stub-model.mjs), documented in
-// src/docs/quorum-pod-validation.md. These tests hold the three together:
+// deploy/quorum-pod-validate.sh plus the stub model it deploys
+// (deploy/quorum-stub-model.mjs), documented in
+// docs/quorum-pod-validation.md. These tests hold the three together:
 // the stub must really serve the routes the runbook's hive and Quorum are
 // pointed at, the script must carry the objects and names the doc promises,
 // and the port and labels the script hardcodes must match the ones the pod
@@ -27,9 +27,12 @@ import (
 // the code it validates.
 
 const (
-	validateScript = "../../deploy/quorum-pod-validate.sh"
-	stubScript     = "../../deploy/quorum-stub-model.mjs"
-	validationDoc  = "../../docs/quorum-pod-validation.md"
+	// The v6 original sat at src/crux/kubejob and read the assets at
+	// ../../deploy and ../../docs (src/deploy, src/docs). Here the package
+	// and the assets both sit at the repository root, so one level up.
+	validateScript = "../deploy/quorum-pod-validate.sh"
+	stubScript     = "../deploy/quorum-stub-model.mjs"
+	validationDoc  = "../docs/quorum-pod-validation.md"
 	// discordSecretSentence is the exact line the owner's direction pinned
 	// for the missing-token stop, and the doc's block quote.
 	discordSecretSentence = "Create a Discord test bot and put its token in the test hive's Secret, as the runbook says."
