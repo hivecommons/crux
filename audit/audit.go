@@ -205,6 +205,8 @@ func (s *FileSink) Append(_ context.Context, rec Record) error {
 }
 
 // Head returns the newest record in the file, or ErrEmpty when there is none.
+// It reads only the file's last line, so its cost does not grow with the
+// journal; Verify is what checks the rows before it.
 func (s *FileSink) Head(_ context.Context) (Record, error) {
 	if s == nil || s.path == "" {
 		return Record{}, errors.New("audit: file sink has no path")
@@ -214,12 +216,16 @@ func (s *FileSink) Head(_ context.Context) (Record, error) {
 	if s.hashField != "" && s.hashField != fieldHash {
 		return headRecord(s.path, s.hashField)
 	}
-	recs, err := readRecords(s.path)
+	last, err := lastLine(s.path)
 	if err != nil {
 		return Record{}, err
 	}
-	if len(recs) == 0 {
+	if last == nil {
 		return Record{}, ErrEmpty
 	}
-	return recs[len(recs)-1], nil
+	var rec Record
+	if err := json.Unmarshal(last, &rec); err != nil {
+		return Record{}, fmt.Errorf("audit: decode journal line: %w", err)
+	}
+	return rec, nil
 }

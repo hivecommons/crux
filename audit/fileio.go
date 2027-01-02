@@ -2,7 +2,7 @@ package audit
 
 import (
 	"bufio"
-	"encoding/json"
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -34,9 +34,15 @@ func openAppend(path string) (*os.File, error) {
 	return f, nil
 }
 
-// readRecords decodes every non-blank line in path. A missing file is empty.
-func readRecords(path string) ([]Record, error) {
-	f, err := os.Open(path) // #nosec G304 -- path is this process's own audit journal; the content is only decoded as chained records
+// tailChunk is the first read size tailLine takes from the end of a journal;
+// each further read doubles it, so a long newest line costs O(its length).
+const tailChunk = 4096
+
+// lastLine returns the newest non-blank line of path, trimmed as readLines
+// trims it, reading backwards from the end so the cost does not grow with the
+// journal (#762). A missing file, or one with no non-blank line, yields nil.
+func lastLine(path string) ([]byte, error) {
+	f, err := os.Open(path) // #nosec G304 -- path is this process's own audit journal; only the newest record is decoded
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
@@ -44,19 +50,39 @@ func readRecords(path string) ([]Record, error) {
 		return nil, fmt.Errorf("audit: open journal: %w", err)
 	}
 	defer f.Close()
-	var out []Record
-	err = readLines(f, func(line []byte) error {
-		var rec Record
-		if err := json.Unmarshal(line, &rec); err != nil {
-			return fmt.Errorf("audit: decode journal line: %w", err)
-		}
-		out = append(out, rec)
-		return nil
-	})
+	info, err := f.Stat()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("audit: stat journal: %w", err)
 	}
-	return out, nil
+	if info.IsDir() {
+		return nil, fmt.Errorf("audit: journal %s is a directory", path)
+	}
+	return tailLine(f, info.Size())
+}
+
+// tailLine returns the last non-blank '\n'-separated line of the size bytes
+// r holds, trimmed of surrounding whitespace. It reads only the end of r:
+// enough to hold that line and whatever blank lines follow it.
+func tailLine(r io.ReaderAt, size int64) ([]byte, error) {
+	for n := int64(tailChunk); ; n *= 2 {
+		if n > size {
+			n = size
+		}
+		buf := make([]byte, n)
+		if _, err := r.ReadAt(buf, size-n); err != nil && !errors.Is(err, io.EOF) {
+			return nil, fmt.Errorf("audit: read journal: %w", err)
+		}
+		buf = trimSpace(buf)
+		if i := bytes.LastIndexByte(buf, '\n'); i >= 0 {
+			return trimSpace(buf[i+1:]), nil
+		}
+		if n == size {
+			if len(buf) == 0 {
+				return nil, nil
+			}
+			return buf, nil
+		}
+	}
 }
 
 func readLines(r io.Reader, fn func([]byte) error) error {

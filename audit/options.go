@@ -112,19 +112,7 @@ func decodeObject(data []byte) (map[string]any, error) {
 
 // headRecord returns the newest row of path read with the hash under field.
 func headRecord(path, field string) (Record, error) {
-	f, err := os.Open(path) // #nosec G304 -- path is this process's own audit journal; only the newest record is decoded
-	if errors.Is(err, os.ErrNotExist) {
-		return Record{}, ErrEmpty
-	}
-	if err != nil {
-		return Record{}, fmt.Errorf("audit: open journal: %w", err)
-	}
-	defer f.Close()
-	var last []byte
-	err = readLines(f, func(line []byte) error {
-		last = append(last[:0], line...)
-		return nil
-	})
+	last, err := lastLine(path)
 	if err != nil {
 		return Record{}, err
 	}
