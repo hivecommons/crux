@@ -485,10 +485,16 @@ func awaitCodexHookTrustResponse(sc *bufio.Scanner, id int64, method string) (js
 	return nil, fmt.Errorf("%s: codex app-server exited before answering (codex may be too old): %w", method, io.ErrUnexpectedEOF)
 }
 
+// hiveClientBuildInfo is the seam behind hiveClientVersion: the stdlib
+// reader in production, overridable in tests for the arms a test binary
+// cannot reach on its own build info (no info at all, and a Main.Version
+// that is empty).
+var hiveClientBuildInfo = debug.ReadBuildInfo
+
 // hiveClientVersion is the version hive reports in the app-server
 // initialize clientInfo. Informational to Codex but required by the protocol.
 func hiveClientVersion() string {
-	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" {
+	if info, ok := hiveClientBuildInfo(); ok && info.Main.Version != "" {
 		return info.Main.Version
 	}
 	return "dev"
