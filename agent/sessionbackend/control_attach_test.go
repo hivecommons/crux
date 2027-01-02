@@ -190,7 +190,7 @@ func TestControlSocketRunDirMustNotBeWritableByOthers(t *testing.T) {
 	if _, err := ServeControl(s, KindLibghostty, dir); err == nil {
 		t.Fatal("served under a run dir writable by others")
 	}
-	if err := os.Chmod(dir, 0o1777); err != nil {
+	if err := os.Chmod(dir, os.ModeSticky|0o777); err != nil {
 		t.Fatal(err)
 	}
 	c, err := ServeControl(s, KindLibghostty, dir)
