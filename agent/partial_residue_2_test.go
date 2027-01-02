@@ -193,8 +193,8 @@ func TestSplitMCPPattern(t *testing.T) {
 	}{
 		{pattern: "denied-cmd"},
 		{pattern: "mcp__"},
-		{pattern: "mcp__docs", server: "docs"},
-		{pattern: "mcp__docs__search", server: "docs", tool: "search"},
+		{pattern: "mcp__docs", server: "docs", ok: true},
+		{pattern: "mcp__docs__search", server: "docs", tool: "search", ok: true},
 	} {
 		server, tool, ok := splitMCPPattern(tc.pattern)
 		if server != tc.server || tool != tc.tool || ok != tc.ok {
