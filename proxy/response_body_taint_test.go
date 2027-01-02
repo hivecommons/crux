@@ -206,7 +206,7 @@ func TestResponseBodyTaintReadCollectionPrefixResidual(t *testing.T) {
 	var observed []byte
 	rc := responseBodyTaintRead(io.NopCloser(bytes.NewReader(body)), "agent-a", "/search/issues?q=bug", "", func(_, _, _ string, b []byte) {
 		observed = b
-	})
+	}, nil)
 	out, err := io.ReadAll(rc)
 	if err != nil {
 		t.Fatal(err)
