@@ -37,8 +37,10 @@ fi
 rt() { "$RUNTIME" "$@"; }
 
 # codeberg.org's registry has returned transient 503s on the Forgejo image
-# pull (hivecommons/hive#22161); retry with backoff instead of failing the
-# whole check on one flaky pull.
+# pull (hivecommons/hive#22161), and Docker Hub transient 502s on the nginx
+# image pull (crux#753); retry with backoff instead of failing the whole check
+# on one flaky pull. Every image is pulled through this before any rt run, so
+# no rt run ever performs the first pull itself.
 pull_with_retry() {
 	local image=$1 attempt=1 max=6 delay=5
 	until rt pull "$image"; do
@@ -92,6 +94,8 @@ openssl x509 -req -in "$STATE/pki/srv.csr" -CA "$STATE/pki/ca.crt" -CAkey "$STAT
 	-CAcreateserial -out "$STATE/pki/srv.crt" -days 1 \
 	-extfile <(printf 'subjectAltName=DNS:%s\nextendedKeyUsage=serverAuth' "$KEYS") 2>/dev/null
 pull_with_retry "$FORGEJO_IMAGE"
+pull_with_retry "$NGINX_IMAGE"
+if [ "$HOST_GO" != 1 ]; then pull_with_retry "$GO_IMAGE"; fi
 rt run --rm --entrypoint cat "$FORGEJO_IMAGE" /etc/ssl/certs/ca-certificates.crt >"$STATE/pki/bundle.pem"
 cat "$STATE/pki/ca.crt" >>"$STATE/pki/bundle.pem"
 chmod 644 "$STATE/pki/"*
