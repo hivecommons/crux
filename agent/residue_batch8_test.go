@@ -247,8 +247,12 @@ func TestOpenPlukLogNoFollowRejectsFIFOWithReader(t *testing.T) {
 
 // residueTmuxRecorder writes every invocation's arguments to the MARKER path,
 // one per line, so a test can assert both that tmux ran and what it was asked
-// to do. MARKER is replaced with a quoted absolute path per test.
+// to do. MARKER is replaced with a quoted absolute path per test. The -V arm
+// keeps the recorder side-effect free for writeFakeTmux's ETXTBSY probe
+// (waitExecutable runs the script once with -V before handing it to the test),
+// so a sessionless agent's "tmux never ran" assertion sees only real calls.
 const residueTmuxRecorder = `#!/bin/sh
+case "$1" in -V) exit 0 ;; esac
 printf '%s\n' "$*" >> MARKER
 `
 
