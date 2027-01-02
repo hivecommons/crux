@@ -29,12 +29,11 @@ const (
 	ReadOnlyTier  = "spektacular-read"
 )
 
+// DefaultProtectedPaths are the paths no agent may push in any repository,
+// whatever host runs crux. A host adds its own repositories' paths through
+// agent_sandbox.protected_paths; see EffectiveProtectedPaths.
 var DefaultProtectedPaths = []string{
 	".github/workflows/",
-	"bin/gh-wrapper.sh",
-	"deploy/bin/gh-wrapper.sh",
-	"policies/",
-	"hive.yaml.dashboard",
 	"OWNERS",
 	".github/OWNERS",
 	// Agent configuration: hooks, MCP servers and instructions an agent would
@@ -134,9 +133,12 @@ type Broker struct {
 	AgentName string
 	// AppBotUserID and AppBotLogin come from the host's trusted App identity,
 	// not the sandbox workspace or its git configuration.
-	AppBotUserID   int64
-	AppBotLogin    string
-	Remote         string
+	AppBotUserID int64
+	AppBotLogin  string
+	Remote       string
+	// ProtectedPaths is the whole list the changed-files guard applies; it
+	// replaces the defaults rather than adding to them. Empty applies
+	// EffectiveProtectedPaths(nil).
 	ProtectedPaths []string
 	Minter         TokenMinter
 	Runner         CommandRunner

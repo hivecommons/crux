@@ -168,7 +168,7 @@ you send work yourself with `crux kick`.
 | `engine` | string | nous (experimenter role) | Hive: the experimentation engine for a `role: experimenter` agent; rejected on other roles. |
 | `headless_turns` | *bool | false | The runtime: one `claude -p` per kick on inference-translator routes (see `crux claude-turn`). |
 | `reentrant_turn` | *bool | false | The RFC #4002 envelope runner, when the host's global `turn.reentrant.enabled` gate is also on. |
-| `sandbox` | block | off | Per-agent opt-in to sandbox execution under the host's global `agent_sandbox.enabled` gate. A subset of the global block's fields (fleet-level `workspace_dir`, `pids_limit`, `max_concurrent` and `failed_workspace_retention_s` are not accepted per agent): `enabled`, `image`, `env_allowlist`, `network_mode`, `timeout_s`, `runtime`, `job`, `openshell`, `substrate`, `publish`, `preflight`, `setup`, `venv_cache`. |
+| `sandbox` | block | off | Per-agent opt-in to sandbox execution under the host's global `agent_sandbox.enabled` gate. A subset of the global block's fields (fleet-level `workspace_dir`, `pids_limit`, `max_concurrent`, `failed_workspace_retention_s` and `protected_paths` are not accepted per agent): `enabled`, `image`, `env_allowlist`, `network_mode`, `timeout_s`, `runtime`, `job`, `openshell`, `substrate`, `publish`, `preflight`, `setup`, `venv_cache`. |
 | `caveman_mode` | string | "" | Exposed to the agent as `HIVE_CAVEMAN_MODE`. |
 | `jev_mode` | string | "" | `""`/`off` = no Jev tool; `assist` installs the typed-decision skill (Hive). Exposed as the Jev mode env var. |
 | `explain_mode` | string | inherit `HIVE_EXPLAIN_MODE` | Kick prompts: `""` (inherit), `off` (explicit opt-out), `brief` or `full` EXPLAIN-prefixed reasoning lines. |
@@ -308,3 +308,16 @@ under `agents.` (`github_api_hourly_cap`, `session_recycle`, `cli_memory`)
 or as global gates (`agent_sandbox`, `turn`), and the model gateways a
 `backend` can name are configured under `governor.gateways` there. Those
 belong to the host's configuration, not to an agent definition file.
+
+`agent_sandbox.protected_paths` lists the host's own repository paths that a
+sandboxed agent may not push (a trailing `/` protects a directory, any other
+entry is one exact file). It adds to the built-in list, which always applies:
+CI workflows, `OWNERS` and agent configuration such as `AGENTS.md` and
+`.claude/` (`DefaultProtectedPaths` in
+[`pushbroker/pushbroker.go`](../pushbroker/pushbroker.go)).
+
+| `protected_paths` | Protected |
+|---|---|
+| unset | built-in list, plus the Hive repository's `bin/gh-wrapper.sh`, `deploy/bin/gh-wrapper.sh`, `policies/` and `hive.yaml.dashboard` |
+| `[]` | built-in list only |
+| a list | built-in list, plus that list |

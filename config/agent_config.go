@@ -488,6 +488,14 @@ type AgentSandboxConfig struct {
 	MaxConcurrent             int                     `yaml:"max_concurrent,omitempty" json:"max_concurrent,omitempty"`
 	FailedWorkspaceRetentionS int                     `yaml:"failed_workspace_retention_s,omitempty" json:"failed_workspace_retention_s,omitempty"`
 	VenvCache                 *SandboxVenvCacheConfig `yaml:"venv_cache,omitempty" json:"venv_cache,omitempty"`
+	// ProtectedPaths are the host's own repository paths a sandboxed agent may
+	// not push, on top of the built-in pushbroker.DefaultProtectedPaths, which
+	// no setting removes. A trailing "/" protects a directory; any other entry
+	// is one exact file. Unset (nil) keeps the Hive repository paths crux
+	// protected before this field existed; an empty list protects only the
+	// built-ins. A pointer, so that an empty list survives omitempty on its
+	// way to a sidecar runtime.
+	ProtectedPaths *[]string `yaml:"protected_paths,omitempty" json:"protected_paths,omitempty"`
 }
 
 // SandboxPublishConfig is the deterministic preflight hive runs before it

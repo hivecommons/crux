@@ -1583,7 +1583,7 @@ func runGitInput(t *testing.T, dir, input string, args ...string) string {
 
 func TestProtectedPathViolationsTable(t *testing.T) {
 	files := []string{"policies/guard.yaml", "OWNERS", "hive.yaml.dashboard", "pkg/safe.go"}
-	got := ProtectedPathViolations(files, DefaultProtectedPaths)
+	got := ProtectedPathViolations(files, EffectiveProtectedPaths(nil))
 	if strings.Join(got, ",") != "policies/guard.yaml,OWNERS,hive.yaml.dashboard" {
 		t.Fatalf("got %v", got)
 	}

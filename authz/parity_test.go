@@ -63,7 +63,7 @@ func TestKindBranchPushIsTheEffectsKind(t *testing.T) {
 // already encode (pushbroker_test.go and pushbroker_coverage_test.go) through
 // the seam. Every row must produce the same (effect, reason code) as the guard.
 func TestParityPushBrokerChangedFiles(t *testing.T) {
-	defaults := pushbroker.DefaultProtectedPaths
+	defaults := pushbroker.EffectiveProtectedPaths(nil)
 	corpus := []struct {
 		name   string
 		files  []string
@@ -96,7 +96,7 @@ func TestParityPushBrokerChangedFiles(t *testing.T) {
 // file rule shows up as a mismatch rather than going unnoticed.
 func TestParityPushBrokerPathShapes(t *testing.T) {
 	guardSets := [][]string{
-		pushbroker.DefaultProtectedPaths,
+		pushbroker.EffectiveProtectedPaths(nil),
 		{"docs/"},
 		{".github/workflows"},
 		{"./policies/"},
@@ -110,7 +110,7 @@ func TestParityPushBrokerPathShapes(t *testing.T) {
 		nil,
 	}
 	var files []string
-	for _, guard := range pushbroker.DefaultProtectedPaths {
+	for _, guard := range pushbroker.EffectiveProtectedPaths(nil) {
 		bare := strings.TrimSuffix(guard, "/")
 		files = append(files,
 			guard, bare, bare+"/child", bare+"/deep/er/child.txt", "./"+bare, "./"+bare+"/child",
@@ -138,7 +138,7 @@ func TestParityPushBrokerPathShapes(t *testing.T) {
 // existing guard does not have: the version. Reordering the protected list must
 // change nothing about the effect or the reason.
 func TestParityHoldsForPolicyVersionAcrossListOrder(t *testing.T) {
-	forward := slices.Clone(pushbroker.DefaultProtectedPaths)
+	forward := slices.Clone(pushbroker.EffectiveProtectedPaths(nil))
 	reversed := slices.Clone(forward)
 	slices.Reverse(reversed)
 	files := []string{"OWNERS", "pkg/a.go"}

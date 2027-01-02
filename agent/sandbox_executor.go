@@ -115,6 +115,10 @@ type SandboxKickSpec struct {
 	PublishVerify []string
 	// VerifyTimeout bounds each PublishVerify command; zero uses the default.
 	VerifyTimeout time.Duration
+	// ProtectedPaths are the paths the push broker refuses to push (config
+	// agent_sandbox.protected_paths plus the built-in list). Empty applies the
+	// broker's own default.
+	ProtectedPaths []string
 	// ReviewSpoolDir is where the kick registers its review spool with the
 	// relay (crux.SandboxReviewSpoolsDir). Empty disables spooling: the
 	// sandbox then has no way to post a review.
@@ -539,19 +543,20 @@ func (e *SandboxExecutor) runKick(ctx context.Context, spec SandboxKickSpec, bro
 		lease = brokerPushed
 	}
 	broker := &pushbroker.Broker{
-		Workspace:    workspace,
-		Branch:       spec.Branch,
-		BaseRef:      baseSHA,
-		Repo:         spec.Org + "/" + spec.Repo,
-		AgentName:    spec.Agent,
-		AppBotUserID: appBotUserID,
-		AppBotLogin:  spec.appBotLogin,
-		Remote:       pushbroker.DefaultRemote,
-		Minter:       e.Minter,
-		Runner:       e.runner(),
-		Logger:       e.Logger,
-		Mutation:     e.Mutation,
-		LeaseSHA:     lease,
+		Workspace:      workspace,
+		Branch:         spec.Branch,
+		BaseRef:        baseSHA,
+		Repo:           spec.Org + "/" + spec.Repo,
+		AgentName:      spec.Agent,
+		AppBotUserID:   appBotUserID,
+		AppBotLogin:    spec.appBotLogin,
+		Remote:         pushbroker.DefaultRemote,
+		ProtectedPaths: spec.ProtectedPaths,
+		Minter:         e.Minter,
+		Runner:         e.runner(),
+		Logger:         e.Logger,
+		Mutation:       e.Mutation,
+		LeaseSHA:       lease,
 		// The workspace was cloned from this forge; the broker pushes to it
 		// and nowhere else.
 		RemoteBaseURL: spec.ForgeBaseURL,

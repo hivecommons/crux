@@ -203,20 +203,21 @@ func (w *substrateBrokerWriter) Push(ctx context.Context, bundle io.Reader) (sub
 		appBotUserID = spec.appBotUserID()
 	}
 	broker := &pushbroker.Broker{
-		Workspace:     ws,
-		Branch:        spec.Branch,
-		BaseRef:       w.baseSHA,
-		Repo:          repo,
-		AgentName:     spec.Agent,
-		AppBotUserID:  appBotUserID,
-		AppBotLogin:   spec.appBotLogin,
-		Remote:        pushbroker.DefaultRemote,
-		Minter:        w.e.Minter,
-		Runner:        w.e.runner(),
-		Logger:        w.e.Logger,
-		Mutation:      w.e.Mutation,
-		LeaseSHA:      lease,
-		RemoteBaseURL: spec.ForgeBaseURL,
+		Workspace:      ws,
+		Branch:         spec.Branch,
+		BaseRef:        w.baseSHA,
+		Repo:           repo,
+		AgentName:      spec.Agent,
+		AppBotUserID:   appBotUserID,
+		AppBotLogin:    spec.appBotLogin,
+		Remote:         pushbroker.DefaultRemote,
+		ProtectedPaths: spec.ProtectedPaths,
+		Minter:         w.e.Minter,
+		Runner:         w.e.runner(),
+		Logger:         w.e.Logger,
+		Mutation:       w.e.Mutation,
+		LeaseSHA:       lease,
+		RemoteBaseURL:  spec.ForgeBaseURL,
 	}
 	bres, err := broker.Run(gitCtx)
 	if err != nil {

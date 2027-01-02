@@ -54,5 +54,5 @@ func (b *Broker) protectedPaths() []string {
 	if len(b.ProtectedPaths) > 0 {
 		return b.ProtectedPaths
 	}
-	return DefaultProtectedPaths
+	return EffectiveProtectedPaths(nil)
 }
