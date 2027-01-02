@@ -366,7 +366,13 @@ func TestSetupAgentXDGDirs_PermDenied_SkipsQuietly(t *testing.T) {
 	shared := withSharedAgentHome(t)
 	m := interactiveHomeTestManager(t)
 	home := filepath.Join(shared, interactiveHomeRootName, "scanner")
-	if err := os.MkdirAll(home, 0o555); err != nil {
+	// The agents root must be created writable: MkdirAll would apply 0o555 to
+	// every component it creates on the way down, so the root it made would
+	// deny the very mkdir of the home this test needs read-only, not absent.
+	if err := os.MkdirAll(filepath.Dir(home), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(home, 0o555); err != nil {
 		t.Fatal(err)
 	}
 	restoreMode(t, home)
