@@ -140,6 +140,14 @@ func TestRecorderState(t *testing.T) {
 	if err := r.SendKick("alpha", "m"); err != nil || r.ValidateKick("alpha") != nil {
 		t.Fatal("SendKick ok")
 	}
+	if err := r.SendKickWithContext(context.Background(), "alpha", "m", "src"); err != nil {
+		t.Fatal("SendKickWithContext ok")
+	}
+	r.KickErr = errors.New("busy")
+	if err := r.SendKickWithContext(context.Background(), "alpha", "m", "src"); err == nil {
+		t.Fatal("SendKickWithContext KickErr")
+	}
+	r.KickErr = nil
 	r.Dispatch["alpha"] = crux.KickDispatch{}
 	if _, ok := r.KickDispatchState("alpha"); !ok {
 		t.Fatal("KickDispatchState")
