@@ -48,21 +48,6 @@ func TestFuncTerminalCaptureFullLogNilHookIsZero(t *testing.T) {
 
 // --- terminal.go --------------------------------------------------------------
 
-// installResidueFakeTmux puts a fake tmux first on PATH that runs script.
-// Unlike the attach fake, it writes no log, so cleanup is a plain RemoveAll.
-func installResidueFakeTmux(t *testing.T, script string) {
-	t.Helper()
-	dir, err := os.MkdirTemp("", "residue-fake-tmux")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	if err := os.WriteFile(filepath.Join(dir, "tmux"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-}
-
 // residueFakeTmuxOK answers every probe the batch's terminal tests make:
 // display-message reports a foreground shell, capture-pane a visible pane.
 const residueFakeTmuxOK = `#!/bin/sh
@@ -87,7 +72,7 @@ func TestTmuxTerminalPaneForegroundCommandUnknownBranches(t *testing.T) {
 		t.Fatalf("empty tmuxSession = %q, want \"\"", got)
 	}
 	// A failing tmux is "unknown", never "the shell".
-	installResidueFakeTmux(t, residueFakeTmuxFail)
+	writeFakeTmux(t, residueFakeTmuxFail)
 	agent := &AgentProcess{Name: "quality", tmuxSession: "hive-residue-fg"}
 	if got := term.PaneForegroundCommand(agent); got != "" {
 		t.Fatalf("tmux failure = %q, want \"\"", got)
@@ -95,7 +80,7 @@ func TestTmuxTerminalPaneForegroundCommandUnknownBranches(t *testing.T) {
 }
 
 func TestTmuxTerminalPaneForegroundCommandReportsCommand(t *testing.T) {
-	installResidueFakeTmux(t, residueFakeTmuxOK)
+	writeFakeTmux(t, residueFakeTmuxOK)
 	term := tmuxTerminal{manager: NewManager(nil, discardLogger(), ProjectContext{})}
 	agent := &AgentProcess{Name: "quality", tmuxSession: "hive-residue-fg-ok"}
 	if got := term.PaneForegroundCommand(agent); got != "bash" {
@@ -106,7 +91,7 @@ func TestTmuxTerminalPaneForegroundCommandReportsCommand(t *testing.T) {
 func TestTmuxTerminalCaptureVisiblePaneContextTmuxFailureIsUnobservable(t *testing.T) {
 	// A tmux that fails while ctx is alive is an empty pane, not an error:
 	// only ctx ending the capture reports an error (#16097).
-	installResidueFakeTmux(t, residueFakeTmuxFail)
+	writeFakeTmux(t, residueFakeTmuxFail)
 	term := tmuxTerminal{manager: NewManager(nil, discardLogger(), ProjectContext{})}
 	agent := &AgentProcess{Name: "quality", tmuxSession: "hive-residue-ctx"}
 	pane, err := term.CaptureVisiblePaneContext(context.Background(), agent)
@@ -116,7 +101,7 @@ func TestTmuxTerminalCaptureVisiblePaneContextTmuxFailureIsUnobservable(t *testi
 }
 
 func TestTmuxTerminalCaptureVisiblePaneContextReturnsPane(t *testing.T) {
-	installResidueFakeTmux(t, residueFakeTmuxOK)
+	writeFakeTmux(t, residueFakeTmuxOK)
 	term := tmuxTerminal{manager: NewManager(nil, discardLogger(), ProjectContext{})}
 	agent := &AgentProcess{Name: "quality", tmuxSession: "hive-residue-ctx-ok"}
 	pane, err := term.CaptureVisiblePaneContext(context.Background(), agent)
