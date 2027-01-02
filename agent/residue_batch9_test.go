@@ -223,17 +223,25 @@ func TestProvisionAdvisorHooksRemovesStaleFileWhenAdvisorOff(t *testing.T) {
 // TestProvisionAdvisorHooksFailuresWarnAndLaunchAnyway pins both
 // best-effort failure arms: a hook directory that cannot be created, and a
 // hook file that cannot be written, each log a warning and return rather
-// than fail the launch.
+// than fail the launch. The log buffer pins both warn sites so neither arm
+// can silently take another branch (the write-failure agent must keep the
+// advisor ON, or the call would fall into the advisor-off removal path and
+// never attempt the write).
 func TestProvisionAdvisorHooksFailuresWarnAndLaunchAnyway(t *testing.T) {
 	withFakeSuExec(t)
 	shared := withSharedAgentHome(t)
-	m := advisorTestManager()
-	m.SetAdvisorEnabledResolver(func(name string) bool { return name == "scout" })
+	var logs bytes.Buffer
+	m := &Manager{logger: slog.New(slog.NewTextHandler(&logs, nil))}
+	m.SetAdvisorEnabledResolver(func(name string) bool { return strings.HasPrefix(name, "scout") })
 	agent := &AgentProcess{Name: "scout", UID: 2001}
 
 	// Directory failure: a regular file where the hooks directory's parent
-	// component must be.
+	// component must be. withSharedAgentHome hands back an empty tree, so
+	// the parent directory exists only because the test creates it.
 	blocked := filepath.Join(shared, "agents", "scout", ".copilot")
+	if err := os.MkdirAll(filepath.Dir(blocked), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(blocked, []byte("blocked"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -251,6 +259,15 @@ func TestProvisionAdvisorHooksFailuresWarnAndLaunchAnyway(t *testing.T) {
 	}
 	agent2 := &AgentProcess{Name: "scout2", UID: 2001}
 	m.provisionAdvisorHooks(agent2, config.AdvisorCopilotBackend)
+
+	for _, want := range []string{
+		"failed to create advisor hook directory",
+		"failed to write advisor hook file",
+	} {
+		if !strings.Contains(logs.String(), want) {
+			t.Errorf("missing %q warning; logs:\n%s", want, logs.String())
+		}
+	}
 }
 
 // --- task_mcp_scope.go ---------------------------------------------------------
