@@ -505,7 +505,7 @@ func TestDeliverQueuedKickSettlesDispatch(t *testing.T) {
 		t.Fatalf("dispatch = %+v ok=%v, want failed with the error", d, ok)
 	}
 	m.mu.RLock()
-	failures := a.ConsecutiveKickFailures
+	failures = a.ConsecutiveKickFailures
 	m.mu.RUnlock()
 	if failures != 1 {
 		t.Fatalf("failures = %d, want 1", failures)
