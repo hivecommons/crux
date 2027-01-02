@@ -157,6 +157,13 @@ func (c *Chain) Head(ctx context.Context) (Record, error) {
 
 // FileSink appends records to a JSON-lines file. Each record is one line,
 // written with a single append and synced before Append returns.
+//
+// A crash or a full disk in the middle of that append leaves a torn tail: a
+// final line with no newline of its own. Head and Append repair it before
+// reading or writing — a torn write was never acknowledged, so it is
+// truncated; a complete record whose newline was lost keeps the record and
+// has its separator restored (crux#761) — so one interrupted append cannot
+// disable every later one.
 type FileSink struct {
 	path string
 	mu   chan struct{}
@@ -190,6 +197,19 @@ func (s *FileSink) Append(_ context.Context, rec Record) error {
 	if err := ensureParent(s.path); err != nil {
 		return err
 	}
+	// Repair a torn tail before writing: appending onto a partial line would
+	// graft this record onto it and turn a recoverable tail into corruption
+	// mid-file. The check reads one byte; the repair runs only when the tail
+	// is torn.
+	intact, err := endsWithNewline(s.path)
+	if err != nil {
+		return err
+	}
+	if !intact {
+		if _, err := loadJournal(s.path); err != nil {
+			return err
+		}
+	}
 	f, err := openAppend(s.path)
 	if err != nil {
 		return err
@@ -207,6 +227,7 @@ func (s *FileSink) Append(_ context.Context, rec Record) error {
 // Head returns the newest record in the file, or ErrEmpty when there is none.
 // It reads only the file's last line, so its cost does not grow with the
 // journal; Verify is what checks the rows before it.
+// A torn tail is repaired first, so Head succeeds after an interrupted append.
 func (s *FileSink) Head(_ context.Context) (Record, error) {
 	if s == nil || s.path == "" {
 		return Record{}, errors.New("audit: file sink has no path")
@@ -215,6 +236,9 @@ func (s *FileSink) Head(_ context.Context) (Record, error) {
 	defer s.unlock()
 	if s.hashField != "" && s.hashField != fieldHash {
 		return headRecord(s.path, s.hashField)
+	}
+	if err := repairTail(s.path); err != nil {
+		return Record{}, err
 	}
 	last, err := lastLine(s.path)
 	if err != nil {
