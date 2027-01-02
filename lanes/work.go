@@ -149,6 +149,7 @@ func (b *Broker) Claim(ctx context.Context, project, lane, group string) (_ api.
 			canFresh = reserved <= maxStateBytes
 		}
 		if !canClaim || (!canFresh && len(ready) == 0) {
+			b.logger().Warn("crux lanes: claim rejected, group capacity exhausted", "lane", lane, "group", group)
 			return api.LaneClaim{}, ErrCapacity
 		}
 		freshTurn := canFresh && (len(ready) == 0 || !state.RetryTurn)
@@ -199,6 +200,7 @@ func (b *Broker) Claim(ctx context.Context, project, lane, group string) (_ api.
 			}
 			previous = state.Leases[seq]
 			if previous.Attempt == ^uint64(0) {
+				b.logger().Warn("crux lanes: claim rejected, retry attempt limit reached", "lane", lane, "group", group, "sequence", seq)
 				return api.LaneClaim{}, ErrCapacity
 			}
 			state.RetryCursor = seq
@@ -227,6 +229,7 @@ func (b *Broker) Claim(ctx context.Context, project, lane, group string) (_ api.
 		}
 		return api.LaneClaim{LaneRecord: record, Receipt: l.Receipt, Expires: l.Expires, Attempt: l.Attempt}, nil
 	}
+	b.logger().Warn("crux lanes: claim exhausted compare-and-set attempts", "lane", lane, "group", group)
 	return api.LaneClaim{}, ErrConflict
 }
 
@@ -290,6 +293,7 @@ func (b *Broker) receipt(ctx context.Context, project, lane, group, operation st
 		}
 		return l.Expires, nil
 	}
+	b.logger().Warn("crux lanes: receipt operation exhausted compare-and-set attempts", "lane", lane, "group", group, "operation", operation)
 	return time.Time{}, ErrConflict
 }
 

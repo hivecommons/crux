@@ -16,7 +16,7 @@
 # so syncs that land in between can push files past a baseline captured
 # earlier and turn main red (crux#22 did exactly that).
 1657 agent/manager.go
-1010 agent/manager_homes.go
+921 agent/manager_homes.go
 1348 agent/manager_kick.go
 1168 agent/manager_launch.go
 970 agent/manager_tokens.go

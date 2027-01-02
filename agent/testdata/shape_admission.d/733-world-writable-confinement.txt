@@ -1,0 +1,10 @@
+root-files +1
+This is not a new subsystem but the existing Manager method ensureWorldWritable,
+moved out of manager_homes.go into manager_world_writable.go so the #29219
+(CWE-367) os.Root confinement hardening — which roughly doubled the function's
+comment and body — keeps manager_homes.go under the crux file-size ratchet
+(.github/go-file-size-ratchet.txt, 1010 -> 921 in this PR). The method keeps its
+Manager receiver and its single call site in manager_homes.go, so fields and
+methods do not grow, and its helpers (widenWalkedEntry) only make sense against
+the Manager-owned widening walk; a subpackage would need a new exported surface
+for one caller.

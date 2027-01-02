@@ -325,3 +325,28 @@ func TestPendingGaugeTracksClaimsAcksAndExpiry(t *testing.T) {
 		t.Fatalf("pending with the broker connection closed = %v, want no points", got)
 	}
 }
+
+// TestClaimCapacityRejectionCountedAndLogged pins the un-ported half of the
+// v6 lanes-broker observability change (hivecommons/hive#26210): a capacity
+// rejection is counted as a claim outcome and logged server-side, so a
+// starved delivery group is visible in the broker's Warn log without
+// reading metrics.
+func TestClaimCapacityRejectionCountedAndLogged(t *testing.T) {
+	b := testBroker(t, func(c *Config) { c.MaxPending, c.MaxLedger = 1, 1 })
+	reader := sdkmetric.NewManualReader()
+	b.metrics = newLaneMetrics(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("test"))
+	logs := &bytes.Buffer{}
+	b.SetLogger(slog.New(slog.NewTextHandler(logs, nil)))
+	ctx := context.Background()
+	publish(t, b, "work", api.LaneWork)
+	claim(t, b, "atlas", "workers")
+	if _, err := b.Claim(ctx, "atlas", "shared", "workers"); !errors.Is(err, ErrCapacity) {
+		t.Fatalf("second claim: %v, want capacity rejection", err)
+	}
+	if got := collectOperations(t, reader)["claim/shared/capacity"]; got != 1 {
+		t.Fatalf("claim/shared/capacity = %d, want 1", got)
+	}
+	if !strings.Contains(logs.String(), "group capacity exhausted") {
+		t.Fatalf("capacity rejection not logged: %s", logs)
+	}
+}
