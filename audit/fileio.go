@@ -3,7 +3,6 @@ package audit
 import (
 	"bufio"
 	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -119,28 +118,6 @@ func endsWithNewline(path string) (bool, error) {
 		return false, fmt.Errorf("audit: read journal tail: %w", err)
 	}
 	return last[0] == '\n', nil
-}
-
-// readRecords decodes every non-blank line in path. A missing file is empty.
-// A torn final line is repaired first, since it was never acknowledged.
-func readRecords(path string) ([]Record, error) {
-	data, err := loadJournal(path)
-	if err != nil {
-		return nil, err
-	}
-	var out []Record
-	err = readLines(bytes.NewReader(data), func(line []byte, _ bool) error {
-		var rec Record
-		if err := json.Unmarshal(line, &rec); err != nil {
-			return fmt.Errorf("audit: decode journal line: %w", err)
-		}
-		out = append(out, rec)
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
 }
 
 // tailChunk is the first read size tailLine takes from the end of a journal;
