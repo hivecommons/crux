@@ -25,4 +25,5 @@ TestUserSessionWorkspaceLockOnRealGit github.com/hivecommons/crux/agent # the wo
 TestUserSessionWorktreeScriptsOnRealGit github.com/hivecommons/crux/agent # the workspace scripts target the Linux image (GNU coreutils)
 TestWriteAgentStateFileWriteError github.com/hivecommons/crux/agent # needs /dev/full, whose write(2) fails with ENOSPC; macOS does not ship it
 TestWriteAgentTokenCacheWriteError github.com/hivecommons/crux # needs /dev/full, whose write(2) fails with ENOSPC; macOS does not ship it
+TestWriteFileNoFollowWriteError github.com/hivecommons/crux/agent # needs RLIMIT_FSIZE write enforcement; the arm is verified on the Linux lanes only
 TestWriteInferenceConfigFileWriteError github.com/hivecommons/crux/agent # needs /dev/full, whose write(2) fails with ENOSPC; macOS does not ship it
